@@ -1,0 +1,161 @@
+# Verification of chapter 2 on a fresh lab VM dbv1 (n2-standard-2 + 1 Local SSD, us-central1-a), 2026-12-02, made the way section 2.7 says. Commands run from the Mac in code/lab; the VM outputs below the setup come from code/lab/record.sh. Snapshot: tag ch02, pushed fresh with code/lab/push.sh dbv1 platodb ch02-lab.
+$ ./ssd-vm.sh dbv1
+WARNING: You have selected a disk size of under [200GB]. This may result in poor I/O performance. For more information, see: https://developers.google.com/compute/docs/disks#performance.
+Created [https://www.googleapis.com/compute/v1/projects/my-project/zones/us-central1-a/instances/dbv1].
+WARNING: Some requests generated warnings:
+ - Disk size: '30 GB' is larger than image size: '10 GB'. You might need to resize the root repartition manually if the operating system does not support automatic resizing. See https://cloud.google.com/compute/docs/disks/add-persistent-disk#resize_pd for details.
+
+NAME  ZONE           MACHINE_TYPE   PREEMPTIBLE  INTERNAL_IP  EXTERNAL_IP  STATUS
+dbv1  us-central1-a  n2-standard-2               x.x.x.x   x.x.x.x  RUNNING
+dbv1 is up
+TARGET   SOURCE       FSTYPE OPTIONS
+/mnt/ssd /dev/nvme0n1 ext4   rw,relatime
+$ ./setup-vm.sh dbv1     # first try, inside-vm-setup.sh as at tag ch02
+dbv1 is up
+curl: (28) Failed to connect to www.sqlite.org port 443 after 134790 ms: Couldn't connect to server
+[exit 28 after 230 s: sqlite.org did not answer this VM (port 80 and 443 timed out; github.com and the Mac reached it); finding, fixed in inside-vm-setup.sh]
+$ ./copy-to.sh dbv1 sqlite-tools-linux-x64-3540100.zip     # downloaded on the Mac, SHA3-256 555635de...e416f
+$ ./setup-vm.sh dbv1     # second try, with the fixed inside-vm-setup.sh (uses ~/sqlite-tools-linux-x64-3540100.zip if present)
+dbv1 is up
+kernel 7.0.0-1018-gcp
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+3.54.1 2026-10-16
+psycopg 3.1.17
+fio-3.36
+perf version 7.0.14
+[exit 0 after 28 s; Rust, wasmtime, PostgreSQL were already installed by the first try]
+# VM dbv1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 07:59 UTC
+== machine
+$ nproc; free -g | head -2; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           4           0           2           7
+/dev/sda1 /      ext4
+/home/user/code
+[exit 0]
+$ rustc --version; cargo --version; rustup show active-toolchain
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/home/user/code/platodb/rust-toolchain.toml')
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy --workspace --all-targets --locked -- -D warnings
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.13s
+[exit 0]
+== ./build.sh (in code/ch02-lab)
+$ ./build.sh
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/e84143e3e2ecc3c0/out/platodb-e84143e3e2ecc3c0)
+
+running 3 tests
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/ad6dbf507ae8ed23/out/version-ad6dbf507ae8ed23)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit 0]
+== ./run.sh (in code/ch02-lab)
+$ ./run.sh
+== toolchain
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasm32-unknown-unknown
+wasm32-wasip2
+x86_64-unknown-linux-gnu
+== platodb --version
+platodb 0.1.0
+== platodb --help
+usage: platodb [--version | --help]
+== an argument platodb does not know
+platodb: unknown argument '--frobnicate'
+usage: platodb [--version | --help]
+exit status 2
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+platodb 0.1.0
+[exit 0]
+== ./vm-check.sh
+== versions
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+Ver Cluster Port Status Owner    Data directory              Log file
+19  main    5432 online postgres /var/lib/postgresql/19/main /var/log/postgresql/postgresql-19-main.log
+3.54.1 2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76 (64-bit)
+3.54.1
+== disks
+NAME      SIZE MODEL
+loop0    66.8M 
+loop1   274.7M 
+loop2    32.5M 
+sda        30G PersistentDisk
+nvme0n1   375G nvme_card
+TARGET   SOURCE       FSTYPE OPTIONS
+/mnt/ssd /dev/nvme0n1 ext4   rw,relatime
+nvme0n1 write_cache: write back, fua: 1
+== 8 KiB writes, fdatasync after each, on /mnt/ssd: fallocated file
+blocks still unwritten: 20480
+  write: IOPS=3147, BW=24.6MiB/s (25.8MB/s)(80.0MiB/3253msec); 0 zone resets
+    clat (usec): min=6, max=132, avg= 9.27, stdev= 2.86
+     |  50th=[ 8096],  99th=[19328]
+    sync (usec): min=268, max=727, avg=306.38, stdev=22.85
+     |  50th=[  302],  99th=[  396]
+ext4 journal commits: 10239
+== 8 KiB writes, fdatasync after each, on /mnt/ssd: same file again
+blocks still unwritten: 0
+  write: IOPS=10.0k, BW=78.5MiB/s (82.3MB/s)(80.0MiB/1019msec); 0 zone resets
+    clat (usec): min=4, max=398, avg= 5.49, stdev= 4.30
+     |  50th=[ 4768],  99th=[12992]
+    sync (usec): min=80, max=1053, avg=92.41, stdev=15.75
+     |  50th=[   91],  99th=[  135]
+ext4 journal commits: 0
+[exit 0]
+
+# VM dbv1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 07:59 UTC
+== ./lazyinit.sh
+== fresh file system, at once
+     |  50th=[ 8256],  99th=[19328]
+    sync (usec): min=238, max=1994, avg=305.83, stdev=56.42
+     |  50th=[  297],  99th=[  424]
+== background writes, every 10 s
+10 s: 126 MiB/s written, ext4lazyinit running
+20 s: 126 MiB/s written, ext4lazyinit running
+30 s: 126 MiB/s written, ext4lazyinit running
+40 s: 126 MiB/s written, ext4lazyinit running
+50 s: 88 MiB/s written, ext4lazyinit gone
+== the same check, now
+     |  50th=[ 8096],  99th=[19072]
+    sync (usec): min=258, max=894, avg=292.03, stdev=22.17
+     |  50th=[  289],  99th=[  375]
+[exit 0]
+# After chapters 3 to 5 (results/verify/ch03..ch05-dbv1.txt), from the Mac:
+$ ./down.sh dbv1
+Deleted [https://www.googleapis.com/compute/v1/projects/my-project/zones/us-central1-a/instances/dbv1].
+Listed 0 items.
+$ gcloud compute instances list
+Listed 0 items.
+$ gcloud compute disks list
+Listed 0 items.
+# dbv1 existed from about 07:49 to 08:07 UTC, 18 minutes at $0.14 an hour: about 4 cents.
