@@ -40,3 +40,42 @@ to 50 pages of 64 KiB, and dropping the pool does not shrink it.
 ## Results
 
 `results/raw/ch04-*-mac.txt` (the author's Mac).
+
+## The commands one by one
+
+The chapter shows four of these; `run.sh` runs all of them in this order. Build first (`./build.sh`), then work in
+`work/` with `P=../../platodb/target/release/platodb` (PowerShell: `$P = "..\..\platodb\target\release\platodb.exe"`,
+`$env:PLATODB_TRACE = 'pager'` instead of the inline variable, and `& $P` for `$P`).
+
+The pager at work (section 4.4):
+
+```
+$P init small.db
+PLATODB_TRACE=pager $P debug grow small.db 6 frames=2         # dirty pages written when evicted
+PLATODB_TRACE=pager $P debug cache small.db frames=2 lookups=5 policy=lru   # reads, clean evictions, 1 hit in 5
+$P debug flip small.db 8292                                   # flip one bit: byte 100 of page 2
+$P debug pages small.db || echo "exit status $?"              # page 2 refused: checksum mismatch
+```
+
+Three policies on a skewed workload (sections 4.7 and 4.8):
+
+```
+$P init big.db && $P debug grow big.db 10000                  # 10,000 pages, 40 MB
+$P debug cache big.db                                         # 500 frames, 1,000,000 lookups
+$P debug cache big.db frames=100 lookups=200000               # 1% of the file
+$P debug cache big.db frames=2000 lookups=200000              # 20% of the file
+$P debug cache big.db frames=2000 lookups=200000 scans=100    # a full scan every 2,000 lookups
+$P debug cache big.db frames=2000 lookups=200000 scans=100 once=yes   # the scans read each page once
+```
+
+Memory (section 4.9; the wasm build needs `wasmtime`):
+
+```
+$P debug memory 512                                           # the default pool, natively
+cd ../../platodb && cargo build --release -p platodb-cli --target wasm32-wasip2
+wasmtime run target/wasm32-wasip2/release/platodb.wasm debug memory 512     # linear memory 17 -> 50 pages
+wasmtime run target/wasm32-wasip2/release/platodb.wasm debug memory 16384   # 64 MiB pool: 1,054 pages, kept
+```
+
+The borrow-checker examples of section 4.3 are compile-fail doctests on `PageRef` in
+`platodb-store/src/pool.rs`; `cargo test -p platodb-store --doc` runs them.
