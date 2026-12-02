@@ -1,0 +1,8 @@
+# The compiler every chapter was built and tested with. rustup reads this
+# file and installs the toolchain, its components and the two wasm targets
+# the first time cargo runs in this folder.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip2"]

@@ -1,0 +1,64 @@
+# platodb built and tested on the three operating systems the book
+# supports, then the chapter's run script (bash, or PowerShell on Windows),
+# plus the wasm32-wasip2 build run by wasmtime.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  native:
+    name: native (${{ matrix.os }})
+    strategy:
+      # One failing OS must not hide the result of the other two.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: code/platodb
+    steps:
+      - uses: actions/checkout@v7
+      # rustup is on every runner; with no argument it installs what
+      # rust-toolchain.toml names: 1.100.1, rustfmt, clippy, wasm targets.
+      - name: Toolchain
+        run: rustup toolchain install
+      - name: Versions
+        run: |
+          rustc --version
+          cargo --version
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build
+        run: cargo build --workspace --locked
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Run (bash)
+        if: runner.os != 'Windows'
+        run: ../ch02-lab/run.sh
+      - name: Run (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch02-lab\run.ps1
+
+  wasi:
+    name: wasm32-wasip2 (wasmtime)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: code/platodb
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        run: rustup toolchain install
+      - name: wasmtime
+        run: |
+          curl https://wasmtime.dev/install.sh -sSf |
+            bash -s -- --version v51.0.0
+          echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
+      - name: Run
+        run: ../ch02-lab/run.sh
