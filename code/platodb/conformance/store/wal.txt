@@ -1,0 +1,12 @@
+# spec 4.8: a new database, then one put (key 1, row (10)) and one commit,
+# no checkpoint. The WAL header (32 bytes: magic "platowal", version 1,
+# page size 4096, checkpoint seq 0, salt, crc32c), then the 24-byte
+# headers of the two frames: page 1 (the leaf) with commit 0, frame 0;
+# page 0 (the file header) with commit 2 (pages after the commit), frame
+# 1. Both copy the salt; each crc32c is chained from the one before.
+     0  70 6c 61 74 6f 77 61 6c 01 00 00 00 00 10 00 00
+    16  00 00 00 00 c1 5c 02 89 ec 2d 0a 91 00 11 4a 20
+    32  01 00 00 00 00 00 00 00 00 00 00 00 c1 5c 02 89
+    48  ec 2d 0a 91 54 ef 10 cc
+  4152  00 00 00 00 02 00 00 00 01 00 00 00 c1 5c 02 89
+  4168  ec 2d 0a 91 c2 84 96 1c

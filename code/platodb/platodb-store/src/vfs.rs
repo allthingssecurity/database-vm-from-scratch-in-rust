@@ -108,36 +108,168 @@ pub struct Faults {
     /// that covers it (the file itself stays intact).
     pub flip_on_read: Option<u64>,
     pub writes: u64,
+    /// Crash once this many writes, size changes and syncs have been
+    /// done: that one and every later one fails and changes nothing.
+    /// `FaultVfs::crash_image` then gives what a disk could hold.
+    pub crash_after: Option<u64>,
+    pub ops: u64,
+}
+
+/// A change to a file that no sync has made durable yet.
+enum Op {
+    Write(u64, Vec<u8>),
+    SetSize(u64),
+}
+
+/// One file as a disk sees it: the bytes made durable by the last sync,
+/// and the changes since.
+#[derive(Default)]
+struct Disk {
+    durable: Vec<u8>,
+    pending: Vec<Op>,
+}
+
+fn apply(data: &mut Vec<u8>, op: &Op) {
+    match op {
+        Op::Write(off, buf) => {
+            let start = *off as usize;
+            if data.len() < start + buf.len() {
+                data.resize(start + buf.len(), 0);
+            }
+            data[start..start + buf.len()].copy_from_slice(buf);
+        }
+        Op::SetSize(len) => data.resize(*len as usize, 0),
+    }
+}
+
+/// What `crash_image` did to the writes that were not synced.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct CrashCounts {
+    pub kept: u64,
+    pub lost: u64,
+    pub torn: u64,
 }
 
 /// Wraps another `Vfs` and breaks it on purpose, so tests can see what
-/// the pager does with a failed write or a damaged read.
+/// the pager does with a failed write, a damaged read, or a crash that
+/// loses or tears the writes no sync had made durable.
 #[derive(Clone)]
 pub struct FaultVfs<V> {
     inner: V,
     pub faults: Arc<Mutex<Faults>>,
+    disks: Arc<Mutex<HashMap<PathBuf, Disk>>>,
 }
 
 struct FaultFile {
     inner: Box<dyn VfsFile>,
     faults: Arc<Mutex<Faults>>,
+    disks: Arc<Mutex<HashMap<PathBuf, Disk>>>,
+    path: PathBuf,
 }
 
 impl<V: Vfs> FaultVfs<V> {
+    /// Every file already in `inner` counts as durable.
     pub fn new(inner: V) -> FaultVfs<V> {
         FaultVfs {
             inner,
             faults: Arc::default(),
+            disks: Arc::default(),
         }
     }
+
+    /// The files as a crash could leave them (the model SQLite's crash
+    /// tests use): what the last sync made durable, then each later
+    /// change kept, lost or, for a write, torn into a mix of new and old
+    /// 512-byte sectors, chosen by `seed`.
+    pub fn crash_image(&self, seed: u64) -> (MemVfs, CrashCounts) {
+        let mut r = seed;
+        let mut c = CrashCounts::default();
+        let out = MemVfs::new();
+        let disks = self.disks.lock().expect("lock");
+        let mut paths: Vec<&PathBuf> = disks.keys().collect();
+        paths.sort(); // the same seed gives the same image
+        for path in paths {
+            let d = &disks[path];
+            let mut data = d.durable.clone();
+            for op in &d.pending {
+                match (splitmix(&mut r) % 3, op) {
+                    (0, _) => c.lost += 1,
+                    (1, _) | (_, Op::SetSize(_)) => {
+                        apply(&mut data, op);
+                        c.kept += 1;
+                    }
+                    (_, Op::Write(off, buf)) => {
+                        // The file grows as for the whole write; each
+                        // sector is new or keeps what was there.
+                        let end = *off as usize + buf.len();
+                        if data.len() < end {
+                            data.resize(end, 0);
+                        }
+                        for (i, sector) in buf.chunks(512).enumerate() {
+                            if splitmix(&mut r).is_multiple_of(2) {
+                                let at = *off as usize + i * 512;
+                                data[at..at + sector.len()]
+                                    .copy_from_slice(sector);
+                            }
+                        }
+                        c.torn += 1;
+                    }
+                }
+            }
+            let f = out.open(path, true).expect("new file");
+            f.write_at(&data, 0).expect("memory");
+            f.set_size(data.len() as u64).expect("memory");
+        }
+        (out, c)
+    }
+}
+
+fn splitmix(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
 }
 
 impl<V: Vfs> Vfs for FaultVfs<V> {
     fn open(&self, path: &Path, create: bool) -> io::Result<Box<dyn VfsFile>> {
+        let inner = self.inner.open(path, create)?;
+        let mut disks = self.disks.lock().expect("lock");
+        if !disks.contains_key(path) {
+            // A file that exists already is durable as it is.
+            let mut durable = vec![0u8; inner.size()? as usize];
+            inner.read_at(&mut durable, 0)?;
+            let disk = Disk {
+                durable,
+                pending: Vec::new(),
+            };
+            disks.insert(path.to_path_buf(), disk);
+        }
         Ok(Box::new(FaultFile {
-            inner: self.inner.open(path, create)?,
+            inner,
             faults: self.faults.clone(),
+            disks: self.disks.clone(),
+            path: path.to_path_buf(),
         }))
+    }
+}
+
+impl FaultFile {
+    /// Counts one write, size change or sync; fails once crashed.
+    fn op(&self) -> io::Result<()> {
+        let mut f = self.faults.lock().expect("lock");
+        if f.crash_after.is_some_and(|n| f.ops >= n) {
+            return Err(io::Error::other("injected crash"));
+        }
+        f.ops += 1;
+        Ok(())
+    }
+
+    fn log(&self, op: Op) {
+        let mut disks = self.disks.lock().expect("lock");
+        let disk = disks.get_mut(&self.path).expect("opened");
+        disk.pending.push(op);
     }
 }
 
@@ -155,12 +287,17 @@ impl VfsFile for FaultFile {
     }
 
     fn write_at(&self, buf: &[u8], off: u64) -> io::Result<()> {
-        let mut f = self.faults.lock().expect("lock");
-        if f.fail_writes_after.is_some_and(|n| f.writes >= n) {
-            return Err(io::Error::other("injected write failure"));
+        {
+            let mut f = self.faults.lock().expect("lock");
+            if f.fail_writes_after.is_some_and(|n| f.writes >= n) {
+                return Err(io::Error::other("injected write failure"));
+            }
+            f.writes += 1;
         }
-        f.writes += 1;
-        self.inner.write_at(buf, off)
+        self.op()?;
+        self.inner.write_at(buf, off)?;
+        self.log(Op::Write(off, buf.to_vec()));
+        Ok(())
     }
 
     fn size(&self) -> io::Result<u64> {
@@ -168,10 +305,20 @@ impl VfsFile for FaultFile {
     }
 
     fn set_size(&self, len: u64) -> io::Result<()> {
-        self.inner.set_size(len)
+        self.op()?;
+        self.inner.set_size(len)?;
+        self.log(Op::SetSize(len));
+        Ok(())
     }
 
     fn sync(&self) -> io::Result<()> {
-        self.inner.sync()
+        self.op()?;
+        self.inner.sync()?;
+        let mut disks = self.disks.lock().expect("lock");
+        let disk = disks.get_mut(&self.path).expect("opened");
+        for op in std::mem::take(&mut disk.pending) {
+            apply(&mut disk.durable, &op);
+        }
+        Ok(())
     }
 }

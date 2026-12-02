@@ -30,15 +30,15 @@ pub fn grow(args: &[String]) -> Result<(), String> {
     for _ in 0..n {
         pager.allocate(PageType::Leaf).map_err(|e| e.to_string())?;
     }
-    let written = pager.flush().map_err(|e| e.to_string())?;
+    let written = pager.commit().map_err(|e| e.to_string())?;
     let s = pager.stats();
     println!(
-        "{path}: {n} pages added, {} in all; {written} written by flush, \
+        "{path}: {n} pages added, {} in all; {written} written at commit, \
          {} by eviction",
         pager.page_count(),
         s.writes - written as u64
     );
-    Ok(())
+    pager.close().map_err(|e| e.to_string())
 }
 
 /// `debug pages FILE [FIRST [COUNT]]`: each page's header, read through

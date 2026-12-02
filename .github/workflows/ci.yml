@@ -62,6 +62,14 @@ jobs:
       - name: Chapter 5 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch05-btree\run.ps1
+      # The kill loop: SIGKILL on Linux and macOS, TerminateProcess on
+      # Windows; then the crash test on the fault-injecting Vfs.
+      - name: Chapter 6 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch06-wal/run.sh
+      - name: Chapter 6 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch06-wal\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7
@@ -70,6 +78,9 @@ jobs:
           path: |
             code/ch03-format/work/new.db
             code/ch05-btree/work/interchange.db
+            code/ch06-wal/work/interchange.db
+            code/ch06-wal/work/crashed.db
+            code/ch06-wal/work/crashed.db-wal
 
   # A database file written on one OS must open on every other (WRITERS:
   # same bytes everywhere). Each runner opens the files all three OSes and
@@ -93,7 +104,8 @@ jobs:
           path: dbs
       # find, not a fixed depth: an artifact of several files keeps the
       # folders below their common parent. Files with a tree (chapter 5
-      # on) are checked page by page too.
+      # on) are checked page by page too; crashed.db comes with the WAL a
+      # killed writer left (chapter 6), so the check recovers it first.
       - name: Open every file
         shell: bash
         run: |
@@ -131,6 +143,8 @@ jobs:
         run: ../ch04-bufferpool/run.sh
       - name: Chapter 5
         run: ../ch05-btree/run.sh
+      - name: Chapter 6
+        run: ../ch06-wal/run.sh
       - name: Keep the files the wasm build wrote
         uses: actions/upload-artifact@v7
         with:
@@ -138,3 +152,4 @@ jobs:
           path: |
             code/ch03-format/work/wasm.db
             code/ch05-btree/work/wasm-tree.db
+            code/ch06-wal/work/wasm-wal.db

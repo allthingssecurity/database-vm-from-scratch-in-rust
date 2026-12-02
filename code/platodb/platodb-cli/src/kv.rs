@@ -2,7 +2,8 @@
 //! is one platodb literal, encoded as a one-component key (chapter 3);
 //! the value is a row of literals. Chapter 12 turns this into the KV front
 //! end with named keyspaces; until then a file has one tree, whose root
-//! the file header records (spec 4.2, offset 56).
+//! the file header records (spec 4.2, offset 56). Each command is one
+//! transaction: it commits, then closes (a checkpoint, chapter 6).
 
 use crate::inspect::options;
 use platodb_format::key::{self, Dir};
@@ -105,7 +106,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         ("scan", opts) => scan(&pager, opts)?,
         _ => return Err(format!("bad arguments for kv {cmd}")),
     }
-    pager.flush().map_err(err)?;
+    pager.commit().map_err(err)?;
+    pager.close().map_err(err)?;
     Ok(())
 }
 

@@ -1,15 +1,18 @@
 //! The `platodb` command line. Chapter 2 gave it `--version`; chapter 3
 //! added `init`, `inspect` and the `debug` tools for keys, rows and
 //! checksums; chapter 4 adds the pager and buffer pool tools; chapter 5
-//! adds `kv` and the B+tree tools. Later chapters add `asm`, `run`, `sql`
+//! adds `kv` and the B+tree tools; chapter 6 adds `check`, `wal`,
+//! `checkpoint` and the crash loop. Later chapters add `asm`, `run`, `sql`
 //! and `serve`.
 #![forbid(unsafe_code)]
 
+mod crash;
 mod debug;
 mod inspect;
 mod kv;
 mod pool;
 mod tree;
+mod wal;
 
 use std::process::ExitCode;
 
@@ -18,6 +21,9 @@ const USAGE: &str = "\
 usage: platodb [--version | --help]
        platodb init FILE
        platodb inspect FILE
+       platodb check FILE              recover, then check every page
+       platodb wal FILE                the WAL's frames
+       platodb checkpoint FILE         copy the WAL into the file
        platodb kv put FILE KEY VALUE...  store a row under a key
        platodb kv get FILE KEY
        platodb kv del FILE KEY
@@ -40,7 +46,11 @@ usage: platodb [--version | --help]
        platodb debug sessions N [seed=S order=sorted]  the same, as SQL
        platodb debug blob FILE KEY BYTES  store a long value
        platodb debug tree FILE [show=LEVELS]  the tree's shape
-       platodb debug check FILE        check every page (spec 4.4-4.6)";
+       platodb debug check FILE        the same as platodb check
+       platodb debug commits FILE N [seed=S]  N one-put commits, timed
+       platodb debug writer FILE [seed=S from=I]  commit until killed
+       platodb debug crash FILE [kills=N seed=S max_ms=M verbose=yes]
+                                       kill the writer N times, check";
 
 /// What the command line asked for. Parsing is kept apart from acting on
 /// it, so a unit test can check it without starting a process.
@@ -52,6 +62,8 @@ enum Command {
     Inspect(String),
     Debug(String, Vec<String>),
     Kv(Vec<String>),
+    /// `check`, `wal`, `checkpoint`: one file each.
+    File(String, Vec<String>),
     Unknown(String),
 }
 
@@ -66,9 +78,13 @@ fn parse(args: &[String]) -> Command {
             Command::Debug(args[1].clone(), args[2..].to_vec())
         }
         Some("kv") if args.len() >= 3 => Command::Kv(rest()),
-        Some(other @ ("init" | "inspect" | "debug" | "kv")) => {
-            Command::Unknown(format!("{other} {}", rest().join(" ")))
+        Some(c @ ("check" | "wal" | "checkpoint")) if args.len() == 2 => {
+            Command::File(c.to_string(), rest())
         }
+        Some(
+            other @ ("init" | "inspect" | "debug" | "kv" | "check" | "wal"
+            | "checkpoint"),
+        ) => Command::Unknown(format!("{other} {}", rest().join(" "))),
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -93,6 +109,11 @@ fn main() -> ExitCode {
         Command::Inspect(path) => inspect::inspect(&path),
         Command::Debug(tool, values) => debug::run(&tool, &values),
         Command::Kv(args) => kv::run(&args),
+        Command::File(cmd, args) => match cmd.as_str() {
+            "check" => tree::check_file(&args),
+            "wal" => wal::list(&args),
+            _ => wal::checkpoint(&args),
+        },
         Command::Unknown(arg) => {
             eprintln!("platodb: unknown argument '{}'", arg.trim_end());
             eprintln!("{USAGE}");

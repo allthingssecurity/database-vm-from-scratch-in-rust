@@ -1,18 +1,22 @@
 //! `platodb init` writes a new database file; `platodb inspect` prints
-//! its header (spec 4.2). Both go through the pager (chapter 4).
+//! its header (spec 4.2) and its WAL (spec 4.8). Both go through the
+//! pager (chapter 4), which recovers from the WAL on open (chapter 6).
 
 use platodb_format::PAGE_SIZE;
 use platodb_format::header::{HEADER_CRC_AT, Header};
 use platodb_store::{OsVfs, Pager};
 use std::path::Path;
 
-/// How the CLI opens a database: the default pool, and the pager's trace
-/// when the PLATODB_TRACE variable names it.
+/// How the CLI opens a database: the default pool, and the traces the
+/// PLATODB_TRACE variable names (`pager`, `wal`).
 pub fn options() -> platodb_store::Options {
-    let trace = std::env::var("PLATODB_TRACE")
-        .is_ok_and(|v| v.split(',').any(|t| t == "pager"));
+    let on = |name: &str| {
+        std::env::var("PLATODB_TRACE")
+            .is_ok_and(|v| v.split(',').any(|t| t == name))
+    };
     platodb_store::Options {
-        trace,
+        trace: on("pager"),
+        trace_wal: on("wal"),
         ..Default::default()
     }
 }
@@ -25,6 +29,7 @@ pub fn open(path: &str) -> Result<Pager, String> {
 /// A new database is one page: page 0, the header.
 pub fn init(path: &str) -> Result<(), String> {
     Pager::create(&OsVfs, Path::new(path), options())
+        .and_then(Pager::close)
         .map_err(|e| format!("{path}: {e}"))?;
     println!("created {path}: 1 page of {PAGE_SIZE} bytes");
     Ok(())
@@ -64,6 +69,7 @@ pub fn inspect(path: &str) -> Result<(), String> {
             ),
         ),
         ("header crc32c", format!("0x{crc:08x} ok")),
+        ("wal", wal_line(&pager)),
     ];
     for (k, v) in rows {
         println!("{k:<16}{v}");
@@ -72,8 +78,25 @@ pub fn inspect(path: &str) -> Result<(), String> {
         println!("(written by a newer platodb: read-only for this one)");
     }
     let want = h.page_count as u64 * PAGE_SIZE as u64;
-    if size != want {
+    let (_, _, committed) = pager.wal_state();
+    if size != want && committed == 0 {
         println!("warning: page count says {want} bytes, file has {size}");
     }
     Ok(())
+}
+
+/// One line about the WAL: its frames and what the scan at open found.
+pub fn wal_line(pager: &Pager) -> String {
+    let (h, frames, _) = pager.wal_state();
+    let r = pager.recovery();
+    if frames == 0 {
+        return format!("empty (seq {}, scan stopped: {})", h.seq, r.stop);
+    }
+    format!(
+        "{} committed by {}, seq {} (scan stopped: {})",
+        crate::kv::count(frames as u64, "frame"),
+        crate::kv::count(r.commits as u64, "commit"),
+        h.seq,
+        r.stop
+    )
 }

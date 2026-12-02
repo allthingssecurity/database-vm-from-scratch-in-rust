@@ -10,7 +10,7 @@ fn opts(frames: usize) -> Options {
     Options {
         frames,
         policy: Policy::Lru,
-        trace: false,
+        ..Options::default()
     }
 }
 
@@ -22,7 +22,8 @@ fn grow(vfs: &dyn Vfs, path: &Path, n: u32) {
         let no = page.pgno();
         page[100] = no as u8;
     }
-    p.flush().unwrap();
+    p.commit().unwrap();
+    p.close().unwrap();
 }
 
 #[test]
@@ -44,12 +45,14 @@ fn a_real_file() {
     let path: PathBuf = std::env::temp_dir()
         .join(format!("platodb-pool-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(platodb_store::wal_path(&path));
     grow(&OsVfs, &path, 50);
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 51 * 4096);
     let p = Pager::open(&OsVfs, &path, opts(8)).unwrap();
     assert_eq!(p.get(49).unwrap()[100], 49);
     drop(p);
     std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(platodb_store::wal_path(&path)).unwrap();
 }
 
 #[test]
@@ -67,7 +70,7 @@ fn pinned_pages_cannot_be_evicted() {
 }
 
 #[test]
-fn a_dirty_page_is_written_back_when_evicted() {
+fn a_dirty_page_is_stolen_to_the_wal_not_the_file() {
     let vfs = MemVfs::new();
     let path = Path::new("t.db");
     grow(&vfs, path, 2);
@@ -75,7 +78,19 @@ fn a_dirty_page_is_written_back_when_evicted() {
     p.get_mut(1).unwrap()[200] = 0xab;
     drop(p.get(2).unwrap()); // needs the only frame: evicts page 1
     assert_eq!(p.stats().dirty_evictions, 1);
-    assert_eq!(p.get(1).unwrap()[200], 0xab); // read back from the file
+    assert_eq!(p.wal_state().1, 1); // one frame, not committed
+    assert_eq!(p.get(1).unwrap()[200], 0xab); // read back from the WAL
+    // The database file still has the old page (the write-back rule).
+    let db = vfs.open(path, false).unwrap();
+    let mut old = vec![0u8; 4096];
+    db.read_at(&mut old, 4096).unwrap();
+    assert_eq!(old[200], 0);
+    // Dropped without a commit: reopened, the change is gone.
+    drop(p);
+    let p = Pager::open(&vfs, path, opts(1)).unwrap();
+    assert_eq!(p.recovery().valid, 1);
+    assert_eq!(p.recovery().committed, 0);
+    assert_eq!(p.get(1).unwrap()[200], 0);
 }
 
 #[test]
@@ -99,8 +114,11 @@ fn a_failed_write_is_an_error() {
     let mut p = Pager::open(&vfs, path, opts(4)).unwrap();
     p.get_mut(1).unwrap()[200] = 1;
     vfs.faults.lock().unwrap().fail_writes_after = Some(0);
-    let err = p.flush().err().unwrap().to_string();
+    let err = p.commit().err().unwrap().to_string();
     assert_eq!(err, "injected write failure");
+    // After a failed write the pager stops (chapter 8: fsyncgate).
+    vfs.faults.lock().unwrap().fail_writes_after = None;
+    assert!(matches!(p.get_mut(1), Err(StoreError::Broken)));
 }
 
 #[test]
