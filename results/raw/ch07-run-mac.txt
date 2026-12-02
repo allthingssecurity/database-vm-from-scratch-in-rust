@@ -1,0 +1,284 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 08:32 UTC. SQLite: the 3.54.1 shell built from sqlite-amalgamation-3540100.zip (as ch03-sqlite-mac.txt).
+$ SQLITE3=.../sqlite3 ./run.sh
+== Hermitage: two or three processes per test
+sqlite 3.54.1
+== platodb G0: write cycles (dirty write)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 11     ok
+  T2> put 1 12     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> put 2 21     ok
+  T1> commit       ok
+  T2> put 1 12     ok
+  T2> put 2 22     ok
+  T2> commit       ok
+  final: 1 = 12, 2 = 22
+== sqlite G0: write cycles (dirty write)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 11     ok
+  T2> put 1 12     error: database is locked
+  T1> put 2 21     ok
+  T1> commit       ok
+  T2> put 1 12     ok
+  T2> put 2 22     ok
+  T2> commit       ok
+  final: 1 = 12, 2 = 22
+== platodb G1a: aborted reads (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 101    ok
+  T2> scan         1 = 10, 2 = 20
+  T1> rollback     ok
+  T2> scan         1 = 10, 2 = 20
+  T2> commit       ok
+  final: 1 = 10, 2 = 20
+== sqlite G1a: aborted reads (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 101    ok
+  T2> scan         1 = 10, 2 = 20
+  T1> rollback     ok
+  T2> scan         1 = 10, 2 = 20
+  T2> commit       ok
+  final: 1 = 10, 2 = 20
+== platodb G1b: intermediate reads (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 101    ok
+  T2> scan         1 = 10, 2 = 20
+  T1> put 1 11     ok
+  T1> commit       ok
+  T2> scan         1 = 10, 2 = 20
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== sqlite G1b: intermediate reads (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 101    ok
+  T2> scan         1 = 10, 2 = 20
+  T1> put 1 11     ok
+  T1> commit       ok
+  T2> scan         1 = 10, 2 = 20
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== platodb G1c: circular information flow (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 11     ok
+  T2> put 2 22     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> get 2        2 = 20
+  T2> get 1        1 = 10
+  T1> commit       ok
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== sqlite G1c: circular information flow (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 11     ok
+  T2> put 2 22     error: database is locked
+  T1> get 2        2 = 20
+  T2> get 1        1 = 10
+  T1> commit       ok
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== platodb OTV: observed transaction vanishes
+  T1> begin        ok
+  T2> begin        ok
+  T3> begin        ok
+  T1> put 1 11     ok
+  T1> put 2 19     ok
+  T2> put 1 12     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> commit       ok
+  T3> get 1        1 = 11
+  T2> put 1 12     ok
+  T2> put 2 18     ok
+  T3> get 2        2 = 19
+  T2> commit       ok
+  T3> get 2        2 = 19
+  T3> get 1        1 = 11
+  T3> commit       ok
+  final: 1 = 12, 2 = 18
+== sqlite OTV: observed transaction vanishes
+  T1> begin        ok
+  T2> begin        ok
+  T3> begin        ok
+  T1> put 1 11     ok
+  T1> put 2 19     ok
+  T2> put 1 12     error: database is locked
+  T1> commit       ok
+  T3> get 1        1 = 11
+  T2> put 1 12     ok
+  T2> put 2 18     ok
+  T3> get 2        2 = 19
+  T2> commit       ok
+  T3> get 2        2 = 19
+  T3> get 1        1 = 11
+  T3> commit       ok
+  final: 1 = 12, 2 = 18
+== platodb PMP: predicate-many-preceders (phantom)
+  T1> begin        ok
+  T2> begin        ok
+  T1> scan mod=3   (none)
+  T2> put 3 30     ok
+  T2> commit       ok
+  T1> scan mod=3   (none)
+  T1> commit       ok
+  final: 1 = 10, 2 = 20, 3 = 30
+== sqlite PMP: predicate-many-preceders (phantom)
+  T1> begin        ok
+  T2> begin        ok
+  T1> scan mod=3   (none)
+  T2> put 3 30     ok
+  T2> commit       ok
+  T1> scan mod=3   (none)
+  T1> commit       ok
+  final: 1 = 10, 2 = 20, 3 = 30
+== platodb P4: lost update
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T2> get 1        1 = 10
+  T1> put 1 11     ok
+  T2> put 1 11     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> commit       ok
+  T2> put 1 11     error 40001: could not serialize access due to concurrent update
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== sqlite P4: lost update
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T2> get 1        1 = 10
+  T1> put 1 11     ok
+  T2> put 1 11     error: database is locked
+  T1> commit       ok
+  T2> put 1 11     error: database is locked
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== platodb G-single: single anti-dependency cycle (read skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T2> get 1        1 = 10
+  T2> get 2        2 = 20
+  T2> put 1 12     ok
+  T2> put 2 18     ok
+  T2> commit       ok
+  T1> get 2        2 = 20
+  T1> commit       ok
+  final: 1 = 12, 2 = 18
+== sqlite G-single: single anti-dependency cycle (read skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T2> get 1        1 = 10
+  T2> get 2        2 = 20
+  T2> put 1 12     ok
+  T2> put 2 18     ok
+  T2> commit       ok
+  T1> get 2        2 = 20
+  T1> commit       ok
+  final: 1 = 12, 2 = 18
+== platodb G2-item: item anti-dependency cycles (write skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T1> get 2        2 = 20
+  T2> get 1        1 = 10
+  T2> get 2        2 = 20
+  T1> put 1 11     ok
+  T2> put 2 21     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> commit       ok
+  T2> put 2 21     error 40001: could not serialize access due to concurrent update
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== sqlite G2-item: item anti-dependency cycles (write skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T1> get 2        2 = 20
+  T2> get 1        1 = 10
+  T2> get 2        2 = 20
+  T1> put 1 11     ok
+  T2> put 2 21     error: database is locked
+  T1> commit       ok
+  T2> put 2 21     error: database is locked
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== platodb G2: anti-dependency cycles (predicate write skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> scan mod=3   (none)
+  T2> scan mod=3   (none)
+  T1> put 3 30     ok
+  T2> put 4 42     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> commit       ok
+  T2> put 4 42     error 40001: could not serialize access due to concurrent update
+  T2> commit       ok
+  final: 1 = 10, 2 = 20, 3 = 30
+== sqlite G2: anti-dependency cycles (predicate write skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> scan mod=3   (none)
+  T2> scan mod=3   (none)
+  T1> put 3 30     ok
+  T2> put 4 42     error: database is locked
+  T1> commit       ok
+  T2> put 4 42     error: database is locked
+  T2> commit       ok
+  final: 1 = 10, 2 = 20, 3 = 30
+== platodb reader: a long reader and a checkpoint (not an anomaly test)
+  T2> put 1 11     ok
+  T1> begin        ok
+  T1> get 1        1 = 11
+  T2> put 1 12     ok
+  T2> put 1 13     ok
+  T2> checkpoint   copied 1 page; no transaction; wal seq 1, 3 frames committed
+  T1> get 1        1 = 11
+  T1> state        reading a snapshot of 1 frame; wal seq 1, 1 frame committed
+  T1> commit       ok
+  T2> checkpoint   copied 1 page; no transaction; wal seq 2, 0 frames committed
+  T1> get 1        1 = 13
+  final: 1 = 13, 2 = 20
+== sqlite reader: a long reader and a checkpoint (not an anomaly test)
+  T2> put 1 11     ok
+  T1> begin        ok
+  T1> get 1        1 = 11
+  T2> put 1 12     ok
+  T2> put 1 13     ok
+  T2> checkpoint   busy|log|checkpointed = 0|3|1
+  T1> get 1        1 = 11
+  T1> state        (no such command in SQLite)
+  T1> commit       ok
+  T2> checkpoint   busy|log|checkpointed = 0|3|3
+  T1> get 1        1 = 13
+  final: 1 = 13, 2 = 20
+== summary
+test       platodb    sqlite
+G0         prevented  prevented
+G1a        prevented  prevented
+G1b        prevented  prevented
+G1c        prevented  prevented
+OTV        prevented  prevented
+PMP        prevented  prevented
+P4         prevented  prevented
+G-single   prevented  prevented
+G2-item    prevented  prevented
+G2         prevented  prevented
+reader     -          -
+== busy: one process holds the writer lock for a second
+-- busy timeout 0 (the default): gives up at once
+error 55P03: database is locked: the writer lock is held elsewhere
+-- busy timeout 5000 ms: waits for the lock
+txn: begin write at 0 wal frames
+txn: commit, 1 wal frames
+txn: end
+ok
+txn: begin write at 1 wal frames
+txn: end
+-- the holder:
+ok
+ok
+ok
+1 = 1, 2 = 2

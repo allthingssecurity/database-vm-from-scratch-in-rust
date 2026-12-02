@@ -1,0 +1,23 @@
+# VM db2, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 08:29 UTC
+# Hermitage's G2-item steps on PostgreSQL 19 through two connections (a throwaway psycopg 3.1.17 script run as the postgres user; each step sent in this order and its answer awaited; nothing blocks, the rows differ).
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+== G2-item, repeatable read
+  T1> begin isolation level repeatable read                ok
+  T2> begin isolation level repeatable read                ok
+  T1> select * from test where id in (1, 2)                1 = 10, 2 = 20
+  T2> select * from test where id in (1, 2)                1 = 10, 2 = 20
+  T1> update test set value = 11 where id = 1              ok
+  T2> update test set value = 21 where id = 2              ok
+  T1> commit                                               ok
+  T2> commit                                               ok
+  final: 1 = 11, 2 = 21
+== G2-item, serializable
+  T1> begin isolation level serializable                   ok
+  T2> begin isolation level serializable                   ok
+  T1> select * from test where id in (1, 2)                1 = 10, 2 = 20
+  T2> select * from test where id in (1, 2)                1 = 10, 2 = 20
+  T1> update test set value = 11 where id = 1              ok
+  T2> update test set value = 21 where id = 2              ok
+  T1> commit                                               ok
+  T2> commit                                               ERROR 40001: could not serialize access due to read/write dependencies among transactions
+  final: 1 = 11, 2 = 20
