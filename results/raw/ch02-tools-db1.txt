@@ -1,0 +1,34 @@
+# VM db1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:50 UTC
+$ rustup show active-toolchain
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/home/user/code/platodb/rust-toolchain.toml')
+$ ls /usr/local/bin
+cargo
+cargo-clippy
+cargo-fmt
+cargo-miri
+clippy-driver
+rls
+rust-analyzer
+rust-gdb
+rust-gdbgui
+rust-lldb
+rustc
+rustdoc
+rustfmt
+rustup
+sqldiff
+sqlite3
+sqlite3_analyzer
+sqlite3_rsync
+wasmtime
+$ sqlite3_analyzer --version
+3.54.1 2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76
+$ which sqlite3 psql
+/usr/local/bin/sqlite3
+/usr/bin/psql
+0
+$ cargo build --release -q --locked -p platodb-cli --target wasm32-wasip2
+97717 target/wasm32-wasip2/release/platodb.wasm
+50eea93a839fe3b69430035e90338c247e9f9f15c75728992052dc063ad421de  target/wasm32-wasip2/release/platodb.wasm
+0000000 00 61 73 6d 0d 00 01 00
+0000008

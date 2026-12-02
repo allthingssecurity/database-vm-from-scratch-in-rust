@@ -1,0 +1,37 @@
+# VM db1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:49 UTC
+== versions
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+Ver Cluster Port Status Owner    Data directory              Log file
+19  main    5432 online postgres /var/lib/postgresql/19/main /var/log/postgresql/postgresql-19-main.log
+3.54.1 2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76 (64-bit)
+3.54.1
+== disks
+NAME      SIZE MODEL
+loop0   274.7M 
+loop1    66.8M 
+loop2    32.5M 
+sda        30G PersistentDisk
+nvme0n1   375G nvme_card
+TARGET   SOURCE       FSTYPE OPTIONS
+/mnt/ssd /dev/nvme0n1 ext4   rw,relatime
+nvme0n1 write_cache: write back, fua: 1
+== 8 KiB writes, fdatasync after each, on /mnt/ssd: fallocated file
+blocks still unwritten: 20480
+  write: IOPS=3381, BW=26.4MiB/s (27.7MB/s)(80.0MiB/3028msec); 0 zone resets
+    clat (nsec): min=6573, max=41389, avg=8833.31, stdev=2302.81
+     |  50th=[ 7648],  99th=[17792]
+    sync (usec): min=259, max=2061, avg=284.92, stdev=23.60
+     |  50th=[  281],  99th=[  334]
+ext4 journal commits: 10239
+== 8 KiB writes, fdatasync after each, on /mnt/ssd: same file again
+blocks still unwritten: 0
+  write: IOPS=10.2k, BW=79.5MiB/s (83.4MB/s)(80.0MiB/1006msec); 0 zone resets
+    clat (nsec): min=4086, max=42844, avg=5143.95, stdev=1662.57
+     |  50th=[ 4576],  99th=[11328]
+    sync (usec): min=79, max=614, avg=91.58, stdev=23.22
+     |  50th=[   85],  99th=[  204]
+ext4 journal commits: 0

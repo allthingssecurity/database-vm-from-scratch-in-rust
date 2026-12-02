@@ -1,0 +1,15 @@
+# VM db1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:47 UTC
+== fresh file system, at once
+     |  50th=[ 7904],  99th=[18560]
+    sync (usec): min=246, max=1732, avg=307.73, stdev=100.45
+     |  50th=[  285],  99th=[  857]
+== background writes, every 10 s
+10 s: 133 MiB/s written, ext4lazyinit running
+20 s: 133 MiB/s written, ext4lazyinit running
+30 s: 133 MiB/s written, ext4lazyinit running
+40 s: 133 MiB/s written, ext4lazyinit running
+50 s: 40 MiB/s written, ext4lazyinit gone
+== the same check, now
+     |  50th=[ 7648],  99th=[17792]
+    sync (usec): min=260, max=1269, avg=286.22, stdev=21.99
+     |  50th=[  281],  99th=[  359]

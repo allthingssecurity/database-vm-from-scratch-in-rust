@@ -1,0 +1,23 @@
+# VM db1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:50 UTC
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.17s
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/e84143e3e2ecc3c0/out/platodb-e84143e3e2ecc3c0)
+
+running 3 tests
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/ad6dbf507ae8ed23/out/version-ad6dbf507ae8ed23)
+
+running 2 tests
+test rejects_an_unknown_argument ... ok
+test prints_its_version ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+0.58 s wall, 229320 KB max RSS

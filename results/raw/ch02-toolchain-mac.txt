@@ -1,0 +1,18 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, 2026-12-02 05:39 UTC
+$ cd code/platodb
+$ rustup --version
+rustup 1.29.3 (edbc831ce 2026-11-02)
+info: This is the version for the rustup toolchain manager, not the rustc compiler.
+info: syncing channel updates for 1.100.1-aarch64-apple-darwin
+info: latest update on 2026-11-27 for version 1.100.1 (20ddd0171 2026-11-25)
+info: downloading 7 components
+warn: the missing active toolchain `1.100.1-aarch64-apple-darwin` has been auto-installed
+warn: this might cause rustup commands to take longer time to finish than expected
+info: you may opt out with `RUSTUP_AUTO_INSTALL=0` or `rustup set auto-install disable`
+info: the currently active `rustc` version is `rustc 1.100.1 (20ddd0171 2026-11-25)`
+$ rustup toolchain install
+info: using existing install for 1.100.1-aarch64-apple-darwin
+info: the active toolchain `1.100.1-aarch64-apple-darwin` has been installed
+info: it's active because: overridden by '/Users/user/projects/db-book/code/platodb/rust-toolchain.toml'
+info: checking for self-update (current version: 1.29.3)
+rustup toolchain install 2>&1  0.04s user 0.01s system 41% cpu 0.106 total
