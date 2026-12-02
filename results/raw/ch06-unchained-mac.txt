@@ -1,0 +1,26 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 07:43 UTC. A throwaway build: frame_crc ignores the previous frame's CRC (no chain); everything else as at the ch06 snapshot. The second run adds a throwaway diagnostic that classifies every WAL frame and database page of the failing crash against the files at the start of that writer's life (untouched lines left out).
+$ cargo test -q -p platodb-store --test crash -- --nocapture
+running 1 test
+900 crashes: 697 recovered the last commit, 203 the one in flight
+unsynced writes: 2037 kept, 1937 lost, 1968 torn
+scan stopped at bad header                1
+scan stopped at crc chain broken        156
+scan stopped at end of file             101
+scan stopped at old salt                642
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.30s
+$ PLATODB_CRASHES=20000 cargo test -q --release -p platodb-store --test crash -- --nocapture
+running 1 test
+recovery: Recovery { valid: 26, committed: 26, commits: 10, stop: Salt(26) }
+c.db-wal 20: written, kept Some((23, 28))
+c.db-wal 21: written, kept Some((10, 0))
+c.db-wal 22: written, kept Some((12, 0))
+c.db-wal 23: written, kept Some((23, 28))
+thread 'crashes_lose_nothing_that_was_committed' (999571) panicked at platodb-store/tests/crash.rs:173:21:
+crash 3033: page 15: used twice
+...
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.23s
+# Frames 0-19, 24 and 25 are "untouched": they were on disk when this writer
+# started. The full listing (untouched lines included) from the run before:
+# frame 24: page 11 commit 0; frame 25: page 0 commit 28; frame 26: page 0
+# commit 27 with an old salt (where the scan stopped).

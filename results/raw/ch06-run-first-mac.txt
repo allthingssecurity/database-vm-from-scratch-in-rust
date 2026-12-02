@@ -1,0 +1,69 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, 2026-12-02 ~07:25 UTC. The FIRST run of run.sh, before two fixes: close() after an auto-checkpoint did not restart the WAL (see 'big.db: wal 15393 frames'), and the wording '1 commits'. Kept as evidence for warstories-ch06.md 4.
+== one put, traced
+created t.db: 1 page of 4096 bytes
+wal: recovery: 0 valid frames, 0 commits, keeping 0 frames; stopped: no header
+inserted
+wal: header seq 0 salt 910a2dec89025cc1, synced
+wal: frame 0: page 1
+wal: frame 1: page 0 commit (2 pages)
+wal: sync: 2 frames committed
+wal: checkpoint: 2 pages copied, database synced
+wal: header seq 1 salt 5e41ab087439611e, synced
+writer version  1000 (platodb 0.1.0)
+header crc32c   0xd85f952c ok
+wal             empty (seq 1, scan stopped: end of file)
+== a writer killed with SIGKILL, and the WAL it leaves
+./run.sh: line 27: 16972 Killed: 9               "$P" debug writer k.db > writer.log
+writer: killed (exit status 137)
+checkpoint
+checkpointed
+k.db-wal: seq 12, salt 1fb03045cf1e9766; 24 frames, 1 commits, seq 12 (scan stopped: frame 24 has an old salt)
+frame   page  commit  salt              crc32c      state
+    0     80       0  1fb03045cf1e9766  0x60a02ea7  committed
+    1    133       0  1fb03045cf1e9766  0xd282e284  committed
+...
+  206    271       0  58b15d069ac8ef60  0x0437545d  invalid
+  207    283       0  58b15d069ac8ef60  0x89809d0e  invalid
+  208    298       0  58b15d069ac8ef60  0xa624ce4e  invalid
+  209      0     308  58b15d069ac8ef60  0x7c698439  invalid
+k.db: wal 24 frames, 1 commits, seq 12 (scan stopped: frame 24 has an old salt)
+k.db: ok, 1622 keys, height 2; pages: 40 tree, 256 overflow, 11 free
+== the kill -9 loop: 500 kills
+500 kills, 2723 transactions, every reported commit present and the contents equal to the model after each kill
+commits on disk but not yet reported: 292
+uncommitted frames dropped by recovery: 503
+killed before its first commit     80
+killed in a checkpoint             53
+killed in a transaction           367
+scan stopped at crc chain broken          11
+scan stopped at end of file                7
+scan stopped at old salt                 482
+crashed.db: wal 217 frames, 14 commits, seq 217 (scan stopped: frame 217 has an old salt)
+crashed.db: ok, 2526 keys, height 2; pages: 90 tree, 478 overflow, 16 free
+== the fault-injecting Vfs: 2,000 rounds of three crashes
+
+running 1 test
+6000 crashes: 4687 recovered the last commit, 1313 the one in flight
+unsynced writes: 13356 kept, 13249 lost, 13084 torn
+scan stopped at bad header                1
+scan stopped at crc chain broken       1075
+scan stopped at end of file             652
+scan stopped at no header                 4
+scan stopped at old salt               4268
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.06s
+
+== a million sessions in one transaction
+1000000 sessions put (random order, seed 1): file has 15393 pages
+pool of 512 frames: 850991 reads, 866383 writes (865871 by eviction)
+wal: 15393 frames written, 850991 pages written again in place, 1 commit, 3 syncs
+big.db: wal 15393 frames, 1 commits, seq 0 (scan stopped: end of file)
+big.db: ok, 1000000 keys, height 3; pages: 15392 tree, 0 overflow, 0 free
+== the file for the other OSes, and the same by the wasm build
+interchange.db: wal empty (seq 3, scan stopped: end of file)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+interchange.db and wasm-wal.db are identical
+-- the wasm build recovers the WAL the native kill loop left
+wasm-crashed.db: wal 217 frames, 14 commits, seq 217 (scan stopped: frame 217 has an old salt)
+wasm-crashed.db: ok, 2526 keys, height 2; pages: 90 tree, 478 overflow, 16 free
+nice -n 19 ./run.sh  24.95s user 8.82s system 71% cpu 47.435 total

@@ -1,0 +1,281 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), wasmtime 51.0.0, 2026-12-02 07:49 UTC. Counts; the kill loop's counts depend on timing.
+$ ./run.sh
+== one put, traced
+created t.db: 1 page of 4096 bytes
+wal: recovery: 0 valid frames, 0 commits, keeping 0 frames; stopped: no header
+inserted
+wal: header seq 0 salt 910a2dec89025cc1, synced
+wal: frame 0: page 1
+wal: frame 1: page 0 commit (2 pages)
+wal: sync: 2 frames committed
+wal: checkpoint: 2 pages copied, database synced
+wal: header seq 1 salt 5e41ab087439611e, synced
+writer version  1000 (platodb 0.1.0)
+header crc32c   0xd85f952c ok
+wal             empty (seq 1, scan stopped: end of file)
+== a writer killed with SIGKILL, and the WAL it leaves
+./run.sh: line 30: 18543 Killed: 9               "$P" debug writer k.db > writer.log
+writer: killed (exit status 137)
+commit 230
+commit 231
+k.db-wal: salt 6b0feb9411a49a69; 219 frames committed by 17 commits, seq 14 (scan stopped: end of file)
+frame   page  commit  salt              crc32c      state
+    0     44       0  6b0feb9411a49a69  0x52219836  committed
+    1     59       0  6b0feb9411a49a69  0xda241303  committed
+    2     61       0  6b0feb9411a49a69  0x23373d49  committed
+    3     82       0  6b0feb9411a49a69  0xf362abbc  committed
+    4    152       0  6b0feb9411a49a69  0x6d384528  committed
+    5    239     312  6b0feb9411a49a69  0xd3674d06  committed
+    6     10       0  6b0feb9411a49a69  0x9240b5d8  committed
+    7      9       0  6b0feb9411a49a69  0x657c0588  committed
+    8     11       0  6b0feb9411a49a69  0x0f45c197  committed
+    9     45       0  6b0feb9411a49a69  0x964687b5  committed
+   10     59       0  6b0feb9411a49a69  0xae43d7a1  committed
+   11     63       0  6b0feb9411a49a69  0x40719a63  committed
+   12     80       0  6b0feb9411a49a69  0xc468dcec  committed
+   13     82       0  6b0feb9411a49a69  0x98ae350a  committed
+   14    152       0  6b0feb9411a49a69  0xfee5af6f  committed
+   15    161       0  6b0feb9411a49a69  0x46576edb  committed
+   16    221       0  6b0feb9411a49a69  0x78aa4c96  committed
+   17    234       0  6b0feb9411a49a69  0xeef2fccd  committed
+   18    288       0  6b0feb9411a49a69  0xe624d65e  committed
+   19    312       0  6b0feb9411a49a69  0xcf7a6528  committed
+   20    313       0  6b0feb9411a49a69  0xb2fcd510  committed
+   21    314       0  6b0feb9411a49a69  0xc33041fa  committed
+   22    315       0  6b0feb9411a49a69  0x1dec4b73  committed
+   23      0     316  6b0feb9411a49a69  0x2d271ef6  committed
+   24     22       0  6b0feb9411a49a69  0x9be4dd28  committed
+   25     45       0  6b0feb9411a49a69  0xd2d06c8e  committed
+   26     59       0  6b0feb9411a49a69  0xac027523  committed
+   27     63       0  6b0feb9411a49a69  0x43b3d85f  committed
+   28     83       0  6b0feb9411a49a69  0x45d3013e  committed
+   29    212       0  6b0feb9411a49a69  0x1d886645  committed
+   30    311       0  6b0feb9411a49a69  0x004e0aff  committed
+   31    316       0  6b0feb9411a49a69  0xa2d16f51  committed
+   32    317       0  6b0feb9411a49a69  0x63b1bd90  committed
+   33    318       0  6b0feb9411a49a69  0xe2901237  committed
+   34    319       0  6b0feb9411a49a69  0xfbe5b39d  committed
+   35      0     320  6b0feb9411a49a69  0x073d43d9  committed
+   36      9       0  6b0feb9411a49a69  0x6abea334  committed
+   37     44       0  6b0feb9411a49a69  0x37730195  committed
+   38     59       0  6b0feb9411a49a69  0x4abb342c  committed
+   39     61       0  6b0feb9411a49a69  0x7f454ae3  committed
+   40     75       0  6b0feb9411a49a69  0x1272403c  committed
+   41    114       0  6b0feb9411a49a69  0x79669164  committed
+   42    234       0  6b0feb9411a49a69  0x2cced999  committed
+   43    320       0  6b0feb9411a49a69  0x2abbaea0  committed
+   44    321       0  6b0feb9411a49a69  0x27356600  committed
+   45    322       0  6b0feb9411a49a69  0xeae997ff  committed
+   46    323       0  6b0feb9411a49a69  0x1f36be4f  committed
+   47      0     324  6b0feb9411a49a69  0x74a1dd2e  committed
+   48      9       0  6b0feb9411a49a69  0xbe7a0dca  committed
+   49     10       0  6b0feb9411a49a69  0xd5bcbb59  committed
+   50     11       0  6b0feb9411a49a69  0xcbbcbffd  committed
+   51     44       0  6b0feb9411a49a69  0xcd168624  committed
+   52     58       0  6b0feb9411a49a69  0xe8734d21  committed
+   53     59       0  6b0feb9411a49a69  0x7c97e4b2  committed
+   54     77       0  6b0feb9411a49a69  0x23fc7546  committed
+   55     80       0  6b0feb9411a49a69  0xde99d921  committed
+   56     82       0  6b0feb9411a49a69  0x42ff70a3  committed
+   57     85       0  6b0feb9411a49a69  0xc4e1ccb0  committed
+   58     86       0  6b0feb9411a49a69  0x3c0ac3ae  committed
+   59     87       0  6b0feb9411a49a69  0x0ad102ca  committed
+   60     88       0  6b0feb9411a49a69  0xae9678ef  committed
+   61    143       0  6b0feb9411a49a69  0xfd21aaef  committed
+   62    161       0  6b0feb9411a49a69  0x313686a6  committed
+   63    206       0  6b0feb9411a49a69  0x337fb160  committed
+   64    239       0  6b0feb9411a49a69  0x817b6658  committed
+   65    283       0  6b0feb9411a49a69  0x627ac170  committed
+   66    324       0  6b0feb9411a49a69  0x3c31f2f7  committed
+   67      0     325  6b0feb9411a49a69  0xf28cf2fc  committed
+   68    283       0  6b0feb9411a49a69  0x95cbd2bc  committed
+   69    135       0  6b0feb9411a49a69  0xadf63ad0  committed
+   70    221       0  6b0feb9411a49a69  0x690055b7  committed
+   71      9       0  6b0feb9411a49a69  0x25891413  committed
+   72     34       0  6b0feb9411a49a69  0x811cdbb0  committed
+   73     44       0  6b0feb9411a49a69  0xdc8f2ee4  committed
+   74     45       0  6b0feb9411a49a69  0x5f247385  committed
+   75     58       0  6b0feb9411a49a69  0x63ad7389  committed
+   76     59       0  6b0feb9411a49a69  0xe6aeee6e  committed
+   77     75       0  6b0feb9411a49a69  0xd81f48da  committed
+   78     80       0  6b0feb9411a49a69  0xf6d70f25  committed
+   79     83       0  6b0feb9411a49a69  0x152649eb  committed
+   80    118       0  6b0feb9411a49a69  0xa06e08e8  committed
+   81    126       0  6b0feb9411a49a69  0x81230310  committed
+   82    152       0  6b0feb9411a49a69  0xe5d97206  committed
+   83    178       0  6b0feb9411a49a69  0x62a15869  committed
+   84    212       0  6b0feb9411a49a69  0x6184b376  committed
+   85    325       0  6b0feb9411a49a69  0x6954f4d7  committed
+   86    326       0  6b0feb9411a49a69  0x9faa8303  committed
+   87    327       0  6b0feb9411a49a69  0x60bc1904  committed
+   88    328       0  6b0feb9411a49a69  0xbc485339  committed
+   89      0     329  6b0feb9411a49a69  0x198c60fc  committed
+   90     34       0  6b0feb9411a49a69  0x9d199ada  committed
+   91     59       0  6b0feb9411a49a69  0xe2e63a5f  committed
+   92     63       0  6b0feb9411a49a69  0x0ce71ab0  committed
+   93     77       0  6b0feb9411a49a69  0x3291e3cd  committed
+   94     80       0  6b0feb9411a49a69  0xbaaefd38  committed
+   95    157       0  6b0feb9411a49a69  0xfcb70eb8  committed
+   96    298       0  6b0feb9411a49a69  0x8313ccb4  committed
+   97    329       0  6b0feb9411a49a69  0xe24b9b8f  committed
+   98    330       0  6b0feb9411a49a69  0x637a1393  committed
+   99    331       0  6b0feb9411a49a69  0x6ea3a9a6  committed
+  100    332       0  6b0feb9411a49a69  0xeac839dc  committed
+  101    333       0  6b0feb9411a49a69  0xe1d1b346  committed
+  102      0     334  6b0feb9411a49a69  0x30416cb8  committed
+  103    298       0  6b0feb9411a49a69  0xeeffa18f  committed
+  104      9       0  6b0feb9411a49a69  0xb8a2f040  committed
+  105     22       0  6b0feb9411a49a69  0xe8ee22bc  committed
+  106     34       0  6b0feb9411a49a69  0x7aa59c3b  committed
+  107     59       0  6b0feb9411a49a69  0x8d2a3cba  committed
+  108     61       0  6b0feb9411a49a69  0x28c73d51  committed
+  109    126       0  6b0feb9411a49a69  0x83e73885  committed
+  110    143       0  6b0feb9411a49a69  0x12307df7  committed
+  111    144       0  6b0feb9411a49a69  0x7a95e7fd  committed
+  112    196       0  6b0feb9411a49a69  0x1b9c0f33  committed
+  113    221       0  6b0feb9411a49a69  0x18f9e539  committed
+  114    272       0  6b0feb9411a49a69  0x0a307fd0  committed
+  115    288       0  6b0feb9411a49a69  0x74ebc4d0  committed
+  116    311     334  6b0feb9411a49a69  0xf67da4b3  committed
+  117     10       0  6b0feb9411a49a69  0xd9df8f3b  committed
+  118     22       0  6b0feb9411a49a69  0x7131be98  committed
+  119     59       0  6b0feb9411a49a69  0xe6733e74  committed
+  120     82       0  6b0feb9411a49a69  0xd072a90e  committed
+  121    172       0  6b0feb9411a49a69  0xd9091425  committed
+  122    288       0  6b0feb9411a49a69  0x386d16fb  committed
+  123      0     334  6b0feb9411a49a69  0x45201dfa  committed
+  124     54       0  6b0feb9411a49a69  0x039502d3  committed
+  125     59       0  6b0feb9411a49a69  0x85537fb5  committed
+  126     83       0  6b0feb9411a49a69  0xaa832419  committed
+  127    133       0  6b0feb9411a49a69  0xb191a98c  committed
+  128    144       0  6b0feb9411a49a69  0xf79b2863  committed
+  129    234       0  6b0feb9411a49a69  0xb126112d  committed
+  130    272     334  6b0feb9411a49a69  0x6b621530  committed
+  131     44       0  6b0feb9411a49a69  0x8eebbccc  committed
+  132     59       0  6b0feb9411a49a69  0x755ef849  committed
+  133     67       0  6b0feb9411a49a69  0xe7706f7a  committed
+  134     77       0  6b0feb9411a49a69  0x3f6f64f4  committed
+  135    143       0  6b0feb9411a49a69  0x0cba3d58  committed
+  136    144       0  6b0feb9411a49a69  0x1fc4f149  committed
+  137    152       0  6b0feb9411a49a69  0xde9b645f  committed
+  138    196       0  6b0feb9411a49a69  0x16591056  committed
+  139    212       0  6b0feb9411a49a69  0x9d9cb874  committed
+  140    221       0  6b0feb9411a49a69  0xf7713d76  committed
+  141    234       0  6b0feb9411a49a69  0xa35d23a5  committed
+  142    239       0  6b0feb9411a49a69  0x975d2854  committed
+  143    283       0  6b0feb9411a49a69  0xa6426dfa  committed
+  144    288     334  6b0feb9411a49a69  0xd80608fa  committed
+  145     34       0  6b0feb9411a49a69  0xf72e68a8  committed
+  146     59       0  6b0feb9411a49a69  0x426ef437  committed
+  147     61       0  6b0feb9411a49a69  0xf27296f2  committed
+  148     77     334  6b0feb9411a49a69  0x3ad9f7ce  committed
+  149     59       0  6b0feb9411a49a69  0x197fca4d  committed
+  150     67       0  6b0feb9411a49a69  0x82448ca3  committed
+  151     80       0  6b0feb9411a49a69  0x1282ee9d  committed
+  152    118       0  6b0feb9411a49a69  0x11e1c616  committed
+  153    126       0  6b0feb9411a49a69  0xdf8992fe  committed
+  154    135       0  6b0feb9411a49a69  0x9263488d  committed
+  155    143       0  6b0feb9411a49a69  0x139ee566  committed
+  156    152       0  6b0feb9411a49a69  0x64cd6e2f  committed
+  157    157       0  6b0feb9411a49a69  0x0314d744  committed
+  158    271       0  6b0feb9411a49a69  0x91a327f2  committed
+  159    311     334  6b0feb9411a49a69  0xac0e8656  committed
+  160      9       0  6b0feb9411a49a69  0x5247375b  committed
+  161     44       0  6b0feb9411a49a69  0x30484a3f  committed
+  162     59       0  6b0feb9411a49a69  0x2fd7e4ed  committed
+  163     61       0  6b0feb9411a49a69  0xd7d612d9  committed
+  164     67       0  6b0feb9411a49a69  0x4ed4ef3d  committed
+  165    114       0  6b0feb9411a49a69  0x1edcc5e4  committed
+  166    152       0  6b0feb9411a49a69  0x734170d7  committed
+  167    172       0  6b0feb9411a49a69  0x3d2ad951  committed
+  168    221       0  6b0feb9411a49a69  0x7b80297d  committed
+  169    261       0  6b0feb9411a49a69  0x533a1b57  committed
+  170      0     334  6b0feb9411a49a69  0xaaf28778  committed
+  171    261       0  6b0feb9411a49a69  0x69cf6f7f  committed
+  172     10       0  6b0feb9411a49a69  0x2bc140f9  committed
+  173     34       0  6b0feb9411a49a69  0xaff6292a  committed
+  174     45       0  6b0feb9411a49a69  0x63ebc0f6  committed
+  175     54       0  6b0feb9411a49a69  0xc1f2a722  committed
+  176     58       0  6b0feb9411a49a69  0x9efeabac  committed
+  177     59       0  6b0feb9411a49a69  0x18515236  committed
+  178     63       0  6b0feb9411a49a69  0xdf6bf670  committed
+  179     83       0  6b0feb9411a49a69  0x357dcae9  committed
+  180    114       0  6b0feb9411a49a69  0x048c285f  committed
+  181    126       0  6b0feb9411a49a69  0xdf69a8b8  committed
+  182    172       0  6b0feb9411a49a69  0x57ef4cd0  committed
+  183    178       0  6b0feb9411a49a69  0xff538687  committed
+  184    196       0  6b0feb9411a49a69  0x5468022f  committed
+  185    234       0  6b0feb9411a49a69  0xe54934dc  committed
+  186    271       0  6b0feb9411a49a69  0x8becf2f5  committed
+  187    283       0  6b0feb9411a49a69  0x5dea0ea9  committed
+  188      0     334  6b0feb9411a49a69  0x79d429aa  committed
+  189     22       0  6b0feb9411a49a69  0xb9444d55  committed
+  190     59       0  6b0feb9411a49a69  0xd7877ea0  committed
+  191    157     334  6b0feb9411a49a69  0x9157787c  committed
+  192      9       0  6b0feb9411a49a69  0x1d2ccaf2  committed
+  193     11       0  6b0feb9411a49a69  0x0c4320e2  committed
+  194     22       0  6b0feb9411a49a69  0x7db7325e  committed
+  195     58       0  6b0feb9411a49a69  0xeb3501fa  committed
+  196     59       0  6b0feb9411a49a69  0x4b3f6a2a  committed
+  197     63       0  6b0feb9411a49a69  0x111af5b9  committed
+  198     67       0  6b0feb9411a49a69  0x47bde77f  committed
+  199     75       0  6b0feb9411a49a69  0x1ce1c737  committed
+  200     83       0  6b0feb9411a49a69  0x8cdaf3ad  committed
+  201     85       0  6b0feb9411a49a69  0x9de5f408  committed
+  202     86       0  6b0feb9411a49a69  0x13de83bc  committed
+  203    114       0  6b0feb9411a49a69  0xea359492  committed
+  204    126       0  6b0feb9411a49a69  0xcd1cb619  committed
+  205    135       0  6b0feb9411a49a69  0x33a9fcde  committed
+  206    144       0  6b0feb9411a49a69  0xd9d78fed  committed
+  207    157       0  6b0feb9411a49a69  0x009f05bc  committed
+  208    161       0  6b0feb9411a49a69  0x8ed8ced7  committed
+  209    172       0  6b0feb9411a49a69  0x59470a3a  committed
+  210    196       0  6b0feb9411a49a69  0xad47e598  committed
+  211    197       0  6b0feb9411a49a69  0x8c2b6a35  committed
+  212    212       0  6b0feb9411a49a69  0xf63e1d9e  committed
+  213    221       0  6b0feb9411a49a69  0x9431a7b3  committed
+  214    238       0  6b0feb9411a49a69  0xab619aa9  committed
+  215    239       0  6b0feb9411a49a69  0xa3304801  committed
+  216    298       0  6b0feb9411a49a69  0x65b2ac71  committed
+  217    324       0  6b0feb9411a49a69  0x378149f3  committed
+  218      0     334  6b0feb9411a49a69  0xf0f25a11  committed
+k.db: wal 219 frames committed by 17 commits, seq 14 (scan stopped: end of file)
+k.db: ok, 1784 keys, height 2; pages: 43 tree, 285 overflow, 5 free
+== the kill -9 loop: 500 kills
+500 kills, 3460 transactions, every reported commit present and the contents equal to the model after each kill
+commits on disk but not yet reported: 344
+uncommitted frames dropped by recovery: 577
+killed before its first commit     56
+killed in a checkpoint             42
+killed in a transaction           402
+scan stopped at crc chain broken           6
+scan stopped at end of file                6
+scan stopped at old salt                 488
+crashed.db: wal 90 frames committed by 5 commits, seq 281 (scan stopped: frame 94 fails the crc chain)
+crashed.db: ok, 2593 keys, height 2; pages: 92 tree, 434 overflow, 82 free
+== the fault-injecting Vfs: 2,000 rounds of three crashes
+
+running 1 test
+6000 crashes: 4687 recovered the last commit, 1313 the one in flight
+unsynced writes: 13356 kept, 13249 lost, 13084 torn
+scan stopped at bad header                1
+scan stopped at crc chain broken       1075
+scan stopped at end of file             652
+scan stopped at no header                 4
+scan stopped at old salt               4268
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.98s
+
+== a million sessions in one transaction
+1000000 sessions put (random order, seed 1): file has 15393 pages
+pool of 512 frames: 850991 reads, 866383 writes (865871 by eviction)
+wal: 15393 frames written, 850991 pages written again in place, 1 commit, 3 syncs
+big.db: wal empty (seq 1, scan stopped: end of file)
+big.db: ok, 1000000 keys, height 3; pages: 15392 tree, 0 overflow, 0 free
+== the file for the other OSes, and the same by the wasm build
+interchange.db: wal empty (seq 3, scan stopped: end of file)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+interchange.db and wasm-wal.db are identical
+-- the wasm build recovers the WAL the native kill loop left
+wasm-crashed.db: wal 90 frames committed by 5 commits, seq 281 (scan stopped: frame 94 fails the crc chain)
+wasm-crashed.db: ok, 2593 keys, height 2; pages: 92 tree, 434 overflow, 82 free

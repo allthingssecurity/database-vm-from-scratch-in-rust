@@ -1,0 +1,20 @@
+# Mac (the author's): macOS 27.2.1, Apple M4 Pro, internal SSD, APFS, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 07:40 UTC. Timings: this machine only. SQLite: the 3.54.1 shell built from the amalgamation (research/notes-ch03.md), given as SQLITE3.
+$ SQLITE3=.../sqlite3 ./bench.sh
+sqlite 3.54.1
+== platodb: 2000 commits, 5 runs
+2000 commits in 6.759 s: 296 commits/s, 3379.4 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+2000 commits in 7.163 s: 279 commits/s, 3581.5 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+2000 commits in 7.482 s: 267 commits/s, 3741.2 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+2000 commits in 7.651 s: 261 commits/s, 3825.5 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+2000 commits in 6.762 s: 296 commits/s, 3380.9 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+== SQLite WAL, synchronous=FULL, fullfsync=ON: 2000 commits, 5 runs
+2000 commits in 7.525 s: 266 commits/s (2000 rows)
+2000 commits in 7.607 s: 263 commits/s (2000 rows)
+2000 commits in 7.797 s: 257 commits/s (2000 rows)
+2000 commits in 7.655 s: 261 commits/s (2000 rows)
+2000 commits in 7.413 s: 270 commits/s (2000 rows)

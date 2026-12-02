@@ -1,0 +1,298 @@
+# VM db1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 07:52 UTC
+$ WORK=/mnt/ssd/ch06 ./run.sh
+== one put, traced
+created t.db: 1 page of 4096 bytes
+wal: recovery: 0 valid frames, 0 commits, keeping 0 frames; stopped: no header
+inserted
+wal: header seq 0 salt 910a2dec89025cc1, synced
+wal: frame 0: page 1
+wal: frame 1: page 0 commit (2 pages)
+wal: sync: 2 frames committed
+wal: checkpoint: 2 pages copied, database synced
+wal: header seq 1 salt 5e41ab087439611e, synced
+writer version  1000 (platodb 0.1.0)
+header crc32c   0xd85f952c ok
+wal             empty (seq 1, scan stopped: end of file)
+== a writer killed with SIGKILL, and the WAL it leaves
+Killed
+writer: killed (exit status 137)
+checkpoint
+checkpointed
+k.db-wal: salt 2b5522295cd629c7; empty (seq 191, scan stopped: frame 0 has an old salt)
+frame   page  commit  salt              crc32c      state
+    0     10       0  90d2f2c5e69bbc12  0x0af2e5b6  invalid
+    1    122       0  90d2f2c5e69bbc12  0x336a01fd  invalid
+    2    126       0  90d2f2c5e69bbc12  0x7ca6f204  invalid
+    3    135       0  90d2f2c5e69bbc12  0x8a23d8f2  invalid
+    4    225       0  90d2f2c5e69bbc12  0xc5dcb677  invalid
+    5    238       0  90d2f2c5e69bbc12  0x582e3b2b  invalid
+    6    262       0  90d2f2c5e69bbc12  0x8c283409  invalid
+    7    298       0  90d2f2c5e69bbc12  0x830a11a3  invalid
+    8    311       0  90d2f2c5e69bbc12  0x70432b0f  invalid
+    9    376       0  90d2f2c5e69bbc12  0x619149ea  invalid
+   10    482       0  90d2f2c5e69bbc12  0x87b84a9e  invalid
+   11      0     585  90d2f2c5e69bbc12  0xd06afd58  invalid
+   12     60       0  90d2f2c5e69bbc12  0x7bf05be7  invalid
+   13      9       0  90d2f2c5e69bbc12  0x941d2e76  invalid
+   14     77       0  90d2f2c5e69bbc12  0xa0b2d44c  invalid
+   15    122       0  90d2f2c5e69bbc12  0x246b6a71  invalid
+   16    164       0  90d2f2c5e69bbc12  0x55ce2119  invalid
+   17    216       0  90d2f2c5e69bbc12  0x6c182182  invalid
+   18    262       0  90d2f2c5e69bbc12  0xe8fca5a3  invalid
+   19    575       0  90d2f2c5e69bbc12  0x9b887d7e  invalid
+   20    576       0  90d2f2c5e69bbc12  0xdaa73bcf  invalid
+   21      0     585  90d2f2c5e69bbc12  0x99644dd3  invalid
+   22     45       0  90d2f2c5e69bbc12  0xa4bd5780  invalid
+   23    326       0  90d2f2c5e69bbc12  0xb8d099cc  invalid
+   24    137       0  90d2f2c5e69bbc12  0x3aad2dc5  invalid
+   25    528       0  90d2f2c5e69bbc12  0xcff76f1f  invalid
+   26     78       0  90d2f2c5e69bbc12  0xe74db71f  invalid
+   27    226       0  90d2f2c5e69bbc12  0x37cef938  invalid
+   28    410       0  90d2f2c5e69bbc12  0xc67c6718  invalid
+   29    113       0  90d2f2c5e69bbc12  0x6ed8c901  invalid
+   30      2       0  90d2f2c5e69bbc12  0xd0319186  invalid
+   31     10       0  90d2f2c5e69bbc12  0x5eb25514  invalid
+   32     42       0  90d2f2c5e69bbc12  0x0d9533dc  invalid
+   33     44       0  90d2f2c5e69bbc12  0x5fa55273  invalid
+   34     58       0  90d2f2c5e69bbc12  0xbe3acf1b  invalid
+   35     63       0  90d2f2c5e69bbc12  0xe92a7d43  invalid
+   36     90       0  90d2f2c5e69bbc12  0x1b99bbcb  invalid
+   37    116       0  90d2f2c5e69bbc12  0xc0c3a32b  invalid
+   38    122       0  90d2f2c5e69bbc12  0x57548a9c  invalid
+   39    135       0  90d2f2c5e69bbc12  0xfdb28a37  invalid
+   40    144       0  90d2f2c5e69bbc12  0x9e0dbe7c  invalid
+   41    152       0  90d2f2c5e69bbc12  0x8e24f060  invalid
+   42    225       0  90d2f2c5e69bbc12  0x0fc7265d  invalid
+   43    262       0  90d2f2c5e69bbc12  0x2375aecc  invalid
+   44    288       0  90d2f2c5e69bbc12  0x5ca84bf8  invalid
+   45    305       0  90d2f2c5e69bbc12  0xaae861b6  invalid
+   46    376       0  90d2f2c5e69bbc12  0xe743a6c7  invalid
+   47      0     585  90d2f2c5e69bbc12  0x95a39cd5  invalid
+   48     75       0  90d2f2c5e69bbc12  0xef62fdb1  invalid
+   49    122       0  90d2f2c5e69bbc12  0x329018ad  invalid
+   50    144       0  90d2f2c5e69bbc12  0x089af4b3  invalid
+   51    152       0  90d2f2c5e69bbc12  0x1e471e15  invalid
+   52    160       0  90d2f2c5e69bbc12  0xdfb23a10  invalid
+   53    262       0  90d2f2c5e69bbc12  0xd70d7da1  invalid
+   54    291       0  90d2f2c5e69bbc12  0x37cc1861  invalid
+   55    298       0  90d2f2c5e69bbc12  0x1f97b6c0  invalid
+   56    304       0  90d2f2c5e69bbc12  0xee473093  invalid
+   57    335       0  90d2f2c5e69bbc12  0xc91e7e5a  invalid
+   58    341       0  90d2f2c5e69bbc12  0xdd756915  invalid
+   59    377       0  90d2f2c5e69bbc12  0x657ce482  invalid
+   60    425       0  90d2f2c5e69bbc12  0x7873bd1d  invalid
+   61    482       0  90d2f2c5e69bbc12  0x3bf290a3  invalid
+   62    536       0  90d2f2c5e69bbc12  0xb04d5911  invalid
+   63      0     585  90d2f2c5e69bbc12  0xd2dbc290  invalid
+   64     10       0  90d2f2c5e69bbc12  0x2567fb8c  invalid
+   65    122       0  90d2f2c5e69bbc12  0xbd31a8b8  invalid
+   66    298     585  90d2f2c5e69bbc12  0x0152d929  invalid
+   67    367       0  90d2f2c5e69bbc12  0xfcc7a0d4  invalid
+   68     77       0  90d2f2c5e69bbc12  0xedc26035  invalid
+   69    440       0  90d2f2c5e69bbc12  0x533c7ee8  invalid
+   70     11       0  90d2f2c5e69bbc12  0xefa19d17  invalid
+   71     59       0  90d2f2c5e69bbc12  0x477107a9  invalid
+   72     61       0  90d2f2c5e69bbc12  0xff0e3a4e  invalid
+   73    118       0  90d2f2c5e69bbc12  0x9ce92500  invalid
+   74    122       0  90d2f2c5e69bbc12  0x815c0a4f  invalid
+   75    135       0  90d2f2c5e69bbc12  0xc13f72c9  invalid
+   76    203       0  90d2f2c5e69bbc12  0xd90b4188  invalid
+   77    261       0  90d2f2c5e69bbc12  0x24d355b3  invalid
+   78    262       0  90d2f2c5e69bbc12  0xfc2566ad  invalid
+   79    272       0  90d2f2c5e69bbc12  0x09cb094b  invalid
+   80    288       0  90d2f2c5e69bbc12  0x685c1f86  invalid
+   81    428       0  90d2f2c5e69bbc12  0xe0def3bc  invalid
+   82    459       0  90d2f2c5e69bbc12  0xdf554105  invalid
+   83    474       0  90d2f2c5e69bbc12  0xe6350846  invalid
+   84    482       0  90d2f2c5e69bbc12  0xe163b79c  invalid
+   85    497       0  90d2f2c5e69bbc12  0x466a2e57  invalid
+   86      0     585  90d2f2c5e69bbc12  0x8b365ba4  invalid
+   87    122       0  90d2f2c5e69bbc12  0x0e9c2741  invalid
+   88    139       0  90d2f2c5e69bbc12  0x2b7ef11f  invalid
+   89    140       0  90d2f2c5e69bbc12  0x4df7cf46  invalid
+   90    262       0  90d2f2c5e69bbc12  0x39bb09e4  invalid
+   91    298       0  90d2f2c5e69bbc12  0x1ca96de3  invalid
+   92    403       0  90d2f2c5e69bbc12  0x9453c8f8  invalid
+   93    511       0  90d2f2c5e69bbc12  0x1d0cda98  invalid
+   94      0     585  90d2f2c5e69bbc12  0x70adcc1a  invalid
+   95     63       0  90d2f2c5e69bbc12  0x2d47f478  invalid
+   96    277       0  90d2f2c5e69bbc12  0xd0003f82  invalid
+   97    429       0  90d2f2c5e69bbc12  0x6eb0600c  invalid
+   98    332       0  90d2f2c5e69bbc12  0x72135c39  invalid
+   99     66       0  90d2f2c5e69bbc12  0x1d6a61b8  invalid
+  100    567       0  90d2f2c5e69bbc12  0x31b2fcdc  invalid
+  101    195       0  90d2f2c5e69bbc12  0xfbe92eff  invalid
+  102    528       0  90d2f2c5e69bbc12  0xe5eeef18  invalid
+  103    326       0  90d2f2c5e69bbc12  0xa3b1aa0b  invalid
+  104    157       0  90d2f2c5e69bbc12  0x6bd46450  invalid
+  105    425       0  90d2f2c5e69bbc12  0x714354ff  invalid
+  106     55       0  90d2f2c5e69bbc12  0xa861724d  invalid
+  107    143       0  90d2f2c5e69bbc12  0xc54f2a01  invalid
+  108    239       0  90d2f2c5e69bbc12  0xe2759b7a  invalid
+  109    267       0  90d2f2c5e69bbc12  0x85c01f81  invalid
+  110    512       0  90d2f2c5e69bbc12  0x6801ac23  invalid
+  111    389       0  90d2f2c5e69bbc12  0xb1a8dd59  invalid
+  112    322       0  90d2f2c5e69bbc12  0x89759050  invalid
+  113      2       0  90d2f2c5e69bbc12  0xea83bf80  invalid
+  114    294       0  90d2f2c5e69bbc12  0x4cc7c682  invalid
+  115     48       0  90d2f2c5e69bbc12  0x0ffbc9c0  invalid
+  116     59       0  90d2f2c5e69bbc12  0x6c820afd  invalid
+  117     82       0  90d2f2c5e69bbc12  0x4434d862  invalid
+  118    114       0  90d2f2c5e69bbc12  0x52173a17  invalid
+  119    122       0  90d2f2c5e69bbc12  0x9b3ae212  invalid
+  120    135       0  90d2f2c5e69bbc12  0xefcac682  invalid
+  121    161       0  90d2f2c5e69bbc12  0x1422490d  invalid
+  122    216       0  90d2f2c5e69bbc12  0x05efe1b8  invalid
+  123    262       0  90d2f2c5e69bbc12  0x5d6190b9  invalid
+  124    283       0  90d2f2c5e69bbc12  0xd5e9de9a  invalid
+  125    376       0  90d2f2c5e69bbc12  0xece00903  invalid
+  126    459       0  90d2f2c5e69bbc12  0xbab7d959  invalid
+  127    482       0  90d2f2c5e69bbc12  0xcd350bb5  invalid
+  128      0     585  90d2f2c5e69bbc12  0x8ca8f78c  invalid
+  129    114       0  90d2f2c5e69bbc12  0x106467cb  invalid
+  130    167       0  90d2f2c5e69bbc12  0x2dbb04d3  invalid
+  131    152       0  90d2f2c5e69bbc12  0xdf71605a  invalid
+  132     61       0  90d2f2c5e69bbc12  0xd253992a  invalid
+  133    111       0  90d2f2c5e69bbc12  0x36baa7c6  invalid
+  134     45       0  90d2f2c5e69bbc12  0x78b7ac49  invalid
+  135     59       0  90d2f2c5e69bbc12  0x748f97ae  invalid
+  136     90       0  90d2f2c5e69bbc12  0x172a2352  invalid
+  137    116       0  90d2f2c5e69bbc12  0xeff5de67  invalid
+  138    122       0  90d2f2c5e69bbc12  0x4b8a983b  invalid
+  139    133       0  90d2f2c5e69bbc12  0x70d6ce2e  invalid
+  140    137       0  90d2f2c5e69bbc12  0xd22433cc  invalid
+  141    161       0  90d2f2c5e69bbc12  0x6f2c43ed  invalid
+  142    225       0  90d2f2c5e69bbc12  0xaa376602  invalid
+  143    262       0  90d2f2c5e69bbc12  0xe25a8202  invalid
+  144    299       0  90d2f2c5e69bbc12  0xb41179b4  invalid
+  145    345       0  90d2f2c5e69bbc12  0x2d00ab31  invalid
+  146    376       0  90d2f2c5e69bbc12  0xc7979f4c  invalid
+  147    392       0  90d2f2c5e69bbc12  0x7639f7f2  invalid
+  148    466       0  90d2f2c5e69bbc12  0x2da4cb3a  invalid
+  149    580       0  90d2f2c5e69bbc12  0x42244b96  invalid
+  150      0     585  90d2f2c5e69bbc12  0x5f1d478b  invalid
+  151      6       0  90d2f2c5e69bbc12  0xcd2551d7  invalid
+  152      9       0  90d2f2c5e69bbc12  0x4c471384  invalid
+  153     11       0  90d2f2c5e69bbc12  0x28ec5414  invalid
+  154     34       0  90d2f2c5e69bbc12  0x3abd3eb0  invalid
+  155     36       0  90d2f2c5e69bbc12  0x62e567fc  invalid
+  156     72       0  90d2f2c5e69bbc12  0xa9a06b53  invalid
+  157     84       0  90d2f2c5e69bbc12  0xaf51c769  invalid
+  158     93       0  90d2f2c5e69bbc12  0x2d9c394c  invalid
+  159    114       0  90d2f2c5e69bbc12  0x7267fea4  invalid
+  160    122       0  90d2f2c5e69bbc12  0x60c39406  invalid
+  161    133       0  90d2f2c5e69bbc12  0x175ab48d  invalid
+  162    135       0  90d2f2c5e69bbc12  0xbc12def5  invalid
+  163    167       0  90d2f2c5e69bbc12  0xceb44863  invalid
+  164    195       0  90d2f2c5e69bbc12  0xb99b0e40  invalid
+  165    196       0  90d2f2c5e69bbc12  0x60100d05  invalid
+  166    216       0  90d2f2c5e69bbc12  0x55839fb6  invalid
+  167    262       0  90d2f2c5e69bbc12  0xfd668f76  invalid
+  168    267       0  90d2f2c5e69bbc12  0xf4a82e5a  invalid
+  169    294       0  90d2f2c5e69bbc12  0xbd12f161  invalid
+  170    394       0  90d2f2c5e69bbc12  0x371d3efc  invalid
+  171    425       0  90d2f2c5e69bbc12  0x01a5d153  invalid
+  172    457       0  90d2f2c5e69bbc12  0x85317bae  invalid
+  173    468       0  90d2f2c5e69bbc12  0x0ad10ba7  invalid
+  174      0     585  90d2f2c5e69bbc12  0x5a75e543  invalid
+  175     54       0  90d2f2c5e69bbc12  0x266005dd  invalid
+  176    122     585  90d2f2c5e69bbc12  0x9f8f700c  invalid
+  177    157       0  90d2f2c5e69bbc12  0xc4f5e5bb  invalid
+  178     44       0  90d2f2c5e69bbc12  0x68c67dad  invalid
+  179     63       0  90d2f2c5e69bbc12  0x8ba5d4ef  invalid
+  180     55       0  90d2f2c5e69bbc12  0x6ddc424c  invalid
+  181     61       0  90d2f2c5e69bbc12  0x1a6c4237  invalid
+  182     90       0  90d2f2c5e69bbc12  0xccdfdd5f  invalid
+  183    122       0  90d2f2c5e69bbc12  0x294bd8c3  invalid
+  184    212       0  90d2f2c5e69bbc12  0xf08fd9f2  invalid
+  185    216       0  90d2f2c5e69bbc12  0x28b45eb6  invalid
+  186    262       0  90d2f2c5e69bbc12  0xc44bfc03  invalid
+  187    272       0  90d2f2c5e69bbc12  0xb68569ba  invalid
+  188    296       0  90d2f2c5e69bbc12  0x58c66edd  invalid
+  189    472       0  90d2f2c5e69bbc12  0x8b5c484b  invalid
+  190      0     585  90d2f2c5e69bbc12  0xecbd49b4  invalid
+  191    237       0  90d2f2c5e69bbc12  0xfbd02050  invalid
+  192    204       0  90d2f2c5e69bbc12  0x425d5e8c  invalid
+  193    152       0  90d2f2c5e69bbc12  0x952e8814  invalid
+  194    126       0  90d2f2c5e69bbc12  0xdf8c66a8  invalid
+  195    311       0  90d2f2c5e69bbc12  0xf1a39017  invalid
+  196    239       0  90d2f2c5e69bbc12  0x37fa2c4d  invalid
+  197    417       0  90d2f2c5e69bbc12  0x69cc423c  invalid
+  198    221       0  90d2f2c5e69bbc12  0x0305ea5e  invalid
+  199    141       0  90d2f2c5e69bbc12  0x47ea3c53  invalid
+  200     59       0  90d2f2c5e69bbc12  0x0b08cba7  invalid
+  201     90       0  90d2f2c5e69bbc12  0x4664d502  invalid
+  202    122       0  90d2f2c5e69bbc12  0x9cd9252e  invalid
+  203    157       0  90d2f2c5e69bbc12  0xe71b0269  invalid
+  204    225       0  90d2f2c5e69bbc12  0x4c43e208  invalid
+  205    235       0  90d2f2c5e69bbc12  0x9415cc59  invalid
+  206    262       0  90d2f2c5e69bbc12  0x18aa442c  invalid
+  207    288       0  90d2f2c5e69bbc12  0x38955b8a  invalid
+  208    294       0  90d2f2c5e69bbc12  0x1aceea9d  invalid
+  209    377       0  90d2f2c5e69bbc12  0x51ae5f59  invalid
+  210    465       0  90d2f2c5e69bbc12  0x42e81160  invalid
+  211      0     585  90d2f2c5e69bbc12  0x9eeb417e  invalid
+  212     90       0  223511021e9976b4  0xc33bf240  invalid
+  213    122       0  223511021e9976b4  0x81ab99ea  invalid
+  214    157       0  223511021e9976b4  0xc74b0fd4  invalid
+  215    262       0  223511021e9976b4  0x0bd819ba  invalid
+  216    272       0  223511021e9976b4  0x950521d5  invalid
+  217    298       0  223511021e9976b4  0x5af009d2  invalid
+  218    365       0  223511021e9976b4  0xe8b83a75  invalid
+  219    371       0  223511021e9976b4  0xeb23f5cc  invalid
+  220    425       0  223511021e9976b4  0x8c38244e  invalid
+  221    527       0  223511021e9976b4  0x334e4893  invalid
+  222      0     585  223511021e9976b4  0x2c84187c  invalid
+  223    272       0  411563015d66793d  0x5df9265f  invalid
+  224    288       0  411563015d66793d  0x629f0439  invalid
+  225    298       0  411563015d66793d  0x78cb26a2  invalid
+  226    323       0  411563015d66793d  0x12cab803  invalid
+  227    356       0  411563015d66793d  0xc7cc48e0  invalid
+  228    377       0  411563015d66793d  0xd0216033  invalid
+  229    392       0  411563015d66793d  0x4a5773dd  invalid
+  230    438       0  411563015d66793d  0x7765b7c7  invalid
+  231      0     585  411563015d66793d  0x0cb94e94  invalid
+  232    428       0  af17b4d77d943e8f  0x1dc553f4  invalid
+  233    458       0  af17b4d77d943e8f  0xc00c9d00  invalid
+  234    481       0  af17b4d77d943e8f  0x98a89532  invalid
+  235      0     585  af17b4d77d943e8f  0xcd5e9a55  invalid
+k.db: wal empty (seq 191, scan stopped: frame 0 has an old salt)
+k.db: ok, 2517 keys, height 2; pages: 87 tree, 435 overflow, 62 free
+== the kill -9 loop: 500 kills
+500 kills, 30296 transactions, every reported commit present and the contents equal to the model after each kill
+commits on disk but not yet reported: 174
+uncommitted frames dropped by recovery: 1770
+killed before its first commit     16
+killed in a checkpoint             68
+killed in a transaction           416
+scan stopped at crc chain broken          41
+scan stopped at end of file                3
+scan stopped at old salt                 456
+crashed.db: wal 118 frames committed by 11 commits, seq 2621 (scan stopped: frame 123 fails the crc chain)
+crashed.db: ok, 2555 keys, height 2; pages: 121 tree, 389 overflow, 187 free
+== the fault-injecting Vfs: 2,000 rounds of three crashes
+
+running 1 test
+6000 crashes: 4687 recovered the last commit, 1313 the one in flight
+unsynced writes: 13356 kept, 13249 lost, 13084 torn
+scan stopped at bad header                1
+scan stopped at crc chain broken       1075
+scan stopped at end of file             652
+scan stopped at no header                 4
+scan stopped at old salt               4268
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.77s
+
+== a million sessions in one transaction
+1000000 sessions put (random order, seed 1): file has 15393 pages
+pool of 512 frames: 850991 reads, 866383 writes (865871 by eviction)
+wal: 15393 frames written, 850991 pages written again in place, 1 commit, 3 syncs
+big.db: wal empty (seq 1, scan stopped: end of file)
+big.db: ok, 1000000 keys, height 3; pages: 15392 tree, 0 overflow, 0 free
+== the file for the other OSes, and the same by the wasm build
+interchange.db: wal empty (seq 3, scan stopped: end of file)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+interchange.db and wasm-wal.db are identical
+-- the wasm build recovers the WAL the native kill loop left
+wasm-crashed.db: wal 118 frames committed by 11 commits, seq 2621 (scan stopped: frame 123 fails the crc chain)
+wasm-crashed.db: ok, 2555 keys, height 2; pages: 121 tree, 389 overflow, 187 free
