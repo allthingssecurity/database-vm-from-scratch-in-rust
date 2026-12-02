@@ -1,0 +1,19 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, release build, 2026-12-02 06:37 UTC. Diagnostic build: TwoQ counted ghost hits (pages promoted from A1out to Am) and printed the count when dropped; the counter is not in the committed code. The first '0 promoted' line of each run is the pager that only reads the page count.
+$ platodb debug cache c.db frames=2000 lookups=200000 policy=2q scans=0
+2q: 0 pages promoted from A1out to Am
+10000 pages, 2000 frames (8000 KiB), zipf, 200000 lookups, 0 scans, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+2q: 7758 pages promoted from A1out to Am
+2q           157023          42977    78.51%       42977
+$ platodb debug cache c.db frames=2000 lookups=200000 policy=2q scans=100
+2q: 0 pages promoted from A1out to Am
+10000 pages, 2000 frames (8000 KiB), zipf, 200000 lookups, 100 scans, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+2q: 13849 pages promoted from A1out to Am
+2q           134948          65052    67.47%      928427
+$ platodb debug cache c.db frames=2000 lookups=200000 policy=2q scans=100 once=yes
+2q: 0 pages promoted from A1out to Am
+10000 pages, 2000 frames (8000 KiB), zipf, 200000 lookups, 100 scans read once, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+2q: 7766 pages promoted from A1out to Am
+2q           157120          42880    78.56%      844130

@@ -1,0 +1,57 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 06:38 UTC. A scratch crate depending on platodb-store at the chapter 4 tree; the same code is the compile_fail doctest on PageRef in platodb-store/src/pool.rs.
+$ cat src/main.rs
+use platodb_format::page::PageType;
+use platodb_store::{MemVfs, Options, Pager};
+use std::path::Path;
+
+fn main() {
+    let vfs = MemVfs::new();
+    let path = Path::new("a.db");
+    let pager = Pager::create(&vfs, path, Options::default()).unwrap();
+    drop(pager.allocate(PageType::Leaf).unwrap());
+    let page = pager.get(1).unwrap();
+    let bytes: &[u8] = &page[..16];
+    drop(page);
+    println!("{bytes:?}");
+}
+$ cargo build
+error[E0505]: cannot move out of `page` because it is borrowed
+  --> src/main.rs:12:10
+   |
+10 |     let page = pager.get(1).unwrap();
+   |         ---- binding `page` declared here
+11 |     let bytes: &[u8] = &page[..16];
+   |                         ---- borrow of `page` occurs here
+12 |     drop(page);
+   |          ^^^^ move out of `page` occurs here
+13 |     println!("{bytes:?}");
+   |                ----- borrow later used here
+
+For more information about this error, try `rustc --explain E0505`.
+error: could not compile `pin` (bin "pin") due to 1 previous error
+$ cat src/main.rs   # second case: flush while a page is pinned
+use platodb_format::page::PageType;
+use platodb_store::{MemVfs, Options, Pager};
+use std::path::Path;
+
+fn main() {
+    let vfs = MemVfs::new();
+    let path = Path::new("a.db");
+    let mut pager = Pager::create(&vfs, path, Options::default()).unwrap();
+    let page = pager.allocate(PageType::Leaf).unwrap();
+    pager.flush().unwrap();
+    drop(page);
+}
+$ cargo build
+error[E0502]: cannot borrow `pager` as mutable because it is also borrowed as immutable
+  --> src/main.rs:10:5
+   |
+ 9 |     let page = pager.allocate(PageType::Leaf).unwrap();
+   |                ----- immutable borrow occurs here
+10 |     pager.flush().unwrap();
+   |     ^^^^^^^^^^^^^ mutable borrow occurs here
+11 |     drop(page);
+   |          ---- immutable borrow later used here
+
+For more information about this error, try `rustc --explain E0502`.
+error: could not compile `pin` (bin "pin") due to 1 previous error

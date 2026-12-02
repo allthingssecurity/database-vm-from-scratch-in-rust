@@ -1,0 +1,84 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 06:40 UTC. Counts from seeded workloads, not timings.
+$ ./run.sh
+== six new pages through a pool of two frames (PLATODB_TRACE=pager)
+pager: evict page 1 from frame 0 (dirty: write it first)
+pager: write page 1
+pager: evict page 2 from frame 1 (dirty: write it first)
+pager: write page 2
+pager: evict page 3 from frame 0 (dirty: write it first)
+pager: write page 3
+pager: evict page 4 from frame 1 (dirty: write it first)
+pager: write page 4
+pager: write page 5
+pager: write page 6
+pager: write page 0 (header)
+small.db: 6 pages added, 7 in all; 2 written by flush, 4 by eviction
+== five lookups, two frames, LRU
+6 pages, 2 frames (8 KiB), zipf, 5 lookups, 0 scans, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+pager: read page 6 into frame 0
+pager: read page 5 into frame 1
+pager: evict page 6 from frame 0
+pager: read page 2 into frame 0
+pager: evict page 5 from frame 1
+pager: read page 6 into frame 1
+lru               1              4    20.00%           4
+== one flipped bit in page 2
+small.db: byte 8292 was 0x00, now 0x01
+page  type        cells  content  holes  link
+   1  leaf            0     4096      0     0
+platodb: page 2: checksum mismatch (stored 0x3745cf32, computed 0x02a643a9)
+exit status 1
+== a file of 10,000 pages (40 MB)
+big.db: 10000 pages added, 10001 in all; 512 written by flush, 9488 by eviction
+== a skewed workload: 1,000,000 lookups, 500 frames (5% of the file)
+10000 pages, 500 frames (2000 KiB), zipf, 1000000 lookups, 0 scans, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+lru          585375         414625    58.54%      414625
+clock        573926         426074    57.39%      426074
+2q           648136         351864    64.81%      351864
+== 100 frames (1%)
+10000 pages, 100 frames (400 KiB), zipf, 200000 lookups, 0 scans, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+lru           77585         122415    38.79%      122415
+clock         74935         125065    37.47%      125065
+2q            96200         103800    48.10%      103800
+== 2,000 frames (20%)
+10000 pages, 2000 frames (8000 KiB), zipf, 200000 lookups, 0 scans, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+lru          152582          47418    76.29%       47418
+clock        150931          49069    75.47%       49069
+2q           157023          42977    78.51%       42977
+== the same, with a full scan every 2,000 lookups
+10000 pages, 2000 frames (8000 KiB), zipf, 200000 lookups, 100 scans, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+lru          125033          74967    62.52%     1060499
+clock        125033          74967    62.52%     1059763
+2q           134948          65052    67.47%      928427
+== the same, the scans reading each page once
+10000 pages, 2000 frames (8000 KiB), zipf, 200000 lookups, 100 scans read once, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+lru          152668          47332    76.33%      848582
+clock        151050          48950    75.53%      850202
+2q           157120          42880    78.56%      844130
+== memory of a pool of 512 frames (the default)
+512 frames: 2048 KiB of pages + 32 bytes of bookkeeping each
+pool memory, at least         2064 KiB
+linear memory at start       (not a WebAssembly build)
+with the pool                (not a WebAssembly build)
+after dropping it            (not a WebAssembly build)
+with a second pool           (not a WebAssembly build)
+== the same in WebAssembly (wasm32-wasip2, wasmtime)
+512 frames: 2048 KiB of pages + 20 bytes of bookkeeping each
+pool memory, at least         2058 KiB
+linear memory at start           17 pages (1088 KiB)
+with the pool                    50 pages (3200 KiB)
+after dropping it                50 pages (3200 KiB)
+with a second pool               50 pages (3200 KiB)
+== a pool of 16,384 frames (64 MiB) in WebAssembly
+16384 frames: 65536 KiB of pages + 20 bytes of bookkeeping each
+pool memory, at least         65856 KiB
+linear memory at start           17 pages (1088 KiB)
+with the pool                  1054 pages (67456 KiB)
+after dropping it              1054 pages (67456 KiB)
+with a second pool             1054 pages (67456 KiB)
