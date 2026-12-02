@@ -1,0 +1,12 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 08:35 UTC. One session, commands from a pipe.
+$ platodb init t.db
+created t.db: 1 page of 4096 bytes
+$ printf 'put 1 10\nbegin\nget 1\nstate\nput 1 11\nstate\nrollback\nget 1\n' | platodb session t.db
+ok
+ok
+1 = 10
+reading a snapshot of 2 frames; wal seq 0, 2 frames committed
+ok
+writing; wal seq 0, 2 frames committed
+ok
+1 = 10

@@ -1,0 +1,8 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 08:30 UTC. Timing-dependent: how many increments had to run again differs from run to run; the totals do not.
+$ cargo test -q --release -p platodb-store --test txn -- --nocapture
+
+running 8 tests
+......400 increments, 4 retried after 40001
+..
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.65s
+

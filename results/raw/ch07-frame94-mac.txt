@@ -1,0 +1,29 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, 2026-12-02 08:21 UTC. Chapter 6's crashed.db and its WAL after kill 500 (ch06-wal-mac.txt), copied to r.db; the writer restarted on the copy from transaction 3461, the one in flight at the kill, and killed once it printed 'commit 3461'; then each page in frames 90-114 of the killed WAL compared with the same page among the replay's frames 90-115.
+$ python3 replay.py platodb crashed.db-wal
+writer: commit 3461
+killed  page  replay  same 4096 bytes
+    90   527     111  yes
+    91   161      99  yes
+    92   333     106  yes
+    93    77      95  yes
+    94   311     103  yes
+    95    22      90  yes
+    96    55      92  yes
+    97    44      91  yes
+    98    59      93  yes
+    99    67      94  yes
+   100    83      96  yes
+   101    90      97  yes
+   102   122      98  yes
+   103   271     100  yes
+   104   275     101  yes
+   105   298     102  yes
+   106   322     104  yes
+   107   326     105  yes
+   108   365     107  yes
+   109   427     108  yes
+   110   474     109  yes
+   111   482     110  yes
+   112   528     112  yes
+   113   596     113  yes
+   114   597     114  yes
