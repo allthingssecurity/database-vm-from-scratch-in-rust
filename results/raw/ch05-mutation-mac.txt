@@ -1,0 +1,24 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 07:13 UTC. A throwaway build: remove_child in btree.rs with the line
+#     node::set_child(&mut page[..], pgno, cells - 1, last)?;
+# deleted (the parent's link keeps pointing at the freed right-most child). 'weak' = tests/model.rs without the drain step.
+$ cargo test -q --release -p platodb-store --test model -- random   # weak, 100,000 operations
+running 1 test
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.90s
+$ PLATODB_OPS=2000000 cargo test -q --release -p platodb-store --test model -- random   # weak
+running 1 test
+  12179 keys, height 4,  1306 tree pages,  2323 overflow,   200 free
+  69217 keys, height 5,  4729 tree pages, 12899 overflow,     1 free
+  49001 keys, height 5,  5154 tree pages,  9242 overflow,  3236 free
+thread 'random_operations_match_a_btreemap' (949660) panicked at platodb-store/tests/model.rs:132:47:
+called `Result::unwrap()` on an `Err` value: Corrupt { page: 13129, what: "overflow page inside a B+tree" }
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 6.94s
+$ cargo test -q --release -p platodb-store --test model -- random   # with the drain, 100,000 operations
+running 1 test
+   4203 keys, height 3,   247 tree pages,   727 overflow,     0 free
+  11293 keys, height 4,   563 tree pages,  2172 overflow,     0 free
+  12843 keys, height 4,   673 tree pages,  2454 overflow,    14 free
+  11587 keys, height 4,   683 tree pages,  2298 overflow,   160 free
+thread 'random_operations_match_a_btreemap' (950028) panicked at platodb-store/tests/model.rs:155:13:
+assertion failed: tree.delete(k).unwrap()
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.43s

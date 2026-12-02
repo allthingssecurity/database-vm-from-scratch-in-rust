@@ -1,0 +1,184 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 07:11 UTC. Counts from seeded workloads, not timings. SQLite: the 3.54.1 shell built from the amalgamation with SQLITE_ENABLE_DBSTAT_VTAB (research/notes-ch03.md), given as SQLITE3.
+$ ./run.sh
+== kv put, get, scan, del
+inserted
+inserted
+inserted
+(10, 'one')
+(1) => (10, 'one')
+(2) => (20)
+(3) => (30)
+3 keys
+(3) => (30)
+(2) => (20)
+2 keys
+deleted
+(1) => (10, 'one')
+(3) => (30)
+2 keys
+== the leaf page after the three puts (conformance/store/leaf.txt)
+  4096  d7 0b 22 5c 01 00 03 00 e6 0f 00 00 00 00 00 00  .."\............
+  4112  ed 0f f9 0f e6 0f 00 00 00 00 00 00 00 00 00 00  ................
+  8160  00 00 00 00 00 00 02 03 15 03 01 03 3c 02 08 15  ............<...
+  8176  01 02 03 05 14 03 6f 6e 65 02 03 15 02 01 03 28  ......one......(
+== 400 sessions: a tree of two levels
+400 sessions put (random order, seed 1): file has 9 pages
+pool of 512 frames: 0 reads, 8 writes (0 by eviction)
+page 1 interior, 7 children
+  page 2 leaf, 54 keys from ('--7OoJBtF5FsUqshfJ58uv')
+  > '7dz'..
+  page 6 leaf, 56 keys from ('7dzFwYQ7TJtCAX1w9loKUx')
+  > 'Gy'..
+  page 5 leaf, 50 keys from ('Gyifgl0xgyHkiHICEPLVjF')
+  > 'QW'..
+  page 8 leaf, 48 keys from ('QWUCVcv9l3dPw8FLY4ySBa')
+  > 'Wz'..
+  page 3 leaf, 94 keys from ('WzX3NI93BDI4mQHGQHsRV_')
+  > 'ld'..
+  page 4 leaf, 49 keys from ('ldrxncaRF7vf0E3WiLh1BR')
+  > 'rl'..
+  page 7 leaf, 49 keys from ('rl2HhcSGcTTEnc8nGazlyi')
+tree at page 1: height 2, 400 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1          6   1.9%             3.2
+    1  leaf           7        400  60.4%            25.0
+overflow pages 0, free pages 0, file pages 9
+== a value of 100,000 bytes: overflow pages, then the free list
+inserted
+stored a value of 100005 bytes; file has 27 pages
+('alice') => (1)
+('photo') => x'0106a08d06000102030405060708090a'.. (100005 bytes)
+2 keys
+blob.db: ok, 2 keys, height 1; pages: 1 tree, 25 overflow, 0 free
+deleted
+blob.db: ok, 1 key, height 1; pages: 1 tree, 0 overflow, 25 free
+stored a value of 20005 bytes; file has 27 pages
+blob.db: ok, 2 keys, height 1; pages: 1 tree, 5 overflow, 20 free
+== 1,000,000 sessions in random order
+1000000 sessions put (random order, seed 1): file has 15393 pages
+pool of 512 frames: 850991 reads, 866383 writes (865871 by eviction)
+tree at page 1: height 3, 1000000 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1         63  17.8%             4.3
+    1  interior      64      15263  67.3%             4.5
+    2  leaf       15327    1000000  68.9%            25.0
+overflow pages 0, free pages 0, file pages 15393
+random.db: ok, 1000000 keys, height 3; pages: 15392 tree, 0 overflow, 0 free
+== the same without suffix truncation
+1000000 sessions put (random order, seed 1): file has 15466 pages
+pool of 512 frames: 858529 reads, 873976 writes (873470 by eviction)
+tree at page 1: height 4, 1000000 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1          1   1.2%            25.0
+    1  interior       2        147  57.8%            25.0
+    2  interior     149      15164  79.9%            25.0
+    3  leaf       15313    1000000  68.9%            25.0
+overflow pages 0, free pages 0, file pages 15466
+== the same keys in sorted order
+1000000 sessions put (sorted order, seed 1): file has 10672 pages
+pool of 512 frames: 1 reads, 10672 writes (10160 by eviction)
+tree at page 1: height 3, 1000000 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1         30   9.0%             4.7
+    1  interior      31      10608  98.7%             4.8
+    2  leaf       10639    1000000  99.0%            25.0
+overflow pages 0, free pages 0, file pages 10672
+== sorted, every split at the middle
+1000000 sessions put (sorted order, seed 1): file has 21295 pages
+pool of 512 frames: 1 reads, 21295 writes (20783 by eviction)
+tree at page 1: height 3, 1000000 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1        120  34.7%             4.7
+    1  interior     121      21051  50.4%             4.8
+    2  leaf       21172    1000000  50.0%            25.0
+overflow pages 0, free pages 0, file pages 21295
+== delete 90% of random.db, then put 500,000 new sessions
+899975 sessions deleted; file has 15393 pages
+tree at page 1: height 3, 100025 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1         63  17.8%             4.3
+    1  interior      64      15235  67.1%             4.5
+    2  leaf       15299     100025   7.3%            25.0
+overflow pages 0, free pages 28, file pages 15393
+deleted.db: ok, 100025 keys, height 3; pages: 15364 tree, 0 overflow, 28 free
+500000 sessions put (random order, seed 2): file has 15393 pages
+pool of 512 frames: 484175 reads, 484047 writes (483599 by eviction)
+tree at page 1: height 3, 600025 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1         63  17.8%             4.3
+    1  interior      64      15236  67.2%             4.5
+    2  leaf       15300     600025  41.6%            25.0
+overflow pages 0, free pages 27, file pages 15393
+deleted.db: ok, 600025 keys, height 3; pages: 15365 tree, 0 overflow, 27 free
+== the model test: 2,000,000 operations against BTreeMap
+
+running 1 test
+  12179 keys, height 4,  1306 tree pages,  2323 overflow,   200 free
+  69217 keys, height 5,  4729 tree pages, 12899 overflow,     1 free
+  49001 keys, height 5,  5154 tree pages,  9242 overflow,  3236 free
+  44998 keys, height 5,  5151 tree pages,  8409 overflow,  4072 free
+      0 keys, height 1,     1 tree pages,     0 overflow, 17631 free
+      0 keys, height 1,     1 tree pages,     0 overflow, 17631 free
+  12146 keys, height 4,  1287 tree pages,  2275 overflow, 14070 free
+  69162 keys, height 5,  4752 tree pages, 12964 overflow,     0 free
+  49575 keys, height 5,  5194 tree pages,  9253 overflow,  3269 free
+  45543 keys, height 5,  5208 tree pages,  8584 overflow,  3924 free
+   4554 keys, height 5,  3022 tree pages,   819 overflow, 13875 free
+   4554 keys, height 5,  3022 tree pages,   819 overflow, 13875 free
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 18.05s
+
+
+running 1 test
+400 damaged files, 134 with an error found
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+== SQLite with the same keys
+sqlite 3.54.1
+-- WITHOUT ROWID, random order
+  name      type    pages  cells   fill  depth
+--------  --------  -----  ------  ----  -----
+sessions  internal    130   10762  89.2      3
+sessions  leaf      10763  989238  89.9      4
+file_pages  free_pages
+----------  ----------
+     10894           0
+-- WITHOUT ROWID, sorted order
+  name      type    pages  cells   fill  depth
+--------  --------  -----  ------  ----  -----
+sessions  internal    137   10988  86.4      3
+sessions  leaf      10989  989012  88.0      4
+file_pages  free_pages
+----------  ----------
+     11127           0
+-- a rowid table with a UNIQUE token, random order
+           name                type    pages   cells   fill  depth
+---------------------------  --------  -----  -------  ----  -----
+sessions                     internal     27    10522  85.8      2
+sessions                     leaf      10523  1000000  99.8      3
+sqlite_autoindex_sessions_1  internal     80     8345  89.4      2
+sqlite_autoindex_sessions_1  leaf       8346   991655  90.0      3
+file_pages  free_pages
+----------  ----------
+     18977           0
+-- WITHOUT ROWID, random order, then 90% deleted
+  name      type    pages  cells  fill  depth
+--------  --------  -----  -----  ----  -----
+sessions  internal     48   2031  45.7      2
+sessions  leaf       2032  97994  47.3      3
+file_pages  free_pages
+----------  ----------
+     10894        8813
+-- a value of 100,000 bytes
+name    type    pages  cells  fill  depth
+----  --------  -----  -----  ----  -----
+kv    leaf          1      1  12.4      1
+kv    overflow     25      0  97.3      1
+file_pages  free_pages
+----------  ----------
+        27           0
+== the file for the other OSes: 20,000 sessions, half deleted, a blob
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+interchange.db and wasm-tree.db are identical
