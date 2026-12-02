@@ -1,0 +1,509 @@
+# Verification of chapter 6 on lab VM dbv2 (fresh n2-standard-2, set up as in chapter 2 with ssd-vm.sh and setup-vm.sh; sqlite.org answered, so no pre-copied zip was needed). Tag ch06 (1210f99, snapshot + README fixes) checked out in a worktree, pushed fresh with code/lab/push.sh dbv2 platodb ch06-wal to ~/code -> /mnt/ssd/code (Local SSD). run.sh output compared line by line with results/raw/ch06-run-db1.txt: identical except the timing-dependent parts (the killed writer's WAL listing and k.db, the 500-kill loop's counts and its crashed.db, the test time). All 500 kills: every reported commit present. The 6,000 fault-injection crashes (4687/1313), the million-session load and interchange.db match exactly; sha256 of interchange.db here = e786acc85c7796f3a2150e783513bf024b69371a8bf996d7ef2e1d1eea2a3017, the same as code/ch06-wal/work/interchange.db from the author's Mac run (big.db too: eaf2941d...).
+# VM dbv2, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 09:24 UTC
+== machine
+$ nproc; free -g | head -2; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           4           0           2           7
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+$ rustc --version; cargo --version; rustup show active-toolchain
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy --workspace --all-targets --locked -- -D warnings
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.79s
+[exit 0]
+== ./build.sh (in code/ch06-wal)
+$ ./build.sh
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.89s
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.00s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/a0bc0ac78f01b1b5/out/platodb-a0bc0ac78f01b1b5)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/817a0e83a842dd23/out/format-817a0e83a842dd23)
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/35fa2967b919199a/out/pool-35fa2967b919199a)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/8bb78dc3f1987bdd/out/tree-8bb78dc3f1987bdd)
+
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/b403fe5a38361d9e/out/version-b403fe5a38361d9e)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 20 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 2 tests
+test one_users_row_byte_for_byte ... ok
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/bb3af66f0e7b5ccc/out/platodb_store-bb3af66f0e7b5ccc)
+
+running 13 tests
+test btree::tests::separators ... ok
+test btree::tests::balance_finds_the_middle ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test node::tests::spill_rule ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/d269f71b9f445543/out/crash-d269f71b9f445543)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.07s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/bedb5047ee36734c/out/damaged-bedb5047ee36734c)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.91s
+
+     Running tests/model.rs (target/debug/build/platodb-store/e08e2d11379793ad/out/model-e08e2d11379793ad)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.39s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/3e3fc73ae22cc632/out/pool-3e3fc73ae22cc632)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test a_real_file ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/5c74d4711436db9d/out/wal_bytes-5c74d4711436db9d)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+[exit 0]
+== ./run.sh (in code/ch06-wal)
+$ WORK=/mnt/ssd/ch06 ./run.sh
+== one put, traced
+created t.db: 1 page of 4096 bytes
+wal: recovery: 0 valid frames, 0 commits, keeping 0 frames; stopped: no header
+inserted
+wal: header seq 0 salt 910a2dec89025cc1, synced
+wal: frame 0: page 1
+wal: frame 1: page 0 commit (2 pages)
+wal: sync: 2 frames committed
+wal: checkpoint: 2 pages copied, database synced
+wal: header seq 1 salt 5e41ab087439611e, synced
+writer version  1000 (platodb 0.1.0)
+header crc32c   0xd85f952c ok
+wal             empty (seq 1, scan stopped: end of file)
+== a writer killed with SIGKILL, and the WAL it leaves
+Killed
+writer: killed (exit status 137)
+commit 2232
+commit 2233
+k.db-wal: salt 9c688690f8c04b12; 153 frames committed by 6 commits, seq 182 (scan stopped: frame 153 has an old salt)
+frame   page  commit  salt              crc32c      state
+    0    322       0  9c688690f8c04b12  0x70e958a8  committed
+    1    195       0  9c688690f8c04b12  0x5061b1dc  committed
+    2    126       0  9c688690f8c04b12  0x95d7627f  committed
+    3    537       0  9c688690f8c04b12  0x51b48d7e  committed
+    4    538       0  9c688690f8c04b12  0xc5161ca7  committed
+    5    565       0  9c688690f8c04b12  0xec2c2d6a  committed
+    6    118       0  9c688690f8c04b12  0x438a24ec  committed
+    7     83       0  9c688690f8c04b12  0x371577d5  committed
+    8      9       0  9c688690f8c04b12  0x2308056b  committed
+    9    167       0  9c688690f8c04b12  0x36a973ba  committed
+   10    133       0  9c688690f8c04b12  0xd078547a  committed
+   11     59       0  9c688690f8c04b12  0xfdbacb1b  committed
+   12     63       0  9c688690f8c04b12  0xc46279ae  committed
+   13     75       0  9c688690f8c04b12  0xd2c96cff  committed
+   14    116       0  9c688690f8c04b12  0x959f650a  committed
+   15    122       0  9c688690f8c04b12  0x187c9af5  committed
+   16    137       0  9c688690f8c04b12  0x26e03b27  committed
+   17    161       0  9c688690f8c04b12  0xff167813  committed
+   18    196       0  9c688690f8c04b12  0x5e5eddd6  committed
+   19    262       0  9c688690f8c04b12  0x43c4830c  committed
+   20    266       0  9c688690f8c04b12  0xf36cb1ff  committed
+   21    272       0  9c688690f8c04b12  0x5f68f6f8  committed
+   22    283       0  9c688690f8c04b12  0xf31306df  committed
+   23    294       0  9c688690f8c04b12  0x160d0504  committed
+   24    365       0  9c688690f8c04b12  0x2dd5d3f0  committed
+   25    465       0  9c688690f8c04b12  0xda905769  committed
+   26    511       0  9c688690f8c04b12  0x0f2d472b  committed
+   27    536       0  9c688690f8c04b12  0xe6753315  committed
+   28      0     585  9c688690f8c04b12  0x3ef64ba0  committed
+   29    322       0  9c688690f8c04b12  0xe06b0775  committed
+   30     11       0  9c688690f8c04b12  0xb571ad45  committed
+   31      2       0  9c688690f8c04b12  0x954325a1  committed
+   32     36       0  9c688690f8c04b12  0x8f958e3c  committed
+   33    468       0  9c688690f8c04b12  0x55b0a00e  committed
+   34      6       0  9c688690f8c04b12  0xc259df8c  committed
+   35    273       0  9c688690f8c04b12  0x64be5d5b  committed
+   36    392       0  9c688690f8c04b12  0x5c6e861b  committed
+   37    231       0  9c688690f8c04b12  0x4f7cc0e4  committed
+   38    315       0  9c688690f8c04b12  0x2624fc0b  committed
+   39    319       0  9c688690f8c04b12  0xc1fbd3b7  committed
+   40    498       0  9c688690f8c04b12  0xfa0c911c  committed
+   41     45       0  9c688690f8c04b12  0x84990514  committed
+   42     60       0  9c688690f8c04b12  0xf5052a1c  committed
+   43    122       0  9c688690f8c04b12  0x67508409  committed
+   44    157       0  9c688690f8c04b12  0xf9d45703  committed
+   45    164       0  9c688690f8c04b12  0x0f85741c  committed
+   46    235       0  9c688690f8c04b12  0x7aa65953  committed
+   47    238       0  9c688690f8c04b12  0xc301c6e7  committed
+   48    262       0  9c688690f8c04b12  0x13e98b84  committed
+   49    311       0  9c688690f8c04b12  0x7f7c2b7d  committed
+   50    326       0  9c688690f8c04b12  0x24a31046  committed
+   51    367       0  9c688690f8c04b12  0x2a34c218  committed
+   52    425       0  9c688690f8c04b12  0xf9379b4f  committed
+   53      0     585  9c688690f8c04b12  0xc209388b  committed
+   54    167       0  9c688690f8c04b12  0xe17c427b  committed
+   55    114       0  9c688690f8c04b12  0x8bdab4cf  committed
+   56    161       0  9c688690f8c04b12  0xc5ace276  committed
+   57    141       0  9c688690f8c04b12  0xda5424ca  committed
+   58     45       0  9c688690f8c04b12  0x18be1297  committed
+   59     48       0  9c688690f8c04b12  0x70b63929  committed
+   60     61       0  9c688690f8c04b12  0xfa83c570  committed
+   61     82       0  9c688690f8c04b12  0x41ed1379  committed
+   62     87       0  9c688690f8c04b12  0xe541277a  committed
+   63     90       0  9c688690f8c04b12  0x37a1a48e  committed
+   64    122       0  9c688690f8c04b12  0x1d316bc4  committed
+   65    152       0  9c688690f8c04b12  0x8639af16  committed
+   66    234       0  9c688690f8c04b12  0x5cdbceac  committed
+   67    262       0  9c688690f8c04b12  0x6c0e08e5  committed
+   68    266       0  9c688690f8c04b12  0xcecaa1cc  committed
+   69    271       0  9c688690f8c04b12  0x718ec28a  committed
+   70    283       0  9c688690f8c04b12  0x93e908c9  committed
+   71    392       0  9c688690f8c04b12  0xe2efa880  committed
+   72      0     585  9c688690f8c04b12  0x8fc6a812  committed
+   73    118       0  9c688690f8c04b12  0x4b9079b0  committed
+   74    183       0  9c688690f8c04b12  0x813c62ae  committed
+   75    111       0  9c688690f8c04b12  0x189fc66b  committed
+   76     22       0  9c688690f8c04b12  0x1ddd425e  committed
+   77     11       0  9c688690f8c04b12  0x7272e477  committed
+   78     10       0  9c688690f8c04b12  0xbc203d41  committed
+   79     45       0  9c688690f8c04b12  0x82ce3b8c  committed
+   80     59       0  9c688690f8c04b12  0x57f6fd2d  committed
+   81     63       0  9c688690f8c04b12  0x1ffe93c3  committed
+   82     64       0  9c688690f8c04b12  0xcbf5d065  committed
+   83     67       0  9c688690f8c04b12  0x3b417f0b  committed
+   84     90       0  9c688690f8c04b12  0x24e70064  committed
+   85    122       0  9c688690f8c04b12  0xd74f1bbc  committed
+   86    216       0  9c688690f8c04b12  0xf33a9975  committed
+   87    221       0  9c688690f8c04b12  0x863d03f1  committed
+   88    298       0  9c688690f8c04b12  0xde09c788  committed
+   89    326       0  9c688690f8c04b12  0x871f0acb  committed
+   90    341       0  9c688690f8c04b12  0xd9e7967e  committed
+   91    425       0  9c688690f8c04b12  0x31b8870c  committed
+   92    459       0  9c688690f8c04b12  0xbb5e67e8  committed
+   93    511     585  9c688690f8c04b12  0xb49121b9  committed
+   94    298       0  9c688690f8c04b12  0xbe18ca74  committed
+   95     64       0  9c688690f8c04b12  0xe6b28842  committed
+   96    239       0  9c688690f8c04b12  0xa7e5f6e1  committed
+   97      2       0  9c688690f8c04b12  0x5da1e1f6  committed
+   98    330       0  9c688690f8c04b12  0xfc9ff0fa  committed
+   99    135       0  9c688690f8c04b12  0xba989d8e  committed
+  100    145       0  9c688690f8c04b12  0xf03b26d9  committed
+  101    157       0  9c688690f8c04b12  0x85b81d16  committed
+  102    497       0  9c688690f8c04b12  0x932655af  committed
+  103     94       0  9c688690f8c04b12  0x577d6974  committed
+  104    162       0  9c688690f8c04b12  0x0d68a697  committed
+  105     11       0  9c688690f8c04b12  0x4cb5386b  committed
+  106     22       0  9c688690f8c04b12  0x3ce14d0e  committed
+  107     63       0  9c688690f8c04b12  0x3abb0e36  committed
+  108     82       0  9c688690f8c04b12  0x9daaf4d1  committed
+  109    122       0  9c688690f8c04b12  0x10ff92d2  committed
+  110    126       0  9c688690f8c04b12  0x4a3a3d1b  committed
+  111    143       0  9c688690f8c04b12  0x35e5865e  committed
+  112    262       0  9c688690f8c04b12  0x50415037  committed
+  113    266       0  9c688690f8c04b12  0x5277c057  committed
+  114    271       0  9c688690f8c04b12  0x219e083d  committed
+  115    294       0  9c688690f8c04b12  0xcc6ea503  committed
+  116    365       0  9c688690f8c04b12  0xb0f3d9b1  committed
+  117    376       0  9c688690f8c04b12  0x279fee21  committed
+  118    377       0  9c688690f8c04b12  0x53c4cb8b  committed
+  119    425       0  9c688690f8c04b12  0x9d11ddfc  committed
+  120    459       0  9c688690f8c04b12  0xaa14ea13  committed
+  121    478       0  9c688690f8c04b12  0x3b04e7f6  committed
+  122    482       0  9c688690f8c04b12  0x8988d29e  committed
+  123      0     585  9c688690f8c04b12  0x6990ad00  committed
+  124    386       0  9c688690f8c04b12  0xe9a431fc  committed
+  125    219       0  9c688690f8c04b12  0xb4d73b5b  committed
+  126    377       0  9c688690f8c04b12  0x09756071  committed
+  127    167       0  9c688690f8c04b12  0x47ea1236  committed
+  128    244       0  9c688690f8c04b12  0x0451ddea  committed
+  129     44       0  9c688690f8c04b12  0xdd652b6c  committed
+  130      3       0  9c688690f8c04b12  0x5c68a1fd  committed
+  131    347       0  9c688690f8c04b12  0x69c8db9a  committed
+  132    420       0  9c688690f8c04b12  0x0f729ea7  committed
+  133    341       0  9c688690f8c04b12  0xbd3190b0  committed
+  134      2       0  9c688690f8c04b12  0x228f7300  committed
+  135     22       0  9c688690f8c04b12  0x942d0207  committed
+  136     58       0  9c688690f8c04b12  0x1fcb9d52  committed
+  137     59       0  9c688690f8c04b12  0x03407003  committed
+  138     61       0  9c688690f8c04b12  0x90f21cf0  committed
+  139    101       0  9c688690f8c04b12  0x3254b738  committed
+  140    122       0  9c688690f8c04b12  0x7d5d05f9  committed
+  141    157       0  9c688690f8c04b12  0x77cdcbf0  committed
+  142    212       0  9c688690f8c04b12  0x4405eba8  committed
+  143    239       0  9c688690f8c04b12  0xdf199f7f  committed
+  144    261       0  9c688690f8c04b12  0x873608ef  committed
+  145    262       0  9c688690f8c04b12  0xbb264273  committed
+  146    271       0  9c688690f8c04b12  0x29a4df8f  committed
+  147    316       0  9c688690f8c04b12  0x5f39a997  committed
+  148    405       0  9c688690f8c04b12  0xe34b6e5b  committed
+  149    474       0  9c688690f8c04b12  0xfba19740  committed
+  150    496       0  9c688690f8c04b12  0x754df879  committed
+  151    514       0  9c688690f8c04b12  0x8486aec4  committed
+  152      0     585  9c688690f8c04b12  0x14126fd0  committed
+  153     82       0  235f82b457cfbe12  0x621c6b44  invalid
+  154    122       0  235f82b457cfbe12  0x39e45d82  invalid
+  155    133       0  235f82b457cfbe12  0xe9431e27  invalid
+  156    149       0  235f82b457cfbe12  0x4f3cfe3f  invalid
+  157    161       0  235f82b457cfbe12  0xf6d2ac91  invalid
+  158    203       0  235f82b457cfbe12  0x58e24a6c  invalid
+  159    216       0  235f82b457cfbe12  0xd42be7e2  invalid
+  160    288       0  235f82b457cfbe12  0x016b467a  invalid
+  161    459       0  235f82b457cfbe12  0x669def9d  invalid
+  162    511     585  235f82b457cfbe12  0xfaac149a  invalid
+  163    298       0  235f82b457cfbe12  0xc5316db1  invalid
+  164    294       0  235f82b457cfbe12  0xaadc2790  invalid
+  165     90       0  235f82b457cfbe12  0x31621180  invalid
+  166    474       0  235f82b457cfbe12  0x0a3c1577  invalid
+  167    234       0  235f82b457cfbe12  0x6ae0d74f  invalid
+  168    338       0  235f82b457cfbe12  0x5857c08a  invalid
+  169    272       0  235f82b457cfbe12  0x0f43df3e  invalid
+  170    145       0  235f82b457cfbe12  0xcc89c300  invalid
+  171    157       0  235f82b457cfbe12  0xd4e00169  invalid
+  172    365       0  235f82b457cfbe12  0x2848c292  invalid
+  173     11       0  235f82b457cfbe12  0xe7ab01ce  invalid
+  174     48       0  235f82b457cfbe12  0x0c7b443a  invalid
+  175     59       0  235f82b457cfbe12  0xd0a71031  invalid
+  176     10       0  235f82b457cfbe12  0x6454b197  invalid
+  177     44       0  235f82b457cfbe12  0x7a990e83  invalid
+  178     55       0  235f82b457cfbe12  0x03a4088f  invalid
+  179     61       0  235f82b457cfbe12  0x9c511963  invalid
+  180     63       0  235f82b457cfbe12  0x632cffce  invalid
+  181     64       0  235f82b457cfbe12  0xa779a3fb  invalid
+  182     79       0  235f82b457cfbe12  0x37688d9f  invalid
+  183     82       0  235f82b457cfbe12  0x02a3b321  invalid
+  184    116       0  235f82b457cfbe12  0x7fefa4bc  invalid
+  185    122       0  235f82b457cfbe12  0xa4caf1c8  invalid
+  186    137       0  235f82b457cfbe12  0x379fa59b  invalid
+  187    152       0  235f82b457cfbe12  0x3d8d77fb  invalid
+  188    216       0  235f82b457cfbe12  0xea9c2c0d  invalid
+  189    261       0  235f82b457cfbe12  0x30c05e90  invalid
+  190    262       0  235f82b457cfbe12  0xa3e75fb9  invalid
+  191    271       0  235f82b457cfbe12  0x5c87d4f0  invalid
+  192    326       0  235f82b457cfbe12  0xfaf2d2d3  invalid
+  193    344       0  235f82b457cfbe12  0x9088b9e8  invalid
+  194    377       0  235f82b457cfbe12  0x52d031b9  invalid
+  195    511       0  235f82b457cfbe12  0x2b6c2d48  invalid
+  196    572       0  235f82b457cfbe12  0x108094f6  invalid
+  197    573       0  235f82b457cfbe12  0x33195cd2  invalid
+  198    574       0  235f82b457cfbe12  0x49ece6ac  invalid
+  199      0     585  235f82b457cfbe12  0x140ac48f  invalid
+  200     11       0  74482fbcb4b052af  0x3288c1a6  invalid
+  201     80       0  74482fbcb4b052af  0xdd83053d  invalid
+  202     82       0  74482fbcb4b052af  0x50441645  invalid
+  203    116       0  74482fbcb4b052af  0xc4212eb2  invalid
+  204    122       0  74482fbcb4b052af  0x134970a6  invalid
+  205    141       0  74482fbcb4b052af  0x5a2ba977  invalid
+  206    144       0  74482fbcb4b052af  0xc254d918  invalid
+  207    157       0  74482fbcb4b052af  0xa6032b4c  invalid
+  208    161       0  74482fbcb4b052af  0x51ecf68b  invalid
+  209    212       0  74482fbcb4b052af  0x460ae0e7  invalid
+  210    221       0  74482fbcb4b052af  0xf9558b7b  invalid
+  211    262       0  74482fbcb4b052af  0x53913864  invalid
+  212    311       0  74482fbcb4b052af  0x1ce1e869  invalid
+  213    326       0  74482fbcb4b052af  0x4c1908ae  invalid
+  214      0     585  74482fbcb4b052af  0x30c997cc  invalid
+  215    392     585  8bb1e8e2738fb43c  0xb3f825cb  invalid
+  216    116       0  411563015d66793d  0x46102249  invalid
+  217    118       0  411563015d66793d  0xcef562b0  invalid
+  218    122       0  411563015d66793d  0x4c74656f  invalid
+  219    143       0  411563015d66793d  0xc9696627  invalid
+  220    225       0  411563015d66793d  0x9efb5fee  invalid
+  221    238       0  411563015d66793d  0xcca493c5  invalid
+  222    262       0  411563015d66793d  0xc9f95c35  invalid
+  223    272       0  411563015d66793d  0x5df9265f  invalid
+  224    288       0  411563015d66793d  0x629f0439  invalid
+  225    298       0  411563015d66793d  0x78cb26a2  invalid
+  226    323       0  411563015d66793d  0x12cab803  invalid
+  227    356       0  411563015d66793d  0xc7cc48e0  invalid
+  228    377       0  411563015d66793d  0xd0216033  invalid
+  229    392       0  411563015d66793d  0x4a5773dd  invalid
+  230    438       0  411563015d66793d  0x7765b7c7  invalid
+  231      0     585  411563015d66793d  0x0cb94e94  invalid
+  232    428       0  af17b4d77d943e8f  0x1dc553f4  invalid
+  233    458       0  af17b4d77d943e8f  0xc00c9d00  invalid
+  234    481       0  af17b4d77d943e8f  0x98a89532  invalid
+  235      0     585  af17b4d77d943e8f  0xcd5e9a55  invalid
+k.db: wal 153 frames committed by 6 commits, seq 182 (scan stopped: frame 153 has an old salt)
+k.db: ok, 2516 keys, height 2; pages: 87 tree, 428 overflow, 69 free
+== the kill -9 loop: 500 kills
+500 kills, 28907 transactions, every reported commit present and the contents equal to the model after each kill
+commits on disk but not yet reported: 185
+uncommitted frames dropped by recovery: 1452
+killed before its first commit     19
+killed in a checkpoint             60
+killed in a transaction           421
+scan stopped at crc chain broken          49
+scan stopped at end of file                2
+scan stopped at old salt                 449
+crashed.db: wal 123 frames committed by 7 commits, seq 2502 (scan stopped: frame 128 has an old salt)
+crashed.db: ok, 2573 keys, height 2; pages: 120 tree, 363 overflow, 214 free
+== the fault-injecting Vfs: 2,000 rounds of three crashes
+
+running 1 test
+6000 crashes: 4687 recovered the last commit, 1313 the one in flight
+unsynced writes: 13356 kept, 13249 lost, 13084 torn
+scan stopped at bad header                1
+scan stopped at crc chain broken       1075
+scan stopped at end of file             652
+scan stopped at no header                 4
+scan stopped at old salt               4268
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 16.92s
+
+== a million sessions in one transaction
+1000000 sessions put (random order, seed 1): file has 15393 pages
+pool of 512 frames: 850991 reads, 866383 writes (865871 by eviction)
+wal: 15393 frames written, 850991 pages written again in place, 1 commit, 3 syncs
+big.db: wal empty (seq 1, scan stopped: end of file)
+big.db: ok, 1000000 keys, height 3; pages: 15392 tree, 0 overflow, 0 free
+== the file for the other OSes, and the same by the wasm build
+interchange.db: wal empty (seq 3, scan stopped: end of file)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+interchange.db and wasm-wal.db are identical
+-- the wasm build recovers the WAL the native kill loop left
+wasm-crashed.db: wal 123 frames committed by 7 commits, seq 2502 (scan stopped: frame 128 has an old salt)
+wasm-crashed.db: ok, 2573 keys, height 2; pages: 120 tree, 363 overflow, 214 free
+[exit 0]

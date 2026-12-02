@@ -1,0 +1,510 @@
+# Verification of chapter 7 on lab VM dbv2 (fresh n2-standard-2, set up as in chapter 2). Tag ch07 (1908578, snapshot + README fixes) pushed fresh with code/lab/push.sh dbv2 platodb ch07-txn. Run on the VM under nohup into ~/ch07.log (a first attempt through record.sh lost its ssh connection mid-run), then saved here with record.sh dbv2 ... 'cat ch07.log'. run.sh output (SQLITE3=/usr/local/bin/sqlite3, the official 3.54.1 shell) compared line by line with results/raw/ch07-run-db2.txt and ch07-run-mac.txt: identical but for the inode number in /proc/locks (Linux only).
+# VM dbv2, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 09:45 UTC
+== machine
+$ nproc; free -g | head -2; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           4           0           3           7
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+$ rustc --version; cargo --version; rustup show active-toolchain
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy --workspace --all-targets --locked -- -D warnings
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.04s
+[exit 0]
+== ./build.sh (in code/ch07-txn)
+$ ./build.sh
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.03s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/72d9e292868baf51/out/platodb-72d9e292868baf51)
+
+running 4 tests
+test tests::no_arguments_is_help ... ok
+test tests::file_commands ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/8580ff6d9ced675f/out/format-8580ff6d9ced675f)
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/91df2e4a7025f1d1/out/pool-91df2e4a7025f1d1)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/c8996ee4638df94e/out/tree-c8996ee4638df94e)
+
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/900c8f3e00dd453b/out/txn-900c8f3e00dd453b)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/97ef43f30e11f5c4/out/version-97ef43f30e11f5c4)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 20 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 2 tests
+test one_users_row_byte_for_byte ... ok
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/01b1195d05ecf12a/out/platodb_store-01b1195d05ecf12a)
+
+running 13 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test node::tests::spill_rule ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/39030757a7cef53c/out/crash-39030757a7cef53c)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.94s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/cac08292261d3ad0/out/damaged-cac08292261d3ad0)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.02s
+
+     Running tests/model.rs (target/debug/build/platodb-store/b4e424d6ba626dba/out/model-b4e424d6ba626dba)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.12s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/177ca076de71f69d/out/pool-177ca076de71f69d)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test a_real_file ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/txn.rs (target/debug/build/platodb-store/f22aadebdbf811e3/out/txn-f22aadebdbf811e3)
+
+running 8 tests
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_stale_snapshot_cannot_write ... ok
+test begin_twice_is_an_error ... ok
+test one_writer_at_a_time ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/41c63607c443a245/out/wal_bytes-41c63607c443a245)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+[exit 0]
+== ./run.sh (in code/ch07-txn)
+$ WORK=/mnt/ssd/ch07 SQLITE3=/usr/local/bin/sqlite3 ./run.sh
+== Hermitage: two or three processes per test
+sqlite 3.54.1
+== platodb G0: write cycles (dirty write)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 11     ok
+  T2> put 1 12     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> put 2 21     ok
+  T1> commit       ok
+  T2> put 1 12     ok
+  T2> put 2 22     ok
+  T2> commit       ok
+  final: 1 = 12, 2 = 22
+== sqlite G0: write cycles (dirty write)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 11     ok
+  T2> put 1 12     error: database is locked
+  T1> put 2 21     ok
+  T1> commit       ok
+  T2> put 1 12     ok
+  T2> put 2 22     ok
+  T2> commit       ok
+  final: 1 = 12, 2 = 22
+== platodb G1a: aborted reads (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 101    ok
+  T2> scan         1 = 10, 2 = 20
+  T1> rollback     ok
+  T2> scan         1 = 10, 2 = 20
+  T2> commit       ok
+  final: 1 = 10, 2 = 20
+== sqlite G1a: aborted reads (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 101    ok
+  T2> scan         1 = 10, 2 = 20
+  T1> rollback     ok
+  T2> scan         1 = 10, 2 = 20
+  T2> commit       ok
+  final: 1 = 10, 2 = 20
+== platodb G1b: intermediate reads (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 101    ok
+  T2> scan         1 = 10, 2 = 20
+  T1> put 1 11     ok
+  T1> commit       ok
+  T2> scan         1 = 10, 2 = 20
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== sqlite G1b: intermediate reads (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 101    ok
+  T2> scan         1 = 10, 2 = 20
+  T1> put 1 11     ok
+  T1> commit       ok
+  T2> scan         1 = 10, 2 = 20
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== platodb G1c: circular information flow (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 11     ok
+  T2> put 2 22     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> get 2        2 = 20
+  T2> get 1        1 = 10
+  T1> commit       ok
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== sqlite G1c: circular information flow (dirty read)
+  T1> begin        ok
+  T2> begin        ok
+  T1> put 1 11     ok
+  T2> put 2 22     error: database is locked
+  T1> get 2        2 = 20
+  T2> get 1        1 = 10
+  T1> commit       ok
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== platodb OTV: observed transaction vanishes
+  T1> begin        ok
+  T2> begin        ok
+  T3> begin        ok
+  T1> put 1 11     ok
+  T1> put 2 19     ok
+  T2> put 1 12     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> commit       ok
+  T3> get 1        1 = 11
+  T2> put 1 12     ok
+  T2> put 2 18     ok
+  T3> get 2        2 = 19
+  T2> commit       ok
+  T3> get 2        2 = 19
+  T3> get 1        1 = 11
+  T3> commit       ok
+  final: 1 = 12, 2 = 18
+== sqlite OTV: observed transaction vanishes
+  T1> begin        ok
+  T2> begin        ok
+  T3> begin        ok
+  T1> put 1 11     ok
+  T1> put 2 19     ok
+  T2> put 1 12     error: database is locked
+  T1> commit       ok
+  T3> get 1        1 = 11
+  T2> put 1 12     ok
+  T2> put 2 18     ok
+  T3> get 2        2 = 19
+  T2> commit       ok
+  T3> get 2        2 = 19
+  T3> get 1        1 = 11
+  T3> commit       ok
+  final: 1 = 12, 2 = 18
+== platodb PMP: predicate-many-preceders (phantom)
+  T1> begin        ok
+  T2> begin        ok
+  T1> scan mod=3   (none)
+  T2> put 3 30     ok
+  T2> commit       ok
+  T1> scan mod=3   (none)
+  T1> commit       ok
+  final: 1 = 10, 2 = 20, 3 = 30
+== sqlite PMP: predicate-many-preceders (phantom)
+  T1> begin        ok
+  T2> begin        ok
+  T1> scan mod=3   (none)
+  T2> put 3 30     ok
+  T2> commit       ok
+  T1> scan mod=3   (none)
+  T1> commit       ok
+  final: 1 = 10, 2 = 20, 3 = 30
+== platodb P4: lost update
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T2> get 1        1 = 10
+  T1> put 1 11     ok
+  T2> put 1 11     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> commit       ok
+  T2> put 1 11     error 40001: could not serialize access due to concurrent update
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== sqlite P4: lost update
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T2> get 1        1 = 10
+  T1> put 1 11     ok
+  T2> put 1 11     error: database is locked
+  T1> commit       ok
+  T2> put 1 11     error: database is locked
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== platodb G-single: single anti-dependency cycle (read skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T2> get 1        1 = 10
+  T2> get 2        2 = 20
+  T2> put 1 12     ok
+  T2> put 2 18     ok
+  T2> commit       ok
+  T1> get 2        2 = 20
+  T1> commit       ok
+  final: 1 = 12, 2 = 18
+== sqlite G-single: single anti-dependency cycle (read skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T2> get 1        1 = 10
+  T2> get 2        2 = 20
+  T2> put 1 12     ok
+  T2> put 2 18     ok
+  T2> commit       ok
+  T1> get 2        2 = 20
+  T1> commit       ok
+  final: 1 = 12, 2 = 18
+== platodb G2-item: item anti-dependency cycles (write skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T1> get 2        2 = 20
+  T2> get 1        1 = 10
+  T2> get 2        2 = 20
+  T1> put 1 11     ok
+  T2> put 2 21     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> commit       ok
+  T2> put 2 21     error 40001: could not serialize access due to concurrent update
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== sqlite G2-item: item anti-dependency cycles (write skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> get 1        1 = 10
+  T1> get 2        2 = 20
+  T2> get 1        1 = 10
+  T2> get 2        2 = 20
+  T1> put 1 11     ok
+  T2> put 2 21     error: database is locked
+  T1> commit       ok
+  T2> put 2 21     error: database is locked
+  T2> commit       ok
+  final: 1 = 11, 2 = 20
+== platodb G2: anti-dependency cycles (predicate write skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> scan mod=3   (none)
+  T2> scan mod=3   (none)
+  T1> put 3 30     ok
+  T2> put 4 42     error 55P03: database is locked: the writer lock is held elsewhere
+  T1> commit       ok
+  T2> put 4 42     error 40001: could not serialize access due to concurrent update
+  T2> commit       ok
+  final: 1 = 10, 2 = 20, 3 = 30
+== sqlite G2: anti-dependency cycles (predicate write skew)
+  T1> begin        ok
+  T2> begin        ok
+  T1> scan mod=3   (none)
+  T2> scan mod=3   (none)
+  T1> put 3 30     ok
+  T2> put 4 42     error: database is locked
+  T1> commit       ok
+  T2> put 4 42     error: database is locked
+  T2> commit       ok
+  final: 1 = 10, 2 = 20, 3 = 30
+== platodb reader: a long reader and a checkpoint (not an anomaly test)
+  T2> put 1 11     ok
+  T1> begin        ok
+  T1> get 1        1 = 11
+  T2> put 1 12     ok
+  T2> put 1 13     ok
+  T2> checkpoint   copied 1 page; no transaction; wal seq 1, 3 frames committed
+  T1> get 1        1 = 11
+  T1> state        reading a snapshot of 1 frame; wal seq 1, 1 frame committed
+  T1> commit       ok
+  T2> checkpoint   copied 1 page; no transaction; wal seq 2, 0 frames committed
+  T1> get 1        1 = 13
+  final: 1 = 13, 2 = 20
+== sqlite reader: a long reader and a checkpoint (not an anomaly test)
+  T2> put 1 11     ok
+  T1> begin        ok
+  T1> get 1        1 = 11
+  T2> put 1 12     ok
+  T2> put 1 13     ok
+  T2> checkpoint   busy|log|checkpointed = 0|3|1
+  T1> get 1        1 = 11
+  T1> state        (no such command in SQLite)
+  T1> commit       ok
+  T2> checkpoint   busy|log|checkpointed = 0|3|3
+  T1> get 1        1 = 13
+  final: 1 = 13, 2 = 20
+== summary
+test       platodb    sqlite
+G0         prevented  prevented
+G1a        prevented  prevented
+G1b        prevented  prevented
+G1c        prevented  prevented
+OTV        prevented  prevented
+PMP        prevented  prevented
+P4         prevented  prevented
+G-single   prevented  prevented
+G2-item    prevented  prevented
+G2         prevented  prevented
+reader     -          -
+== busy: one process holds the writer lock for a second
+-- busy timeout 0 (the default): gives up at once
+error 55P03: database is locked: the writer lock is held elsewhere
+-- busy timeout 5000 ms: waits for the lock
+txn: begin write at 0 wal frames
+txn: commit, 1 wal frames
+txn: end
+ok
+txn: begin write at 1 wal frames
+txn: end
+-- the holder:
+ok
+ok
+ok
+1 = 1, 2 = 2
+== the locks of a reader and a writer (Linux: /proc/locks)
+OFDLCK ADVISORY  WRITE -1 103:00:8126470 70368744177664 70368744177664
+OFDLCK ADVISORY  READ -1 103:00:8126470 70368744177680 70368744177680
+[exit 0]
