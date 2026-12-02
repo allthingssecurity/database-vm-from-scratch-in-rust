@@ -2,7 +2,7 @@
 # One workspace for the whole book; each chapter adds the crates it needs.
 [workspace]
 resolver = "3"
-members = ["platodb-cli"]
+members = ["platodb-cli", "platodb-format"]
 
 [workspace.package]
 version = "0.1.0"

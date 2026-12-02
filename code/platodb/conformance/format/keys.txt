@@ -1,0 +1,51 @@
+# Key encoding vectors (spec 3.2). Every implementation of platodb must
+# produce exactly these bytes. One case per line: the key's components as
+# platodb literals, "=>", the key in hex (spaces only for reading).
+# Lines starting with # are comments.
+
+# Tags and the type order (3.2.1)
+NULL                    => 01
+false                   => 02
+true                    => 03
+
+# Integers (3.2.2): the length is in the tag, negatives in one's complement
+0                       => 14
+1                       => 15 01
+-1                      => 13 fe
+255                     => 15 ff
+256                     => 16 01 00
+-256                    => 12 fe ff
+-5551212                => 11 ab 4b 93
+9223372036854775807     => 1c 7f ff ff ff ff ff ff ff
+-9223372036854775808    => 0c 7f ff ff ff ff ff ff ff
+
+# Floats (3.2.3): one zero, one NaN, above +inf
+1.0                     => 21 bf f0 00 00 00 00 00 00
+-42.0                   => 21 3f ba ff ff ff ff ff ff
+0.0                     => 21 80 00 00 00 00 00 00 00
+-0.0                    => 21 80 00 00 00 00 00 00 00
+inf                     => 21 ff f0 00 00 00 00 00 00
+-inf                    => 21 00 0f ff ff ff ff ff ff
+nan                     => 21 ff f8 00 00 00 00 00 00
+
+# Text and bytes (3.2.4): 00 escaped as 00 ff, terminated by 00 01
+''                      => 30 00 01
+'a'                     => 30 61 00 01
+'foo\x00bar'            => 30 66 6f 6f 00 ff 62 61 72 00 01
+'é'                     => 30 c3 a9 00 01
+x''                     => 31 00 01
+x'00ff'                 => 31 00 ff ff 00 01
+
+# Timestamps: eight bytes, sign bit flipped
+ts:0                    => 32 80 00 00 00 00 00 00 00
+ts:-1                   => 32 7f ff ff ff ff ff ff ff
+
+# Descending components (3.2.5): every byte inverted
+desc:1                  => ea fe
+desc:NULL               => fe
+desc:'a'                => cf 9e ff fe
+nocase:'Pune'           => 30 70 75 6e 65 00 01
+
+# Tuples (3.2.6): components concatenated
+42 'Pune' NULL          => 15 2a 30 50 75 6e 65 00 01 01
+'Pune' desc:ts:0 7      => 30 50 75 6e 65 00 01 cd 7f ff ff ff ff ff ff ff 15 07
