@@ -70,6 +70,14 @@ jobs:
       - name: Chapter 6 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch06-wal\run.ps1
+      # Transactions and locks: the Hermitage tests as separate processes
+      # (OFD locks on Linux and macOS, LockFileEx on Windows).
+      - name: Chapter 7 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch07-txn/run.sh
+      - name: Chapter 7 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch07-txn\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7

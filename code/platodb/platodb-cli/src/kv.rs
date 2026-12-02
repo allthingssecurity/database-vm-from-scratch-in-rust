@@ -19,6 +19,14 @@ pub fn open(path: &str) -> Result<Pager, String> {
 
 /// The file's tree, created on first use when `create` is set.
 pub fn tree<'p>(pager: &'p Pager, create: bool) -> Result<BTree<'p>, String> {
+    // The header is read inside the transaction (chapter 7): another
+    // connection may have created the tree since this one opened.
+    let begun = if create {
+        pager.begin_write()
+    } else {
+        pager.begin()
+    };
+    begun.map_err(|e| e.to_string())?;
     match pager.header().kv_root {
         0 if create => {
             let t = BTree::create(pager).map_err(|e| e.to_string())?;

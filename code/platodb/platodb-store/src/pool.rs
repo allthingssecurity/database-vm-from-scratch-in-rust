@@ -203,6 +203,20 @@ impl BufferPool {
         self.frames.iter().filter(|f| f.dirty.get()).count()
     }
 
+    /// Forgets every cached page, dirty or not (chapter 7): at a
+    /// rollback, and when another connection's commit may have made the
+    /// cached copies stale. A pinned page here is a bug in the caller.
+    pub fn clear(&self) {
+        for f in self.frames.iter() {
+            assert_eq!(f.pins.get(), 0, "page {} pinned", f.pgno.get());
+            f.dirty.set(false);
+            f.pgno.set(0);
+        }
+        self.table.borrow_mut().clear();
+        *self.free.borrow_mut() = (0..self.frames.len()).rev().collect();
+        *self.replacer.borrow_mut() = self.policy.build(self.frames.len());
+    }
+
     /// Pins page `pgno` in a frame and returns the frame's index. With
     /// `load` false the page is new: the frame is zeroed, not read.
     fn fetch(

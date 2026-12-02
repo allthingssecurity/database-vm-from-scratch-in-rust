@@ -6,6 +6,11 @@
 //! The index from page number to frames lives in memory and is rebuilt
 //! by scanning the WAL whenever a database is opened (the plan's decision
 //! 4: no shared memory, so the same code runs natively and in a browser).
+//! Chapter 7: a connection brings its index up to date at the start of
+//! every transaction (`refresh`), since another connection may have
+//! committed or restarted the WAL; a checkpoint copies only the frames
+//! every reader's snapshot already includes (`backfill`), and the WAL
+//! starts over only when no reader uses it (`restart`).
 
 use crate::StoreError;
 use crate::vfs::VfsFile;
@@ -76,6 +81,8 @@ pub struct WalStats {
     pub syncs: u64,
     pub checkpoints: u64,
     pub copied: u64,
+    pub refreshes: u64,
+    pub rescans: u64,
 }
 
 pub struct Wal {
@@ -94,6 +101,12 @@ pub struct Wal {
     crcs: Vec<u32>,
     /// Page number to the frames that hold it, oldest first.
     index: HashMap<u32, Vec<u32>>,
+    /// For each commit: the frames up to its commit frame, and the page
+    /// count it left (a checkpoint that stops at a reader's mark needs
+    /// the size the database had there).
+    commits: Vec<(u32, u32)>,
+    /// Frames this connection has copied to the database file already.
+    backfilled: u32,
     /// The earliest frame the open transaction overwrote: the chain must
     /// be recomputed from there before it commits.
     rechain_from: Option<u32>,
@@ -131,6 +144,8 @@ impl Wal {
             db_pages: 0,
             crcs: Vec::new(),
             index: HashMap::new(),
+            commits: Vec::new(),
+            backfilled: 0,
             rechain_from: None,
             stats: WalStats::default(),
             trace,
@@ -146,7 +161,17 @@ impl Wal {
         Ok((wal, r))
     }
 
+    /// Scans the whole WAL, from nothing: what opening a database does,
+    /// and what `refresh` does when the WAL started over.
     fn scan(&mut self) -> Result<Recovery, StoreError> {
+        self.live = false;
+        self.reset = false;
+        self.frames = 0;
+        self.committed = 0;
+        self.db_pages = 0;
+        self.backfilled = 0;
+        self.rechain_from = None;
+        self.forget_from(0);
         let mut r = Recovery {
             valid: 0,
             committed: 0,
@@ -172,9 +197,23 @@ impl Wal {
             }
         };
         self.live = true;
-        let mut prev = self.hdr.crc();
+        self.scan_frames(0, r)
+    }
+
+    /// Reads frames from `from` on, as long as they are valid, and keeps
+    /// those up to the last commit frame (spec 4.10).
+    fn scan_frames(
+        &mut self,
+        from: u32,
+        mut r: Recovery,
+    ) -> Result<Recovery, StoreError> {
+        let Some(file) = &self.file else {
+            return Ok(r);
+        };
+        let size = file.size()?;
+        let mut prev = self.prev_crc(from);
         let mut buf = vec![0u8; FRAME_LEN];
-        let mut n = 0u32;
+        let mut n = from;
         r.stop = loop {
             let off = frame_offset(n);
             if off == size {
@@ -205,6 +244,7 @@ impl Wal {
             if fh.commit != 0 {
                 self.committed = n;
                 self.db_pages = fh.commit;
+                self.commits.push((n, fh.commit));
                 r.commits += 1;
             }
         };
@@ -217,7 +257,58 @@ impl Wal {
         Ok(r)
     }
 
+    /// Brings this connection's index up to the WAL on disk, at the start
+    /// of a transaction (spec 12.2). If the header is the one we know, the
+    /// scan goes on after our last commit frame; if the WAL started over,
+    /// it begins again from frame 0. Returns whether the committed state
+    /// changed, in which case cached pages may be stale.
+    pub fn refresh(&mut self) -> Result<bool, StoreError> {
+        let Some(file) = &self.file else {
+            return Ok(false);
+        };
+        self.stats.refreshes += 1;
+        let before = (self.live, self.hdr, self.committed);
+        let mut hb = [0u8; WAL_HEADER_LEN];
+        let same = self.live && file.size()? >= WAL_HEADER_LEN as u64 && {
+            file.read_at(&mut hb, 0)?;
+            WalHeader::decode(&hb).ok() == Some(self.hdr)
+        };
+        if same {
+            let r = Recovery {
+                valid: 0,
+                committed: 0,
+                commits: 0,
+                stop: Stop::End,
+            };
+            self.forget_from(self.committed);
+            self.frames = self.committed;
+            self.scan_frames(self.committed, r)?;
+        } else {
+            self.stats.rescans += 1;
+            self.scan()?;
+        }
+        let changed = before != (self.live, self.hdr, self.committed);
+        if changed && self.trace {
+            eprintln!(
+                "wal: refresh: seq {}, {} frames committed{}",
+                self.hdr.seq,
+                self.committed,
+                if same { "" } else { " (scanned again)" }
+            );
+        }
+        Ok(changed)
+    }
+
+    /// Drops the open transaction's frames: they stay in the file, but
+    /// the index forgets them and the next frame goes over them.
+    pub fn rollback(&mut self) {
+        self.forget_from(self.committed);
+        self.frames = self.committed;
+        self.rechain_from = None;
+    }
+
     fn forget_from(&mut self, n: u32) {
+        self.commits.retain(|&(end, _)| end <= n);
         self.crcs.truncate(n as usize);
         self.index.retain(|_, v| {
             v.retain(|&f| f < n);
@@ -408,39 +499,52 @@ impl Wal {
         self.stats.commits += 1;
         self.committed = self.frames;
         self.db_pages = db_pages;
+        self.commits.push((self.committed, db_pages));
         if self.trace {
             eprintln!("wal: sync: {} frames committed", self.committed);
         }
         Ok(())
     }
 
-    /// Copies the newest committed frame of every page into the database
-    /// file, syncs it, and restarts the WAL with a new salt (spec 4.9).
-    /// With `truncate`, the new header is written and synced at once and
-    /// the file cut to the header. Returns the pages copied.
-    pub fn checkpoint(
+    /// Frames copied to the database file by this connection so far.
+    pub fn backfilled(&self) -> u32 {
+        self.backfilled
+    }
+
+    /// Copies into the database file the newest frame of every page among
+    /// the first `limit` frames, which must end at a commit, then syncs
+    /// the file (spec 4.9). `limit` is the oldest reader's mark: a reader
+    /// reads a page from the file when its snapshot has no frame for it,
+    /// so no page newer than its snapshot may reach the file. Frames
+    /// this connection copied before are not copied again. Returns the
+    /// pages copied.
+    pub fn backfill(
         &mut self,
         db: &dyn VfsFile,
-        truncate: bool,
+        limit: u32,
     ) -> Result<u32, StoreError> {
         if self.frames != self.committed {
             return Err(StoreError::Io(std::io::Error::other(
                 "checkpoint inside a transaction",
             )));
         }
-        if self.committed == 0 {
-            // Nothing to copy; but a restart may still be owed to the
-            // file (a checkpoint ran, no frame followed).
-            if truncate && !self.live && self.file.is_some() {
-                self.start()?;
-                self.file()?.set_size(WAL_HEADER_LEN as u64)?;
-            }
+        let limit = limit.min(self.committed);
+        if limit <= self.backfilled {
             return Ok(0);
         }
+        let Some(&(_, pages)) =
+            self.commits.iter().find(|&&(end, _)| end == limit)
+        else {
+            panic!("checkpoint limit {limit} is not the end of a commit");
+        };
         let mut newest: Vec<(u32, u32)> = self
             .index
             .iter()
-            .map(|(&p, v)| (p, *v.last().expect("non-empty")))
+            .filter_map(|(&p, v)| {
+                let i = v.partition_point(|&f| f < limit);
+                let f = *v[..i].last()?;
+                (f >= self.backfilled).then_some((p, f))
+            })
             .collect();
         newest.sort_unstable();
         let mut buf = vec![0u8; PAGE_SIZE];
@@ -448,35 +552,57 @@ impl Wal {
             self.read(f, &mut buf)?;
             db.write_at(&buf, pgno as u64 * PAGE_SIZE as u64)?;
         }
-        let len = self.db_pages as u64 * PAGE_SIZE as u64;
+        let len = pages as u64 * PAGE_SIZE as u64;
         if db.size()? < len {
             db.set_size(len)?;
         }
         // The database must hold every page before the WAL forgets them.
         db.sync()?;
         let copied = newest.len() as u32;
+        self.backfilled = limit;
         self.stats.syncs += 1;
         self.stats.checkpoints += 1;
         self.stats.copied += copied as u64;
         if self.trace {
             eprintln!(
-                "wal: checkpoint: {copied} pages copied, database synced"
+                "wal: checkpoint: {copied} pages copied, frames up to {limit} \
+                 of {}, database synced",
+                self.committed
             );
         }
-        self.hdr = WalHeader {
-            seq: self.hdr.seq.wrapping_add(1),
-            salt: next_salt(self.hdr.salt),
-        };
-        self.live = false;
-        self.frames = 0;
-        self.committed = 0;
-        self.db_pages = 0;
-        self.forget_from(0);
+        Ok(copied)
+    }
+
+    /// Starts the WAL over with a new salt (spec 4.9). Only when every
+    /// committed frame is in the database file and no reader uses the
+    /// WAL: the caller holds the writer lock and the gate, and has looked
+    /// for read marks. The new header is written and synced at once, so
+    /// a reader that begins next sees an empty WAL. With `truncate`, the
+    /// file is cut to the header.
+    pub fn restart(&mut self, truncate: bool) -> Result<(), StoreError> {
+        assert_eq!(self.backfilled, self.committed, "restart before backfill");
+        if self.file.is_none() {
+            return Ok(());
+        }
+        if self.committed > 0 {
+            self.hdr = WalHeader {
+                seq: self.hdr.seq.wrapping_add(1),
+                salt: next_salt(self.hdr.salt),
+            };
+            self.live = false;
+            self.frames = 0;
+            self.committed = 0;
+            self.db_pages = 0;
+            self.backfilled = 0;
+            self.forget_from(0);
+        } else if !truncate {
+            return Ok(());
+        }
+        self.start()?;
         if truncate {
-            self.start()?;
             self.file()?.set_size(WAL_HEADER_LEN as u64)?;
         }
-        Ok(copied)
+        Ok(())
     }
 }
 

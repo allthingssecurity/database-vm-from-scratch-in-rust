@@ -2,15 +2,17 @@
 //! added `init`, `inspect` and the `debug` tools for keys, rows and
 //! checksums; chapter 4 adds the pager and buffer pool tools; chapter 5
 //! adds `kv` and the B+tree tools; chapter 6 adds `check`, `wal`,
-//! `checkpoint` and the crash loop. Later chapters add `asm`, `run`, `sql`
-//! and `serve`.
+//! `checkpoint` and the crash loop; chapter 7 adds `session` and the
+//! Hermitage tests. Later chapters add `asm`, `run`, `sql` and `serve`.
 #![forbid(unsafe_code)]
 
 mod crash;
 mod debug;
+mod hermitage;
 mod inspect;
 mod kv;
 mod pool;
+mod session;
 mod tree;
 mod wal;
 
@@ -28,6 +30,7 @@ usage: platodb [--version | --help]
        platodb kv get FILE KEY
        platodb kv del FILE KEY
        platodb kv scan FILE [from=KEY to=KEY reverse=yes limit=N]
+       platodb session FILE [busy=MS]  transactions, one command a line
        platodb debug key VALUE...      encode a key, part by part
        platodb debug decode HEX        decode a key
        platodb debug sort VALUE...     sort values by their key bytes
@@ -50,7 +53,9 @@ usage: platodb [--version | --help]
        platodb debug commits FILE N [seed=S]  N one-put commits, timed
        platodb debug writer FILE [seed=S from=I]  commit until killed
        platodb debug crash FILE [kills=N seed=S max_ms=M verbose=yes]
-                                       kill the writer N times, check";
+                                       kill the writer N times, check
+       platodb debug hermitage DIR [sqlite=PATH only=TEST]
+                                       isolation tests, two processes";
 
 /// What the command line asked for. Parsing is kept apart from acting on
 /// it, so a unit test can check it without starting a process.
@@ -62,6 +67,7 @@ enum Command {
     Inspect(String),
     Debug(String, Vec<String>),
     Kv(Vec<String>),
+    Session(Vec<String>),
     /// `check`, `wal`, `checkpoint`: one file each.
     File(String, Vec<String>),
     Unknown(String),
@@ -78,12 +84,13 @@ fn parse(args: &[String]) -> Command {
             Command::Debug(args[1].clone(), args[2..].to_vec())
         }
         Some("kv") if args.len() >= 3 => Command::Kv(rest()),
+        Some("session") if args.len() >= 2 => Command::Session(rest()),
         Some(c @ ("check" | "wal" | "checkpoint")) if args.len() == 2 => {
             Command::File(c.to_string(), rest())
         }
         Some(
             other @ ("init" | "inspect" | "debug" | "kv" | "check" | "wal"
-            | "checkpoint"),
+            | "checkpoint" | "session"),
         ) => Command::Unknown(format!("{other} {}", rest().join(" "))),
         Some(other) => Command::Unknown(other.to_string()),
     }
@@ -109,6 +116,7 @@ fn main() -> ExitCode {
         Command::Inspect(path) => inspect::inspect(&path),
         Command::Debug(tool, values) => debug::run(&tool, &values),
         Command::Kv(args) => kv::run(&args),
+        Command::Session(args) => session::run(&args),
         Command::File(cmd, args) => match cmd.as_str() {
             "check" => tree::check_file(&args),
             "wal" => wal::list(&args),

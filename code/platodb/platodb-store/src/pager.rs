@@ -1,10 +1,16 @@
 //! The pager: a database file seen as numbered pages. It owns the file
 //! (through a `Vfs`), the header on page 0 and the buffer pool, and it is
 //! the only code that reads or writes the database file.
+//!
+//! Chapter 7: every page is read inside a transaction. A read
+//! transaction sees a snapshot, the WAL up to a mark; a write
+//! transaction holds the one writer lock. Both begin by themselves at the
+//! first read or write, and end with `commit` or `rollback` (spec 12.1).
 
 use crate::evict::Policy;
+use crate::lock::{self, GATE, WRITER, mark_byte};
 use crate::pool::{BufferPool, PageBuf, PageIo, PageMut, PageRef, Stats};
-use crate::vfs::{Vfs, VfsFile};
+use crate::vfs::{Lock, Vfs, VfsFile};
 use crate::wal::{Recovery, Wal, WalStats};
 use crate::{StoreError, page_offset};
 use platodb_format::header::{Access, Header};
@@ -14,6 +20,7 @@ use platodb_format::{FormatError, PAGE_SIZE};
 use std::cell::{Cell, RefCell};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// How to open a database.
 #[derive(Debug, Clone, Copy)]
@@ -25,9 +32,15 @@ pub struct Options {
     pub trace: bool,
     /// Print what the WAL does on stderr (PLATODB_TRACE=wal).
     pub trace_wal: bool,
+    /// Print transactions and locks on stderr (PLATODB_TRACE=txn).
+    pub trace_txn: bool,
     /// Checkpoint after a commit that leaves at least this many frames
     /// in the WAL; SQLite's default is 1,000 pages too.
     pub checkpoint_frames: u32,
+    /// How long to wait for the writer lock before giving up with
+    /// `StoreError::Busy` (spec 12.5). Zero, SQLite's default, means one
+    /// try.
+    pub busy_timeout: Duration,
 }
 
 impl Options {
@@ -48,10 +61,26 @@ impl Default for Options {
             policy: Policy::TwoQ,
             trace: false,
             trace_wal: false,
+            trace_txn: false,
             checkpoint_frames: 1000,
+            busy_timeout: Duration::ZERO,
         }
     }
 }
+
+/// Where a connection stands (spec 12.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Txn {
+    None,
+    /// A snapshot: the first `mark` frames of the WAL, then the file.
+    Read,
+    /// The writer lock is held; reads see the transaction's own frames.
+    Write,
+}
+
+/// The gate is held for a short scan only, so a connection waits for it
+/// at least this long whatever its busy timeout says.
+const GATE_WAIT: Duration = Duration::from_secs(2);
 
 pub struct Pager {
     db: Box<dyn VfsFile>,
@@ -71,6 +100,16 @@ pub struct Pager {
     /// the pager refuses all further work; reopening recovers from the
     /// WAL (chapter 8 tells the fsync story behind this rule).
     broken: Cell<bool>,
+    txn: Cell<Txn>,
+    /// The snapshot: frames of the WAL a read transaction sees.
+    mark: Cell<u32>,
+    /// The read-mark byte this connection holds (spec 4.7).
+    held_mark: Cell<Option<u32>>,
+    /// The WAL moved on while a transaction was open: the pool's pages
+    /// must go before the next transaction.
+    stale: Cell<bool>,
+    busy_timeout: Duration,
+    trace_txn: bool,
 }
 
 /// Page numbers a free-list trunk page holds (spec 4.6).
@@ -99,6 +138,25 @@ fn open_wal(
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
     }
+}
+
+/// The header as a snapshot of `mark` frames sees it: page 0's newest
+/// frame before the mark, else the database file's page 0.
+fn read_header(
+    db: &dyn VfsFile,
+    wal: &Wal,
+    mark: u32,
+) -> Result<Header, StoreError> {
+    let mut p = vec![0u8; PAGE_SIZE];
+    match wal.find(0, mark) {
+        Some(f) => wal.read(f, &mut p)?,
+        None => {
+            let n = PAGE_SIZE.min(db.size()? as usize);
+            db.read_at(&mut p[..n], 0)?;
+            return Ok(Header::decode(&p[..n])?.0);
+        }
+    }
+    Ok(Header::decode(&p)?.0)
 }
 
 impl Pager {
@@ -144,17 +202,16 @@ impl Pager {
         o: Options,
     ) -> Result<Pager, StoreError> {
         let seed = file_header.change_counter as u64;
-        let (wal, recovery) = Wal::open(wal, seed, o.trace_wal)?;
-        // The header is page 0: its newest committed frame, if the WAL
-        // has one, else the database file's.
-        let header = match wal.find(0, wal.committed()) {
-            Some(f) => {
-                let mut p = vec![0u8; PAGE_SIZE];
-                wal.read(f, &mut p)?;
-                Header::decode(&p)?.0
-            }
-            None => file_header,
-        };
+        // Recovery is a scan, done under the gate like a reader's (spec
+        // 4.7): no checkpoint may restart the WAL in the middle of it.
+        let wait = o.busy_timeout.max(GATE_WAIT);
+        lock::take(&*db, GATE, Lock::Shared, wait, "the gate")?;
+        let opened = Wal::open(wal, seed, o.trace_wal).and_then(|(w, r)| {
+            let h = read_header(&*db, &w, w.committed())?;
+            Ok((w, r, h))
+        });
+        db.unlock(GATE, 1)?;
+        let (wal, recovery, header) = opened?;
         let db_size = db.size()?;
         if wal.committed() == 0 && db_size < page_offset(header.page_count) {
             return Err(StoreError::Format(FormatError::Truncated {
@@ -184,6 +241,12 @@ impl Pager {
             checkpoint_frames: o.checkpoint_frames,
             wrote: Cell::new(false),
             broken: Cell::new(false),
+            txn: Cell::new(Txn::None),
+            mark: Cell::new(0),
+            held_mark: Cell::new(None),
+            stale: Cell::new(false),
+            busy_timeout: o.busy_timeout,
+            trace_txn: o.trace_txn,
         })
     }
 
@@ -234,6 +297,7 @@ impl Pager {
 
     /// Page `pgno`, pinned, for reading.
     pub fn get(&self, pgno: u32) -> Result<PageRef<'_>, StoreError> {
+        self.read_txn()?;
         self.check(pgno)?;
         self.pool.get(self, pgno, false)
     }
@@ -242,6 +306,7 @@ impl Pager {
     /// from the file, it is the first page to leave the pool again, and
     /// if it is already cached, the scan does not count as a use.
     pub fn get_once(&self, pgno: u32) -> Result<PageRef<'_>, StoreError> {
+        self.read_txn()?;
         self.check(pgno)?;
         self.pool.get(self, pgno, true)
     }
@@ -254,12 +319,14 @@ impl Pager {
         self.pool.get_mut(self, pgno, true)
     }
 
+    /// Every change to a page goes through here: it opens the write
+    /// transaction if none is open yet.
     fn writable(&self) -> Result<(), StoreError> {
         self.usable()?;
-        match self.access {
-            Access::ReadOnly => Err(StoreError::ReadOnly),
-            Access::ReadWrite => Ok(()),
+        if self.access == Access::ReadOnly {
+            return Err(StoreError::ReadOnly);
         }
+        self.write_txn()
     }
 
     /// Counts changes to pages. Code that remembers a position inside a
@@ -403,26 +470,211 @@ impl Pager {
         Ok(())
     }
 
-    /// Commits the open transaction (spec 4.8.2): every dirty page goes to
-    /// the WAL, page order, then page 0 if the header changed; the last
-    /// frame carries the commit marker and one sync of the WAL makes it
-    /// durable. Returns the pool's pages it logged (page 0 not counted).
-    /// Afterwards, a WAL of `checkpoint_frames` or more is checkpointed.
+    /// Where this connection stands: no transaction, reading, writing.
+    pub fn txn(&self) -> Txn {
+        self.txn.get()
+    }
+
+    /// The snapshot of the open read transaction: how many WAL frames
+    /// it sees (spec 12.2).
+    pub fn snapshot(&self) -> u32 {
+        self.mark.get()
+    }
+
+    fn trace(&self, what: impl FnOnce() -> String) {
+        if self.trace_txn {
+            eprintln!("txn: {}", what());
+        }
+    }
+
+    /// Opens a read transaction unless one is open (spec 12.2): under
+    /// the gate, bring the WAL index up to date, take the last commit
+    /// frame as the snapshot's mark, and hold that mark's byte shared
+    /// until the transaction ends, so no checkpoint copies past it.
+    pub fn begin(&self) -> Result<(), StoreError> {
+        self.read_txn()
+    }
+
+    fn read_txn(&self) -> Result<(), StoreError> {
+        if self.txn.get() != Txn::None {
+            return Ok(());
+        }
+        self.usable()?;
+        let wait = self.busy_timeout.max(GATE_WAIT);
+        lock::take(&*self.db, GATE, Lock::Shared, wait, "the gate")?;
+        let done = self.refresh().and_then(|()| {
+            let m = self.wal.borrow().committed();
+            // Never conflicts: exclusive locks on marks are only taken
+            // with the gate held exclusively, and we hold it shared.
+            lock::take(&*self.db, mark_byte(m), Lock::Shared, wait, "a mark")?;
+            self.mark.set(m);
+            self.held_mark.set(Some(m));
+            Ok(m)
+        });
+        self.db.unlock(GATE, 1)?;
+        let m = done?;
+        self.txn.set(Txn::Read);
+        self.trace(|| format!("begin read, snapshot of {m} wal frames"));
+        Ok(())
+    }
+
+    /// Opens the write transaction (spec 12.1): takes the writer lock,
+    /// waiting at most the busy timeout. A read transaction becomes a
+    /// write transaction only if its snapshot is still the newest
+    /// commit; otherwise its reads may be stale and its writes would be
+    /// based on them, so it fails with `StoreError::Snapshot` and must
+    /// roll back (spec 12.3).
+    pub fn begin_write(&self) -> Result<(), StoreError> {
+        self.writable()
+    }
+
+    fn write_txn(&self) -> Result<(), StoreError> {
+        let state = self.txn.get();
+        if state == Txn::Write {
+            return Ok(());
+        }
+        let wait = self.busy_timeout;
+        lock::take(
+            &*self.db,
+            WRITER,
+            Lock::Exclusive,
+            wait,
+            "the writer lock",
+        )?;
+        let done = self.catch_up(state == Txn::None);
+        if let Err(e) = done {
+            self.db.unlock(WRITER, 1)?;
+            self.trace(|| format!("begin write failed: {e}"));
+            return Err(e);
+        }
+        if state == Txn::Read
+            && self.wal.borrow().committed() != self.mark.get()
+        {
+            self.db.unlock(WRITER, 1)?;
+            self.trace(|| {
+                let now = self.wal.borrow().committed();
+                format!(
+                    "upgrade refused: snapshot of {} frames, newest {now}",
+                    self.mark.get()
+                )
+            });
+            return Err(StoreError::Snapshot);
+        }
+        self.mark.set(self.wal.borrow().committed());
+        self.txn.set(Txn::Write);
+        self.trace(|| format!("begin write at {} wal frames", self.mark.get()));
+        Ok(())
+    }
+
+    /// With the writer lock held, nobody else can commit: read the WAL
+    /// up to its end, under the gate. Only `fresh`, when no transaction
+    /// was open, may forget cached pages; an open read transaction may
+    /// have pages pinned, and its mark keeps its view intact anyway.
+    fn catch_up(&self, fresh: bool) -> Result<(), StoreError> {
+        let wait = self.busy_timeout.max(GATE_WAIT);
+        lock::take(&*self.db, GATE, Lock::Shared, wait, "the gate")?;
+        let done = if fresh {
+            self.refresh()
+        } else {
+            match self.wal.borrow_mut().refresh() {
+                Ok(changed) => {
+                    self.stale.set(self.stale.get() || changed);
+                    Ok(())
+                }
+                Err(e) => Err(e),
+            }
+        };
+        self.db.unlock(GATE, 1)?;
+        done
+    }
+
+    /// Brings the WAL index up to date; if another connection committed
+    /// since we last looked, our cached pages and header may be old.
+    fn refresh(&self) -> Result<(), StoreError> {
+        let changed = self.wal.borrow_mut().refresh()?;
+        if changed || self.stale.get() {
+            self.pool.clear();
+            self.stale.set(false);
+            self.generation.set(self.generation.get() + 1);
+            let w = self.wal.borrow();
+            let h = read_header(&*self.db, &w, w.committed())?;
+            *self.header.borrow_mut() = h;
+            self.header_dirty.set(false);
+        }
+        Ok(())
+    }
+
+    /// Ends the transaction's hold on its locks.
+    fn end(&self) -> Result<(), StoreError> {
+        if let Some(m) = self.held_mark.take() {
+            self.db.unlock(mark_byte(m), 1)?;
+        }
+        if self.txn.get() == Txn::Write {
+            self.db.unlock(WRITER, 1)?;
+        }
+        if self.txn.get() != Txn::None {
+            self.trace(|| "end".to_string());
+        }
+        self.txn.set(Txn::None);
+        Ok(())
+    }
+
+    /// Commits the open transaction (spec 4.8.2, 12.1): every dirty page
+    /// goes to the WAL, page order, then page 0 if the header changed;
+    /// the last frame carries the commit marker and one sync of the WAL
+    /// makes it durable. Returns the pool's pages it logged (page 0 not
+    /// counted). Afterwards, a WAL of `checkpoint_frames` or more is
+    /// checkpointed, still under the writer lock. A read transaction
+    /// just ends.
     pub fn commit(&mut self) -> Result<usize, StoreError> {
-        self.writable()?;
-        let done = self.commit_frames();
+        if self.txn.get() != Txn::Write {
+            self.end()?;
+            return Ok(0);
+        }
+        let done = self.usable().and_then(|()| self.commit_frames());
         if done.is_err() {
             self.broken.set(true);
+            self.end()?;
         }
         let n = done?;
+        // Our own mark (a read that became a write) must not hold back
+        // our own checkpoint.
+        if let Some(m) = self.held_mark.take() {
+            self.db.unlock(mark_byte(m), 1)?;
+        }
+        let mut result = Ok(n);
         if n > 0 {
             self.wrote.set(true);
             let frames = self.wal.borrow().committed();
+            // The commit is durable already; a checkpoint that finds the
+            // gate busy simply runs after a later commit.
             if frames >= self.checkpoint_frames {
-                self.checkpoint()?;
+                match self.checkpoint_locked(false) {
+                    Ok(_) | Err(StoreError::Busy { .. }) => {}
+                    Err(e) => result = Err(e),
+                }
             }
         }
-        Ok(n)
+        self.trace(|| format!("commit, {} wal frames", self.wal_state().2));
+        self.end()?;
+        result
+    }
+
+    /// Ends the open transaction without keeping its changes: the pool
+    /// forgets every page, the WAL forgets the transaction's frames (the
+    /// next transaction writes over them), and the header is read again.
+    pub fn rollback(&mut self) -> Result<(), StoreError> {
+        if self.txn.get() == Txn::Write {
+            self.pool.clear();
+            self.generation.set(self.generation.get() + 1);
+            let mut w = self.wal.borrow_mut();
+            w.rollback();
+            let h = read_header(&*self.db, &w, w.committed())?;
+            *self.header.borrow_mut() = h;
+            self.header_dirty.set(false);
+            self.trace(|| "rollback".to_string());
+        }
+        self.end()
     }
 
     fn commit_frames(&mut self) -> Result<usize, StoreError> {
@@ -457,33 +709,87 @@ impl Pager {
         Ok(n)
     }
 
-    /// Copies the committed frames into the database file and restarts
-    /// the WAL (spec 4.9). Returns the pages copied.
+    /// Copies committed frames into the database file and, if no
+    /// reader uses the WAL, starts it over (spec 4.9). Takes the writer
+    /// lock for the time it runs. Returns the pages copied.
     pub fn checkpoint(&mut self) -> Result<u32, StoreError> {
-        self.checkpoint_with(false)
-    }
-
-    fn checkpoint_with(&mut self, truncate: bool) -> Result<u32, StoreError> {
-        self.writable()?;
-        if self.pool.dirty() > 0 {
-            return Err(StoreError::Io(io::Error::other(
-                "checkpoint inside a transaction",
-            )));
+        if self.txn.get() != Txn::None {
+            return Err(StoreError::InTransaction);
         }
-        let done = self.wal.borrow_mut().checkpoint(&*self.db, truncate);
-        if done.is_err() {
-            self.broken.set(true);
-        }
+        self.write_txn()?;
+        let done = self.checkpoint_locked(false);
+        self.end()?;
         done
     }
 
+    /// The checkpoint proper, with the writer lock held and no mark of
+    /// our own. Under the gate, find the oldest reader's mark; copy the
+    /// frames up to it without the gate (readers that begin meanwhile
+    /// take marks at the end of the WAL, past what is copied); then, if
+    /// all is copied, look again under the gate and restart the WAL only
+    /// if no reader holds a mark at all.
+    fn checkpoint_locked(&mut self, truncate: bool) -> Result<u32, StoreError> {
+        let committed = self.wal.borrow().committed();
+        let oldest = self.oldest_reader(committed)?;
+        let limit = oldest.unwrap_or(committed);
+        let done = self.wal.borrow_mut().backfill(&*self.db, limit);
+        if done.is_err() {
+            self.broken.set(true);
+        }
+        let copied = done?;
+        if let Some(m) = oldest {
+            self.trace(|| {
+                format!("checkpoint stops at frame {m}: a reader's snapshot")
+            });
+        }
+        if limit < committed {
+            return Ok(copied);
+        }
+        let wait = self.busy_timeout.max(GATE_WAIT);
+        lock::take(&*self.db, GATE, Lock::Exclusive, wait, "the gate")?;
+        let done =
+            lock::oldest_mark(&*self.db, committed).and_then(|m| match m {
+                None => self.wal.borrow_mut().restart(truncate),
+                Some(m) => {
+                    self.trace(|| {
+                        format!("wal not restarted: a reader at frame {m}")
+                    });
+                    Ok(())
+                }
+            });
+        self.db.unlock(GATE, 1)?;
+        if done.is_err() {
+            self.broken.set(true);
+        }
+        done.map(|()| copied)
+    }
+
+    /// The oldest mark any reader holds, looked up under the gate.
+    fn oldest_reader(&self, committed: u32) -> Result<Option<u32>, StoreError> {
+        let wait = self.busy_timeout.max(GATE_WAIT);
+        lock::take(&*self.db, GATE, Lock::Exclusive, wait, "the gate")?;
+        let found = lock::oldest_mark(&*self.db, committed);
+        self.db.unlock(GATE, 1)?;
+        found
+    }
+
     /// Closes the database. A pager that committed checkpoints, so the
-    /// database file holds everything and the WAL is cut to its header.
-    /// One that only read leaves the WAL as it found it. Dropping a pager
-    /// without closing it is a crash as far as the files are concerned.
+    /// database file holds everything and the WAL is cut to its header,
+    /// unless another connection is reading or writing. One that only
+    /// read leaves the WAL as it found it. An open transaction is rolled
+    /// back. Dropping a pager without closing it is a crash as far as
+    /// the files are concerned; the operating system drops its locks.
     pub fn close(mut self) -> Result<(), StoreError> {
+        self.rollback()?;
         if self.wrote.get() && !self.broken.get() {
-            self.checkpoint_with(true)?;
+            match self.write_txn() {
+                Ok(()) => {}
+                Err(StoreError::Busy { .. }) => return Ok(()),
+                Err(e) => return Err(e),
+            }
+            let done = self.checkpoint_locked(true);
+            self.end()?;
+            done?;
         }
         Ok(())
     }
@@ -497,7 +803,12 @@ impl PageIo for Pager {
         buf: &mut PageBuf,
     ) -> Result<(), StoreError> {
         let w = self.wal.borrow();
-        match w.find(pgno, w.frames()) {
+        // A writer sees its own frames; a reader its snapshot (12.2).
+        let mark = match self.txn.get() {
+            Txn::Write => w.frames(),
+            _ => self.mark.get(),
+        };
+        match w.find(pgno, mark) {
             Some(f) => {
                 if self.pool.trace {
                     eprintln!("pager: page {pgno} is in wal frame {f}");

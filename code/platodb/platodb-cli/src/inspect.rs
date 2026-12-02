@@ -17,6 +17,7 @@ pub fn options() -> platodb_store::Options {
     platodb_store::Options {
         trace: on("pager"),
         trace_wal: on("wal"),
+        trace_txn: on("txn"),
         ..Default::default()
     }
 }

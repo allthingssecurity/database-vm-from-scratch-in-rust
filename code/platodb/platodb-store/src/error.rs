@@ -23,6 +23,28 @@ pub enum StoreError {
     ValueTooLong { len: usize },
     /// An earlier write or sync failed; the pager does nothing more.
     Broken,
+    /// Another connection holds a lock we need (spec 12.5): SQLite's
+    /// SQLITE_BUSY. Retry later, or set a busy timeout.
+    Busy { what: &'static str },
+    /// A write in a transaction whose snapshot is no longer the newest
+    /// commit (spec 12.3): SQLite's SQLITE_BUSY_SNAPSHOT. Roll back and
+    /// run the transaction again.
+    Snapshot,
+    /// `begin` or `checkpoint` while a transaction is open.
+    InTransaction,
+}
+
+impl StoreError {
+    /// The SQLSTATE-style code a program sees (WRITERS: PostgreSQL's
+    /// codes where one fits), for the errors that have one.
+    pub fn sqlstate(&self) -> Option<&'static str> {
+        match self {
+            StoreError::Busy { .. } => Some("55P03"),
+            StoreError::Snapshot => Some("40001"),
+            StoreError::InTransaction => Some("25001"),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for StoreError {
@@ -44,6 +66,15 @@ impl fmt::Display for StoreError {
             }
             StoreError::KeyTooLong { len } => {
                 write!(f, "key of {len} bytes is over the limit of 512")
+            }
+            StoreError::Busy { what } => {
+                write!(f, "database is locked: {what} is held elsewhere")
+            }
+            StoreError::Snapshot => {
+                write!(f, "could not serialize access due to concurrent update")
+            }
+            StoreError::InTransaction => {
+                write!(f, "there is already a transaction in progress")
             }
             StoreError::Broken => write!(
                 f,
