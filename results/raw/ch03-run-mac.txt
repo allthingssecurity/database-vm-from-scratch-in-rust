@@ -1,0 +1,80 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 06:17 UTC
+$ ./run.sh
+== platodb init new.db
+created new.db: 1 page of 4096 bytes
+== platodb inspect new.db
+file            new.db, 4096 bytes
+magic           platodb format 1
+page size       4096
+read version    1
+write version   1
+change counter  1
+page count      1
+free list       head 0, 0 pages
+catalog root    0
+application id  0
+user version    0
+writer version  1000 (platodb 0.1.0)
+header crc32c   0xda184b26 ok
+== the first 64 bytes
+     0  70 6c 61 74 6f 64 62 20 66 6f 72 6d 61 74 20 31  platodb format 1
+    16  00 10 00 00 01 00 01 00 01 00 00 00 01 00 00 00  ................
+    32  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ................
+    48  00 00 00 00 e8 03 00 00 00 00 00 00 26 4b 18 da  ............&K..
+== a key, part by part
+42               int        15 2a
+'Pune'           text       30 50 75 6e 65 00 01
+desc:ts:0        timestamp  cd 7f ff ff ff ff ff ff ff
+NULL             null       01
+key 152a3050756e650001cd7fffffffffffffff01 (19 bytes)
+(42, 'Pune', desc:ts:0, NULL)
+== values sorted by their key bytes
+NULL             01
+true             03
+-3               13 fc
+10               15 0a
+-inf             21 00 0f ff ff ff ff ff ff
+-0.0             21 80 00 00 00 00 00 00 00
+0.0              21 80 00 00 00 00 00 00 00
+2.5              21 c0 04 00 00 00 00 00 00
+inf              21 ff f0 00 00 00 00 00 00
+nan              21 ff f8 00 00 00 00 00 00
+'Pune'           30 50 75 6e 65 00 01
+x'00'            31 00 ff 00 01
+ts:5             32 80 00 00 00 00 00 00 05
+== a descending column of strings
+desc:'b'         cf 9d ff fe
+desc:'a\x00'     cf 9e ff 00 ff fe
+desc:'a'         cf 9e ff fe
+desc:''          cf ff fe
+== BINARY, then NOCASE (folded down, as SQLite does)
+'B'              30 42 00 01
+'Z'              30 5a 00 01
+'_'              30 5f 00 01
+'a'              30 61 00 01
+'_'              30 5f 00 01
+'a'              30 61 00 01
+'b'              30 62 00 01
+'z'              30 7a 00 01
+== a row
+row of 27 bytes:
+  05 03 05 00 04 04 54 03 41 64 61 00 00 00 00 00
+  00 f8 3f 00 00 00 00 00 00 00 80
+decodes to (42, 'Ada', NULL, 1.5, -0.0)
+== CRC32C check value
+crc32c of 9 bytes: 0xe3069283
+== one flipped bit in the header
+bad.db: byte 28 was 0x01, now 0x00
+platodb: bad.db: page 0: checksum mismatch (stored 0xda184b26, computed 0x5b613c02)
+exit status 1
+== property tests, a million cases each (release build)
+
+running 6 tests
+...single 0x00 terminator: Desc, tail false: [] vs [00]: feff vs feff00ff
+..1000000 users keys: memcmp order = value order
+.
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+
+== the same new.db from the wasm32-wasip2 build
+created wasm.db: 1 page of 4096 bytes
+new.db and wasm.db are identical
