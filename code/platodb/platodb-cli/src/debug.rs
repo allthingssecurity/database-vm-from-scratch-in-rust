@@ -25,6 +25,12 @@ pub fn run(tool: &str, args: &[String]) -> Result<(), String> {
         "pages" => crate::pool::pages(args),
         "cache" => crate::pool::cache(args),
         "memory" => crate::pool::memory(args),
+        "load" => crate::tree::load(args),
+        "delete" => crate::tree::delete(args),
+        "sessions" => crate::tree::sql(args),
+        "tree" => crate::tree::tree(args),
+        "blob" => crate::tree::blob(args),
+        "check" => crate::tree::check_file(args),
         _ => Err(format!("unknown debug tool '{tool}'")),
     }
 }

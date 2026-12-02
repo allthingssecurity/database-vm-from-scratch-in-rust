@@ -15,7 +15,7 @@
 //!     44    4 application id   set by the application, like SQLite's
 //!     48    4 user version     set by the application
 //!     52    4 writer version   platodb that last wrote the file
-//!     56    4 reserved         0
+//!     56    4 kv root          root page of the key-value tree (ch. 5)
 //!     60    4 crc32c           of page 0 without these 4 bytes, then
 //!                              the page number 0
 //!     64 4032 reserved         0
@@ -45,6 +45,9 @@ pub struct Header {
     pub application_id: u32,
     pub user_version: u32,
     pub writer_version: u32,
+    /// Root page of the B+tree that `platodb kv` uses, 0 if none yet.
+    /// Chapter 12's catalog names the roots of every other keyspace.
+    pub kv_root: u32,
 }
 
 /// What a reader may do with a file whose header it accepted.
@@ -80,6 +83,7 @@ impl Header {
             application_id: 0,
             user_version: 0,
             writer_version: version_number(),
+            kv_root: 0,
         }
     }
 
@@ -99,6 +103,7 @@ impl Header {
         put(44, self.application_id);
         put(48, self.user_version);
         put(52, self.writer_version);
+        put(56, self.kv_root);
         p[20..22].copy_from_slice(&self.read_version.to_le_bytes());
         p[22..24].copy_from_slice(&self.write_version.to_le_bytes());
         let crc = page_crc(&p, HEADER_CRC_AT, 0);
@@ -128,6 +133,7 @@ impl Header {
             application_id: u32_at(44),
             user_version: u32_at(48),
             writer_version: u32_at(52),
+            kv_root: u32_at(56),
         };
         if h.read_version > READ_VERSION {
             return Err(FormatError::TooNew {

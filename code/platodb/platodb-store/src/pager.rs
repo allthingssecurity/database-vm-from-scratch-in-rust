@@ -7,7 +7,7 @@ use crate::pool::{BufferPool, PageMut, PageRef, Stats};
 use crate::vfs::{Vfs, VfsFile};
 use crate::{StoreError, page_offset};
 use platodb_format::header::{Access, Header};
-use platodb_format::page::{PageHeader, PageType};
+use platodb_format::page::{PAGE_HEADER_LEN, PageHeader, PageType};
 use platodb_format::{FormatError, PAGE_SIZE};
 use std::cell::{Cell, RefCell};
 use std::path::Path;
@@ -49,7 +49,13 @@ pub struct Pager {
     header_dirty: Cell<bool>,
     pool: BufferPool,
     access: Access,
+    /// Raised by every change to a page; a cursor that sees it move
+    /// finds its place again by key (chapter 5).
+    generation: Cell<u64>,
 }
+
+/// Page numbers a free-list trunk page holds (spec 4.6).
+pub const TRUNK_CAPACITY: usize = (PAGE_SIZE - PAGE_HEADER_LEN) / 4;
 
 impl Pager {
     /// Creates a new database file: page 0 and nothing else.
@@ -97,6 +103,7 @@ impl Pager {
             header_dirty: Cell::new(false),
             pool: BufferPool::new(o.frames, o.policy, o.trace),
             access,
+            generation: Cell::new(0),
         }
     }
 
@@ -144,27 +151,47 @@ impl Pager {
 
     /// Page `pgno`, pinned, for changing.
     pub fn get_mut(&self, pgno: u32) -> Result<PageMut<'_>, StoreError> {
-        if self.access == Access::ReadOnly {
-            return Err(StoreError::ReadOnly);
-        }
+        self.writable()?;
         self.check(pgno)?;
+        self.generation.set(self.generation.get() + 1);
         self.pool.get_mut(&*self.file, pgno, true)
     }
 
-    /// A new page at the end of the file, with an empty page header of
-    /// type `ty`. It exists only in its frame until it is written back.
-    /// (Chapter 5 takes pages from the free list first.)
-    pub fn allocate(&self, ty: PageType) -> Result<PageMut<'_>, StoreError> {
-        if self.access == Access::ReadOnly {
-            return Err(StoreError::ReadOnly);
+    fn writable(&self) -> Result<(), StoreError> {
+        match self.access {
+            Access::ReadOnly => Err(StoreError::ReadOnly),
+            Access::ReadWrite => Ok(()),
         }
-        let pgno = {
-            let mut h = self.header.borrow_mut();
-            h.page_count += 1;
-            h.page_count - 1
+    }
+
+    /// Counts changes to pages. Code that remembers a position inside a
+    /// page (a cursor) compares it to know whether the page may have
+    /// changed under it.
+    pub fn generation(&self) -> u64 {
+        self.generation.get()
+    }
+
+    /// Changes the header; it is written by the next flush.
+    pub fn update_header(&self, f: impl FnOnce(&mut Header)) {
+        f(&mut self.header.borrow_mut());
+        self.header_dirty.set(true);
+    }
+
+    /// A page for new content, with an empty page header of type `ty`:
+    /// one from the free list if there is any (spec 4.6), else a new page
+    /// at the end of the file. Its old bytes are never read.
+    pub fn allocate(&self, ty: PageType) -> Result<PageMut<'_>, StoreError> {
+        self.writable()?;
+        let pgno = match self.pop_free()? {
+            Some(pgno) => pgno,
+            None => {
+                let mut h = self.header.borrow_mut();
+                h.page_count += 1;
+                h.page_count - 1
+            }
         };
         self.header_dirty.set(true);
-        let mut page = self.pool.get_mut(&*self.file, pgno, false)?;
+        let mut page = self.fresh(pgno)?;
         let empty = PageHeader {
             ty,
             cells: 0,
@@ -174,6 +201,101 @@ impl Pager {
         };
         empty.write(&mut page[..]);
         Ok(page)
+    }
+
+    /// Page `pgno` for overwriting: not read from the file, all zeros.
+    fn fresh(&self, pgno: u32) -> Result<PageMut<'_>, StoreError> {
+        self.generation.set(self.generation.get() + 1);
+        let mut page = self.pool.get_mut(&*self.file, pgno, false)?;
+        page.fill(0); // it may still be cached with its old bytes
+        Ok(page)
+    }
+
+    /// Gives page `pgno` back: it goes on the free list (spec 4.6). The
+    /// head trunk page takes its number if it has room; otherwise the
+    /// page itself becomes the new head trunk. The file never shrinks.
+    pub fn free(&self, pgno: u32) -> Result<(), StoreError> {
+        self.writable()?;
+        self.check(pgno)?;
+        let head = self.header.borrow().freelist_head;
+        if head != 0 {
+            let mut trunk = self.trunk(head)?;
+            let n = trunk.cells as usize;
+            if n < TRUNK_CAPACITY {
+                let mut page = self.get_mut(head)?;
+                let at = PAGE_HEADER_LEN + 4 * n;
+                page[at..at + 4].copy_from_slice(&pgno.to_le_bytes());
+                trunk.cells += 1;
+                trunk.write(&mut page[..]);
+                self.update_header(|h| h.freelist_count += 1);
+                return Ok(());
+            }
+        }
+        let mut page = self.fresh(pgno)?;
+        let trunk = PageHeader {
+            ty: PageType::FreeTrunk,
+            cells: 0,
+            content: PAGE_SIZE as u16,
+            holes: 0,
+            link: head,
+        };
+        trunk.write(&mut page[..]);
+        self.update_header(|h| {
+            h.freelist_head = pgno;
+            h.freelist_count += 1;
+        });
+        Ok(())
+    }
+
+    /// The header of free-list trunk page `pgno`, checked.
+    fn trunk(&self, pgno: u32) -> Result<PageHeader, StoreError> {
+        let page = self.get(pgno)?;
+        let h = PageHeader::read(&page[..], pgno)?;
+        if h.ty != PageType::FreeTrunk {
+            return Err(StoreError::Corrupt {
+                page: pgno,
+                what: format!("{} page on the free list", h.ty.name()),
+            });
+        }
+        if h.cells as usize > TRUNK_CAPACITY {
+            return Err(StoreError::Corrupt {
+                page: pgno,
+                what: format!("free-list trunk with {} entries", h.cells),
+            });
+        }
+        Ok(h)
+    }
+
+    /// Takes a page off the free list: the last number on the head trunk,
+    /// or, when the trunk holds none, the trunk page itself.
+    fn pop_free(&self) -> Result<Option<u32>, StoreError> {
+        let head = self.header.borrow().freelist_head;
+        if head == 0 {
+            return Ok(None);
+        }
+        let mut trunk = self.trunk(head)?;
+        if trunk.cells == 0 {
+            self.update_header(|h| {
+                h.freelist_head = trunk.link;
+                h.freelist_count = h.freelist_count.saturating_sub(1);
+            });
+            return Ok(Some(head));
+        }
+        let mut page = self.get_mut(head)?;
+        let at = PAGE_HEADER_LEN + 4 * (trunk.cells as usize - 1);
+        let pgno = u32::from_le_bytes(page[at..at + 4].try_into().unwrap());
+        page[at..at + 4].fill(0);
+        trunk.cells -= 1;
+        trunk.write(&mut page[..]);
+        drop(page);
+        self.update_header(|h| {
+            h.freelist_count = h.freelist_count.saturating_sub(1);
+        });
+        self.check(pgno).map_err(|_| StoreError::Corrupt {
+            page: head,
+            what: format!("free page {pgno} is not in the file"),
+        })?;
+        Ok(Some(pgno))
     }
 
     /// Writes every dirty page, then the header with the change counter

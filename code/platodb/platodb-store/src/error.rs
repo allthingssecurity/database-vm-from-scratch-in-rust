@@ -14,6 +14,13 @@ pub enum StoreError {
     ReadOnly,
     /// A page number beyond the end of the file.
     NoSuchPage { page: u32, count: u32 },
+    /// A B+tree page, overflow chain or free-list page that breaks a rule
+    /// of spec 4.4 to 4.6: what is wrong, and on which page.
+    Corrupt { page: u32, what: String },
+    /// A key longer than the 512 bytes of spec 3.5.
+    KeyTooLong { len: usize },
+    /// A value longer than the limit of spec 4.5.
+    ValueTooLong { len: usize },
 }
 
 impl fmt::Display for StoreError {
@@ -30,6 +37,17 @@ impl fmt::Display for StoreError {
             StoreError::NoSuchPage { page, count } => {
                 write!(f, "page {page} does not exist (file has {count})")
             }
+            StoreError::Corrupt { page, what } => {
+                write!(f, "page {page}: {what}")
+            }
+            StoreError::KeyTooLong { len } => {
+                write!(f, "key of {len} bytes is over the limit of 512")
+            }
+            StoreError::ValueTooLong { len } => write!(
+                f,
+                "value of {len} bytes is over the limit of {}",
+                crate::node::MAX_VALUE
+            ),
         }
     }
 }
