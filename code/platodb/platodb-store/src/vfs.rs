@@ -2,7 +2,9 @@
 //! pager only ever reads and writes whole pages at an offset, asks for the
 //! size, changes the size and asks for durability. That is small enough
 //! to implement on a POSIX file, a Windows file, a block of memory and,
-//! in chapter 20, the browser's OPFS.
+//! in chapter 20, the browser's OPFS. Chapter 7 adds byte-range locks,
+//! so that several connections, in one process or many, can share a
+//! database (spec 13.1.2).
 
 use std::collections::HashMap;
 use std::io;
@@ -21,6 +23,29 @@ pub trait VfsFile {
     /// Makes what was written durable. Chapter 8 says what that means on
     /// each platform; until then it is `File::sync_data`.
     fn sync(&self) -> io::Result<()>;
+    /// Tries to lock `len` bytes from `start` without waiting: `Ok(true)`
+    /// if this handle now holds the lock, `Ok(false)` if another handle
+    /// (in this process or another) holds a lock that conflicts. Locks
+    /// belong to the handle, not to the process (spec 13.1.2). The bytes
+    /// need not exist. A Vfs without locks says yes to everything, which
+    /// is right for one connection per file and wrong for more.
+    fn try_lock(&self, start: u64, len: u64, kind: Lock) -> io::Result<bool> {
+        let _ = (start, len, kind);
+        Ok(true)
+    }
+    /// Releases exactly a range this handle locked before.
+    fn unlock(&self, start: u64, len: u64) -> io::Result<()> {
+        let _ = (start, len);
+        Ok(())
+    }
+}
+
+/// The two kinds of byte-range lock: many handles may hold a shared lock
+/// on the same bytes, an exclusive lock excludes every other handle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lock {
+    Shared,
+    Exclusive,
 }
 
 pub trait Vfs {
@@ -309,6 +334,14 @@ impl VfsFile for FaultFile {
         self.inner.set_size(len)?;
         self.log(Op::SetSize(len));
         Ok(())
+    }
+
+    fn try_lock(&self, start: u64, len: u64, kind: Lock) -> io::Result<bool> {
+        self.inner.try_lock(start, len, kind)
+    }
+
+    fn unlock(&self, start: u64, len: u64) -> io::Result<()> {
+        self.inner.unlock(start, len)
     }
 
     fn sync(&self) -> io::Result<()> {

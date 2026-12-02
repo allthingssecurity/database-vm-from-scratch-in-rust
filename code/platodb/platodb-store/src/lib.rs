@@ -6,19 +6,23 @@
 //! Chapter 6 adds the write-ahead log: every change goes to the WAL
 //! first, commits are one sync, and opening a database recovers.
 //!
-//! No `unsafe` yet: std's positioned I/O needs none. Chapter 7 adds the
-//! byte-range locks that do, inside `os` only.
-#![forbid(unsafe_code)]
+//! Chapter 7 adds transactions: snapshots for readers, one writer, and
+//! byte-range locks so that connections in several processes can share
+//! a file. The locks need the operating system's own calls, so the
+//! module `os` is the one place with `unsafe`; everything else denies it.
+#![deny(unsafe_code)]
 
 pub mod btree;
 pub mod check;
 pub mod cursor;
 mod error;
 pub mod evict;
+pub mod lock;
 pub mod node;
 pub mod os;
 pub mod pager;
 pub mod pool;
+pub mod txn;
 pub mod vfs;
 pub mod wal;
 
@@ -27,9 +31,10 @@ pub use cursor::{Cursor, Seek};
 pub use error::StoreError;
 pub use evict::Policy;
 pub use os::OsVfs;
-pub use pager::{Options, Pager, wal_path};
+pub use pager::{Options, Pager, Txn, wal_path};
 pub use pool::{PageMut, PageRef, Stats};
-pub use vfs::{CrashCounts, FaultVfs, MemVfs, Vfs, VfsFile};
+pub use txn::Connection;
+pub use vfs::{CrashCounts, FaultVfs, Lock, MemVfs, Vfs, VfsFile};
 pub use wal::{Recovery, Stop, WalStats};
 
 /// Where page `pgno` starts in the database file.

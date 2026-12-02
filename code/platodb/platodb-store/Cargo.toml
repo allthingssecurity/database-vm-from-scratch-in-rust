@@ -1,6 +1,6 @@
 [package]
 name = "platodb-store"
-description = "platodb storage: Vfs, pager and buffer pool"
+description = "platodb storage: Vfs, pager, buffer pool, B+tree, WAL, locks"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,3 +8,15 @@ license.workspace = true
 
 [dependencies]
 platodb-format = { path = "../platodb-format" }
+
+# Chapter 7: byte-range locks need the OS's own calls, used only in the
+# module `os` (WRITERS.md: libc and windows-sys, nothing else).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+] }
