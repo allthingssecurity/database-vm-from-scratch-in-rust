@@ -51,6 +51,7 @@ pub fn inspect(path: &str) -> Result<(), String> {
             format!("head {}, {} pages", h.freelist_head, h.freelist_count),
         ),
         ("catalog root", h.catalog_root.to_string()),
+        ("kv root", h.kv_root.to_string()),
         ("application id", h.application_id.to_string()),
         ("user version", h.user_version.to_string()),
         (

@@ -43,6 +43,7 @@ fn init_then_inspect() {
             "page count      1",
             "free list       head 0, 0 pages",
             "catalog root    0",
+            "kv root         0",
             "application id  0",
             "user version    0",
             "writer version  1000 (platodb 0.1.0)",

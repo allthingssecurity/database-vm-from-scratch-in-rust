@@ -1,0 +1,9 @@
+# spec 4.4: a new file, then kv put 2 20, kv put 1 10 'one', kv put 3 30.
+# Page 1 is the tree's root, a leaf. These are `platodb debug dump` lines
+# of its first 32 bytes (the page header and the slot array) and of its
+# last 32 bytes (the cells). The slots are in key order; the cells are
+# packed from the end of the page in the order they arrived.
+  4096  d7 0b 22 5c 01 00 03 00 e6 0f 00 00 00 00 00 00  .."\............
+  4112  ed 0f f9 0f e6 0f 00 00 00 00 00 00 00 00 00 00  ................
+  8160  00 00 00 00 00 00 02 03 15 03 01 03 3c 02 08 15  ............<...
+  8176  01 02 03 05 14 03 6f 6e 65 02 03 15 02 01 03 28  ......one......(

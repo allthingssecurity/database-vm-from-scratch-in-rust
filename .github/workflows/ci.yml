@@ -56,12 +56,20 @@ jobs:
       - name: Chapter 4 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch04-bufferpool\run.ps1
+      - name: Chapter 5 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch05-btree/run.sh
+      - name: Chapter 5 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch05-btree\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7
         with:
           name: db-${{ matrix.os }}
-          path: code/ch03-format/work/new.db
+          path: |
+            code/ch03-format/work/new.db
+            code/ch05-btree/work/interchange.db
 
   # A database file written on one OS must open on every other (WRITERS:
   # same bytes everywhere). Each runner opens the files all three OSes and
@@ -83,14 +91,21 @@ jobs:
         with:
           pattern: db-*
           path: dbs
+      # find, not a fixed depth: an artifact of several files keeps the
+      # folders below their common parent. Files with a tree (chapter 5
+      # on) are checked page by page too.
       - name: Open every file
         shell: bash
         run: |
           cd code/platodb
           cargo build --locked -p platodb-cli
-          for f in ../../dbs/*/*.db; do
+          for f in $(find ../../dbs -name '*.db' | sort); do
             echo "== $f"
             ./target/debug/platodb inspect "$f"
+            if ./target/debug/platodb inspect "$f" | grep -q '^kv root  *[1-9]'
+            then
+              ./target/debug/platodb debug check "$f"
+            fi
           done
 
   wasi:
@@ -114,8 +129,12 @@ jobs:
         run: ../ch03-format/run.sh
       - name: Chapter 4
         run: ../ch04-bufferpool/run.sh
-      - name: Keep the file the wasm build wrote
+      - name: Chapter 5
+        run: ../ch05-btree/run.sh
+      - name: Keep the files the wasm build wrote
         uses: actions/upload-artifact@v7
         with:
           name: db-wasip2
-          path: code/ch03-format/work/wasm.db
+          path: |
+            code/ch03-format/work/wasm.db
+            code/ch05-btree/work/wasm-tree.db

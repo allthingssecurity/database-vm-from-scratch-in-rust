@@ -1,12 +1,15 @@
 //! The `platodb` command line. Chapter 2 gave it `--version`; chapter 3
 //! added `init`, `inspect` and the `debug` tools for keys, rows and
-//! checksums; chapter 4 adds the pager and buffer pool tools. Later
-//! chapters add `kv`, `asm`, `run`, `sql` and `serve`.
+//! checksums; chapter 4 adds the pager and buffer pool tools; chapter 5
+//! adds `kv` and the B+tree tools. Later chapters add `asm`, `run`, `sql`
+//! and `serve`.
 #![forbid(unsafe_code)]
 
 mod debug;
 mod inspect;
+mod kv;
 mod pool;
+mod tree;
 
 use std::process::ExitCode;
 
@@ -15,6 +18,10 @@ const USAGE: &str = "\
 usage: platodb [--version | --help]
        platodb init FILE
        platodb inspect FILE
+       platodb kv put FILE KEY VALUE...  store a row under a key
+       platodb kv get FILE KEY
+       platodb kv del FILE KEY
+       platodb kv scan FILE [from=KEY to=KEY reverse=yes limit=N]
        platodb debug key VALUE...      encode a key, part by part
        platodb debug decode HEX        decode a key
        platodb debug sort VALUE...     sort values by their key bytes
@@ -26,7 +33,14 @@ usage: platodb [--version | --help]
        platodb debug pages FILE [FIRST [COUNT]]  page headers
        platodb debug cache FILE [frames=N lookups=N scans=N seed=N
                                  once=yes policy=lru|clock|2q]
-       platodb debug memory FRAMES     memory of a buffer pool";
+       platodb debug memory FRAMES     memory of a buffer pool
+       platodb debug load FILE N [seed=S order=sorted frames=F
+                                  split=half truncate=no]  N sessions
+       platodb debug delete FILE N PERCENT [seed=S]
+       platodb debug sessions N [seed=S order=sorted]  the same, as SQL
+       platodb debug blob FILE KEY BYTES  store a long value
+       platodb debug tree FILE [show=LEVELS]  the tree's shape
+       platodb debug check FILE        check every page (spec 4.4-4.6)";
 
 /// What the command line asked for. Parsing is kept apart from acting on
 /// it, so a unit test can check it without starting a process.
@@ -37,6 +51,7 @@ enum Command {
     Init(String),
     Inspect(String),
     Debug(String, Vec<String>),
+    Kv(Vec<String>),
     Unknown(String),
 }
 
@@ -50,7 +65,8 @@ fn parse(args: &[String]) -> Command {
         Some("debug") if args.len() >= 2 => {
             Command::Debug(args[1].clone(), args[2..].to_vec())
         }
-        Some(other @ ("init" | "inspect" | "debug")) => {
+        Some("kv") if args.len() >= 3 => Command::Kv(rest()),
+        Some(other @ ("init" | "inspect" | "debug" | "kv")) => {
             Command::Unknown(format!("{other} {}", rest().join(" ")))
         }
         Some(other) => Command::Unknown(other.to_string()),
@@ -76,6 +92,7 @@ fn main() -> ExitCode {
         Command::Init(path) => inspect::init(&path),
         Command::Inspect(path) => inspect::inspect(&path),
         Command::Debug(tool, values) => debug::run(&tool, &values),
+        Command::Kv(args) => kv::run(&args),
         Command::Unknown(arg) => {
             eprintln!("platodb: unknown argument '{}'", arg.trim_end());
             eprintln!("{USAGE}");
