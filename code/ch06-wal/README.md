@@ -38,6 +38,37 @@ writer leaves, 500 kills with every reported commit present and the contents equ
 simulated crashes with no committed transaction lost, a million sessions in one transaction that log 15,393
 frames, and the wasm build writing the same file and recovering the native build's WAL.
 
+## Commands the chapter mentions
+
+`run.sh` runs all of these. To run one by itself, put `platodb` (from `code/platodb/target/release/`) on your
+`PATH` and work in an empty directory:
+
+```
+$ platodb init t.db
+$ PLATODB_TRACE=wal platodb kv put t.db 1 10 "'one'"   # one put through the WAL (6.3)
+$ platodb init big.db
+$ platodb debug load big.db 1000000                    # a million sessions, one transaction (6.4)
+$ platodb init crashed.db
+$ platodb debug crash crashed.db kills=500             # the kill loop (6.8)
+$ platodb wal crashed.db                               # every frame of the WAL the last kill left (6.7)
+$ platodb check crashed.db                             # recovery, then the checker (6.7)
+```
+
+The crash test on the fault-injecting Vfs with 2,000 rounds of three crashes (6.8), from `code/platodb`:
+
+```
+$ PLATODB_CRASHES=2000 cargo test -q --release -p platodb-store --test crash -- --nocapture
+```
+
+With wasmtime installed, `run.sh` also builds the wasm32-wasip2 binary and checks a copy of the killed writer's
+files with it (6.7), in the work directory:
+
+```
+$ W=/path/to/code/platodb/target/wasm32-wasip2/release/platodb.wasm
+$ cp crashed.db wasm-crashed.db && cp crashed.db-wal wasm-crashed.db-wal
+$ wasmtime run --dir . "$W" check wasm-crashed.db
+```
+
 ## Results
 
 `results/raw/ch06-*-mac.txt` (the author's Mac), `results/raw/ch06-*-db1.txt` (the lab VM).
