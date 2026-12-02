@@ -1,0 +1,93 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 06:17 UTC
+$ ./build.sh
+   Compiling platodb-format v0.1.0 (/Users/user/projects/db-book/code/platodb/platodb-format)
+   Compiling platodb-cli v0.1.0 (/Users/user/projects/db-book/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.45s
+   Compiling platodb-format v0.1.0 (/Users/user/projects/db-book/code/platodb/platodb-format)
+   Compiling platodb-cli v0.1.0 (/Users/user/projects/db-book/code/platodb/platodb-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.55s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/8ac2ff2210e65fef/out/platodb-8ac2ff2210e65fef)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::version_flags ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/233b34c194e7e795/out/format-233b34c194e7e795)
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/3a737db952b48161/out/version-3a737db952b48161)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/4cb2818647e3f9ff/out/platodb_format-4cb2818647e3f9ff)
+
+running 18 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::round_trip ... ok
+test header::tests::damage_is_reported ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test header::tests::versions ... ok
+test value::tests::literals ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/4ec86fcd90e95d04/out/keys-4ec86fcd90e95d04)
+
+running 6 tests
+test single_terminator_breaks_descending ... ok
+test byte_exact_vectors ... ok
+test equal_values_have_equal_keys ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/c340ee7204cb03cb/out/never_panic-c340ee7204cb03cb)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/40d6536098323380/out/rows-40d6536098323380)
+
+running 2 tests
+test one_users_row_byte_for_byte ... ok
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

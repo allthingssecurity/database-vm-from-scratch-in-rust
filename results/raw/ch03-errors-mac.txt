@@ -1,0 +1,9 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 06:23 UTC (in code/ch03-format/work, after run.sh)
+$ platodb debug decode 15002a
+platodb: non-canonical integer at offset 0
+$ platodb debug decode 30610002
+platodb: bad escape after 0x00 at offset 3
+$ platodb debug decode 5f
+platodb: unknown type tag 0x5f at offset 0
+$ platodb debug decode 152a30
+platodb: truncated string at offset 3

@@ -1,0 +1,45 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 06:13 UTC
+# Experiment: platodb-format/src/key.rs changed to FoundationDB's single 0x00 string terminator (escape 00 -> 00 ff kept), then the key tests run; the change was reverted afterwards.
+$ cargo test -p platodb-format --test keys
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... FAILED
+test byte_exact_vectors ... FAILED
+test memcmp_order_is_value_order ... FAILED
+test users_keys_sort_by_memcmp_as_by_value ... ok
+
+failures:
+
+---- two_byte_terminator_survives_descending stdout ----
+
+thread 'two_byte_terminator_survives_descending' (805962) panicked at platodb-format/tests/keys.rs:209:5:
+assertion `left == right` failed
+  left: Some("Desc, tail false: [] vs [00]: ceff vs ceff00ff")
+ right: None
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- byte_exact_vectors stdout ----
+
+thread 'byte_exact_vectors' (805958) panicked at platodb-format/tests/keys.rs:27:9:
+assertion `left == right` failed: ''                      => 30 00 01
+  left: [48, 0]
+ right: [48, 0, 1]
+
+---- memcmp_order_is_value_order stdout ----
+
+thread 'memcmp_order_is_value_order' (805960) panicked at platodb-format/tests/keys.rs:82:9:
+assertion `left == right` failed: [(Bytes([255]), Desc)] vs [(Bytes([255, 0, 97, 1]), Desc)]
+  left: Greater
+ right: Less
+
+
+failures:
+    byte_exact_vectors
+    memcmp_order_is_value_order
+    two_byte_terminator_survives_descending
+
+test result: FAILED. 3 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p platodb-format --test keys`
