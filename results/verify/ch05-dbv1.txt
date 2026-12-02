@@ -1,0 +1,427 @@
+# Verification of chapter 5 on lab VM dbv1 (set up as in chapter 2). Tag ch05 checked out in a worktree, pushed fresh with code/lab/push.sh dbv1 platodb ch05-btree to ~/code -> /mnt/ssd/code (Local SSD). SQLite part run with the official sqlite3 3.54.1 that setup-vm.sh installs (it has dbstat). run.sh output compared line by line with results/raw/ch05-run-mac.txt: identical except the two test times (model test 18.05 s Mac, 20.15 s here; damaged-page test 0.28 s, 0.49 s).
+# Same bytes on every OS: interchange.db written by run.sh on the author's Mac at 12:41 local time (chapter 5 build, code/ch05-btree/work, hashed on the Mac before it was overwritten) had sha256 ffb49f872c74b5c9523ea689c7101edfafbbd582f25bc9202f1a85793048e9ad, the same as interchange.db and wasm-tree.db below. The mac-interchange.db copied to this VM was taken after a later Mac run with the work-in-progress chapter 6 build had rewritten it (change counter 3, so other bytes): it shows only that a Mac file opens and checks on Linux.
+# VM dbv1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 08:03 UTC
+== machine
+$ nproc; free -g | head -2; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           4           0           2           7
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+$ rustc --version; cargo --version; rustup show active-toolchain
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy --workspace --all-targets --locked -- -D warnings
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.59s
+[exit 0]
+== ./build.sh (in code/ch05-btree)
+$ ./build.sh
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.50s
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.22s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/a0bc0ac78f01b1b5/out/platodb-a0bc0ac78f01b1b5)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/817a0e83a842dd23/out/format-817a0e83a842dd23)
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/35fa2967b919199a/out/pool-35fa2967b919199a)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/8bb78dc3f1987bdd/out/tree-8bb78dc3f1987bdd)
+
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/b403fe5a38361d9e/out/version-b403fe5a38361d9e)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 18 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 2 tests
+test one_users_row_byte_for_byte ... ok
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/bb3af66f0e7b5ccc/out/platodb_store-bb3af66f0e7b5ccc)
+
+running 10 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test node::tests::spill_rule ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/bedb5047ee36734c/out/damaged-bedb5047ee36734c)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.96s
+
+     Running tests/model.rs (target/debug/build/platodb-store/e08e2d11379793ad/out/model-e08e2d11379793ad)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.60s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/3e3fc73ae22cc632/out/pool-3e3fc73ae22cc632)
+
+running 7 tests
+test a_dirty_page_is_written_back_when_evicted ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test a_real_file ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 67) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 51) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+[exit 0]
+== ./run.sh (in code/ch05-btree)
+$ ./run.sh
+== kv put, get, scan, del
+inserted
+inserted
+inserted
+(10, 'one')
+(1) => (10, 'one')
+(2) => (20)
+(3) => (30)
+3 keys
+(3) => (30)
+(2) => (20)
+2 keys
+deleted
+(1) => (10, 'one')
+(3) => (30)
+2 keys
+== the leaf page after the three puts (conformance/store/leaf.txt)
+  4096  d7 0b 22 5c 01 00 03 00 e6 0f 00 00 00 00 00 00  .."\............
+  4112  ed 0f f9 0f e6 0f 00 00 00 00 00 00 00 00 00 00  ................
+  8160  00 00 00 00 00 00 02 03 15 03 01 03 3c 02 08 15  ............<...
+  8176  01 02 03 05 14 03 6f 6e 65 02 03 15 02 01 03 28  ......one......(
+== 400 sessions: a tree of two levels
+400 sessions put (random order, seed 1): file has 9 pages
+pool of 512 frames: 0 reads, 8 writes (0 by eviction)
+page 1 interior, 7 children
+  page 2 leaf, 54 keys from ('--7OoJBtF5FsUqshfJ58uv')
+  > '7dz'..
+  page 6 leaf, 56 keys from ('7dzFwYQ7TJtCAX1w9loKUx')
+  > 'Gy'..
+  page 5 leaf, 50 keys from ('Gyifgl0xgyHkiHICEPLVjF')
+  > 'QW'..
+  page 8 leaf, 48 keys from ('QWUCVcv9l3dPw8FLY4ySBa')
+  > 'Wz'..
+  page 3 leaf, 94 keys from ('WzX3NI93BDI4mQHGQHsRV_')
+  > 'ld'..
+  page 4 leaf, 49 keys from ('ldrxncaRF7vf0E3WiLh1BR')
+  > 'rl'..
+  page 7 leaf, 49 keys from ('rl2HhcSGcTTEnc8nGazlyi')
+tree at page 1: height 2, 400 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1          6   1.9%             3.2
+    1  leaf           7        400  60.4%            25.0
+overflow pages 0, free pages 0, file pages 9
+== a value of 100,000 bytes: overflow pages, then the free list
+inserted
+stored a value of 100005 bytes; file has 27 pages
+('alice') => (1)
+('photo') => x'0106a08d06000102030405060708090a'.. (100005 bytes)
+2 keys
+blob.db: ok, 2 keys, height 1; pages: 1 tree, 25 overflow, 0 free
+deleted
+blob.db: ok, 1 key, height 1; pages: 1 tree, 0 overflow, 25 free
+stored a value of 20005 bytes; file has 27 pages
+blob.db: ok, 2 keys, height 1; pages: 1 tree, 5 overflow, 20 free
+== 1,000,000 sessions in random order
+1000000 sessions put (random order, seed 1): file has 15393 pages
+pool of 512 frames: 850991 reads, 866383 writes (865871 by eviction)
+tree at page 1: height 3, 1000000 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1         63  17.8%             4.3
+    1  interior      64      15263  67.3%             4.5
+    2  leaf       15327    1000000  68.9%            25.0
+overflow pages 0, free pages 0, file pages 15393
+random.db: ok, 1000000 keys, height 3; pages: 15392 tree, 0 overflow, 0 free
+== the same without suffix truncation
+1000000 sessions put (random order, seed 1): file has 15466 pages
+pool of 512 frames: 858529 reads, 873976 writes (873470 by eviction)
+tree at page 1: height 4, 1000000 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1          1   1.2%            25.0
+    1  interior       2        147  57.8%            25.0
+    2  interior     149      15164  79.9%            25.0
+    3  leaf       15313    1000000  68.9%            25.0
+overflow pages 0, free pages 0, file pages 15466
+== the same keys in sorted order
+1000000 sessions put (sorted order, seed 1): file has 10672 pages
+pool of 512 frames: 1 reads, 10672 writes (10160 by eviction)
+tree at page 1: height 3, 1000000 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1         30   9.0%             4.7
+    1  interior      31      10608  98.7%             4.8
+    2  leaf       10639    1000000  99.0%            25.0
+overflow pages 0, free pages 0, file pages 10672
+== sorted, every split at the middle
+1000000 sessions put (sorted order, seed 1): file has 21295 pages
+pool of 512 frames: 1 reads, 21295 writes (20783 by eviction)
+tree at page 1: height 3, 1000000 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1        120  34.7%             4.7
+    1  interior     121      21051  50.4%             4.8
+    2  leaf       21172    1000000  50.0%            25.0
+overflow pages 0, free pages 0, file pages 21295
+== delete 90% of random.db, then put 500,000 new sessions
+899975 sessions deleted; file has 15393 pages
+tree at page 1: height 3, 100025 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1         63  17.8%             4.3
+    1  interior      64      15235  67.1%             4.5
+    2  leaf       15299     100025   7.3%            25.0
+overflow pages 0, free pages 28, file pages 15393
+deleted.db: ok, 100025 keys, height 3; pages: 15364 tree, 0 overflow, 28 free
+500000 sessions put (random order, seed 2): file has 15393 pages
+pool of 512 frames: 484175 reads, 484047 writes (483599 by eviction)
+tree at page 1: height 3, 600025 keys
+level  type       pages      cells   fill  key bytes/cell
+    0  interior       1         63  17.8%             4.3
+    1  interior      64      15236  67.2%             4.5
+    2  leaf       15300     600025  41.6%            25.0
+overflow pages 0, free pages 27, file pages 15393
+deleted.db: ok, 600025 keys, height 3; pages: 15365 tree, 0 overflow, 27 free
+== the model test: 2,000,000 operations against BTreeMap
+
+running 1 test
+  12179 keys, height 4,  1306 tree pages,  2323 overflow,   200 free
+  69217 keys, height 5,  4729 tree pages, 12899 overflow,     1 free
+  49001 keys, height 5,  5154 tree pages,  9242 overflow,  3236 free
+  44998 keys, height 5,  5151 tree pages,  8409 overflow,  4072 free
+      0 keys, height 1,     1 tree pages,     0 overflow, 17631 free
+      0 keys, height 1,     1 tree pages,     0 overflow, 17631 free
+  12146 keys, height 4,  1287 tree pages,  2275 overflow, 14070 free
+  69162 keys, height 5,  4752 tree pages, 12964 overflow,     0 free
+  49575 keys, height 5,  5194 tree pages,  9253 overflow,  3269 free
+  45543 keys, height 5,  5208 tree pages,  8584 overflow,  3924 free
+   4554 keys, height 5,  3022 tree pages,   819 overflow, 13875 free
+   4554 keys, height 5,  3022 tree pages,   819 overflow, 13875 free
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 20.15s
+
+
+running 1 test
+400 damaged files, 134 with an error found
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+== SQLite with the same keys
+sqlite 3.54.1
+-- WITHOUT ROWID, random order
+  name      type    pages  cells   fill  depth
+--------  --------  -----  ------  ----  -----
+sessions  internal    130   10762  89.2      3
+sessions  leaf      10763  989238  89.9      4
+file_pages  free_pages
+----------  ----------
+     10894           0
+-- WITHOUT ROWID, sorted order
+  name      type    pages  cells   fill  depth
+--------  --------  -----  ------  ----  -----
+sessions  internal    137   10988  86.4      3
+sessions  leaf      10989  989012  88.0      4
+file_pages  free_pages
+----------  ----------
+     11127           0
+-- a rowid table with a UNIQUE token, random order
+           name                type    pages   cells   fill  depth
+---------------------------  --------  -----  -------  ----  -----
+sessions                     internal     27    10522  85.8      2
+sessions                     leaf      10523  1000000  99.8      3
+sqlite_autoindex_sessions_1  internal     80     8345  89.4      2
+sqlite_autoindex_sessions_1  leaf       8346   991655  90.0      3
+file_pages  free_pages
+----------  ----------
+     18977           0
+-- WITHOUT ROWID, random order, then 90% deleted
+  name      type    pages  cells  fill  depth
+--------  --------  -----  -----  ----  -----
+sessions  internal     48   2031  45.7      2
+sessions  leaf       2032  97994  47.3      3
+file_pages  free_pages
+----------  ----------
+     10894        8813
+-- a value of 100,000 bytes
+name    type    pages  cells  fill  depth
+----  --------  -----  -----  ----  -----
+kv    leaf          1      1  12.4      1
+kv    overflow     25      0  97.3      1
+file_pages  free_pages
+----------  ----------
+        27           0
+== the file for the other OSes: 20,000 sessions, half deleted, a blob
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+interchange.db and wasm-tree.db are identical
+[exit 0]
+== sha256 of files run.sh wrote
+ffb49f872c74b5c9523ea689c7101edfafbbd582f25bc9202f1a85793048e9ad  interchange.db
+ffb49f872c74b5c9523ea689c7101edfafbbd582f25bc9202f1a85793048e9ad  wasm-tree.db
+3c2111febb22630154ce04693a8aa57379bc15bed0dc07bc680a1c2bb61e3b20  kv.db
+a570e9ca04d2471f7b5d9758b7776468cd9795d84dbb32448a5ebe67b76c6afa  leaf.db
+0d42e150e319b2597448a99d903bfbbf16148417c345f68c3ce17a867d5f5130  small.db
+ab7b02dacc568bad5e39a573371b3c7237acd752cc6ca504098f86f01a0a1f18  blob.db
+eaf2941d514dafdd6013fdf68d0bb6e4a371d73b5b8efa628bf183dc7e0d42f5  random.db
+d016810cf658cc04af617cbac81bc4ebf3f2c5e5451e018a7441415256fbfd33  sorted.db
+dbd7497f87e9141e87952bace3f0c98ee4878b851388632a19fabb59d944794a  half.db
+cb128dee434a0965b79e001840801517f3fb8b5c145cd60e5b665415468cb914  full-seps.db
+668e756b6176ef09d97fcfdcd4a56d29660e3c8e1c3d720707a359189b23dfd5  deleted.db
+== files written on the Mac (results of the chapter 5 run.sh there), opened on Linux
+e786acc85c7796f3a2150e783513bf024b69371a8bf996d7ef2e1d1eea2a3017  /home/user/macdb/mac-interchange.db
+bd076a6c453d9106ec8a509d4353e49c8ec2a0171d3e90977009fe42007b8b27  /home/user/macdb/mac-new.db
+/home/user/macdb/mac-interchange.db interchange.db differ: byte 25, line 1
+$ platodb inspect mac-interchange.db
+file            /home/user/macdb/mac-interchange.db, 1409024 bytes
+magic           platodb format 1
+page size       4096
+read version    1
+write version   1
+change counter  3
+page count      344
+free list       head 0, 0 pages
+catalog root    0
+kv root         1
+application id  0
+user version    0
+writer version  1000 (platodb 0.1.0)
+header crc32c   0x56620a6f ok
+$ platodb debug check mac-interchange.db
+/home/user/macdb/mac-interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+[exit 0]
+$ platodb inspect mac-new.db
+file            /home/user/macdb/mac-new.db, 4096 bytes
+magic           platodb format 1
+page size       4096
+read version    1
+write version   1
+change counter  1
+page count      1
+free list       head 0, 0 pages
+catalog root    0
+kv root         0
+application id  0
+user version    0
+writer version  1000 (platodb 0.1.0)
+header crc32c   0xda184b26 ok
+[exit 0]
