@@ -1,0 +1,14 @@
+# VM dbprobe-n1, n1-standard-1, kernel 7.0.0-1018-gcp, 2026-12-02 05:01 UTC
+ext4; 8 GiB file; 10 s per pattern; local NVMe SSD (375 GB)
+nvme  randread-4k-qd1-uring       read      6738 IOPS    27.6 MB/s  clat p50    126 us p99    342 us
+nvme  randread-4k-qd1-psync       read      6739 IOPS    27.6 MB/s  clat p50    138 us p99    350 us
+nvme  randread-4k-qd1-buffered    read      6512 IOPS    26.7 MB/s  clat p50    142 us p99    362 us
+nvme  randread-4k-qd32-uring      read    174816 IOPS   716.0 MB/s  clat p50    173 us p99    309 us
+nvme  randwrite-4k-qd1-uring      write    13506 IOPS    55.3 MB/s  clat p50     63 us p99    129 us
+nvme  randwrite-4k-qd32-uring     write    97068 IOPS   397.6 MB/s  clat p50    181 us p99    782 us
+nvme  seqread-128k-qd32           read      5628 IOPS   737.7 MB/s  clat p50   5997 us p99   6783 us
+nvme  seqwrite-128k-qd32          write     3128 IOPS   410.0 MB/s  clat p50  10158 us p99  11207 us
+nvme  randwrite-8k-fdatasync      write     8766 IOPS    71.8 MB/s  clat p50      7 us p99     15 us
+nvme  seqwrite-8k-fdatasync       write     8462 IOPS    69.3 MB/s  clat p50      6 us p99     13 us
+nvme  seqwrite-8k-direct-fdsync   write     9824 IOPS    80.5 MB/s  clat p50     74 us p99    102 us
+nvme  seqwrite-8k-odsync          write     8743 IOPS    71.6 MB/s  clat p50    111 us p99    187 us

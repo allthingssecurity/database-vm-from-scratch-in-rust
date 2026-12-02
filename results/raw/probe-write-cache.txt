@@ -1,0 +1,60 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 04:58 UTC
+TARGET    SOURCE       FSTYPE OPTIONS
+/mnt/nvme /dev/nvme0n1 ext4   rw,relatime
+TARGET SOURCE    FSTYPE OPTIONS
+/      /dev/sda1 ext4   rw,relatime,discard,errors=remount-ro,commit=30
+== volatile write cache (NVMe feature 6)
+get-feature:0x06 (Volatile Write Cache), Current value:0x00000001
+	Volatile Write Cache Enable (WCE): Enabled
+== id-ctrl vwc / oncs
+vwci      : 0
+oncs      : 0x24
+fuses     : 0
+vwc       : 0x1
+awun      : 0
+awupf     : 0
+== /sys/block/nvme0n1/queue
+write_cache          write back
+fua                  1
+rotational           0
+nr_requests          1023
+max_sectors_kb       2048
+logical_block_size   4096
+physical_block_size  4096
+scheduler            [none] mq-deadline 
+discard_max_bytes    2199023255040
+== /sys/block/sda/queue
+write_cache          write back
+fua                  1
+rotational           0
+nr_requests          10240
+max_sectors_kb       256
+logical_block_size   512
+physical_block_size  4096
+scheduler            [none] mq-deadline 
+discard_max_bytes    4294966784
+== sda (PD) SCSI caching mode
+write back
+1
+== dm modules on the stock GCP kernel
+dm-log-writes  loaded
+dm-flakey      loaded
+dm-delay       loaded
+dm-dust        modprobe: FATAL: Module dm-dust not found in directory /lib/modules/7.0.0-1018-gcp
+dm-snapshot    loaded
+dm_snapshot            65536  0
+dm_bufio               57344  1 dm_snapshot
+dm_delay               16384  0
+dm_flakey              24576  0
+dm_log_writes          24576  0
+dm_multipath           45056  0
+snapshot-merge   v1.5.0
+snapshot-origin  v1.9.0
+snapshot         v1.16.0
+delay            v1.5.0
+flakey           v1.5.0
+log-writes       v1.1.0
+multipath        v1.15.0
+striped          v1.7.0
+linear           v1.5.0
+error            v1.7.0

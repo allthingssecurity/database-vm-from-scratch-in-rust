@@ -1,0 +1,11 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:14 UTC
+Ver Cluster Port Status Owner    Data directory              Log file
+18  main    5432 online postgres /var/lib/postgresql/18/main /var/log/postgresql/postgresql-18-main.log
+18  nvme    5433 online postgres /mnt/nvme/pg/18             /var/log/postgresql/postgresql-18-nvme.log
+psql (PostgreSQL) 18.7 (Ubuntu 18.7-1.pgdg24.04+5)
+3.45.1 2024-01-30 16:01:20 e876e51a0ed5c5b3126f52e532044363a014bc594cfefa87ffb5b82257ccalt1 (64-bit)
+psycopg 3.1.17
+
+real	0m31.850s
+user	0m16.509s
+sys	0m5.224s

@@ -1,0 +1,51 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 04:44 UTC
+== lsblk
+NAME      SIZE TYPE TRAN   MODEL          MOUNTPOINT
+loop0    66.8M loop                       /snap/core24/2307
+loop1   274.7M loop                       /snap/google-cloud-cli/525
+loop2    32.5M loop                       /snap/snapd/28332
+sda        50G disk        PersistentDisk 
+├─sda1     49G part                       /
+├─sda14     4M part                       
+├─sda15   106M part                       /boot/efi
+└─sda16   913M part                       /boot
+nvme0n1   375G disk nvme   nvme_card      
+== lspci -nn
+00:00.0 Host bridge [0600]: Intel Corporation 440FX - 82441FX PMC [Natoma] [8086:1237] (rev 02)
+00:01.0 ISA bridge [0601]: Intel Corporation 82371AB/EB/MB PIIX4 ISA [8086:7110] (rev 03)
+00:01.3 Bridge [0680]: Intel Corporation 82371AB/EB/MB PIIX4 ACPI [8086:7113] (rev 03)
+00:03.0 Non-VGA unclassified device [0000]: Red Hat, Inc. Virtio SCSI [1af4:1004]
+00:04.0 Non-Volatile memory controller [0108]: Google, Inc. NVMe device [1ae0:001f] (rev 01)
+00:05.0 Ethernet controller [0200]: Red Hat, Inc. Virtio network device [1af4:1000]
+00:06.0 Unclassified device [00ff]: Red Hat, Inc. Virtio RNG [1af4:1005]
+== lspci -k (storage)
+00:03.0 Non-VGA unclassified device: Red Hat, Inc. Virtio SCSI
+	Subsystem: Red Hat, Inc. Virtio SCSI
+	Kernel driver in use: virtio-pci
+	Kernel modules: virtio_pci
+00:04.0 Non-Volatile memory controller: Google, Inc. NVMe device (rev 01)
+	Kernel driver in use: nvme
+	Kernel modules: nvme
+00:05.0 Ethernet controller: Red Hat, Inc. Virtio network device
+	Subsystem: Red Hat, Inc. Virtio network device
+	Kernel driver in use: virtio-pci
+== nvme list
+Node                  Generic               SN                   Model                                    Namespace  Usage                      Format           FW Rev  
+--------------------- --------------------- -------------------- ---------------------------------------- ---------- -------------------------- ---------------- --------
+/dev/nvme0n1          /dev/ng0n1            nvme_card            nvme_card                                0x1          0.00   B / 402.65  GB      4 KiB +  0 B   2       
+== by-id
+total 0
+lrwxrwxrwx 1 root root 13 Dec  2 04:43 google-local-nvme-ssd-0 -> ../../nvme0n1
+lrwxrwxrwx 1 root root  9 Dec  2 04:43 google-persistent-disk-0 -> ../../sda
+lrwxrwxrwx 1 root root 13 Dec  2 04:43 nvme-nvme.1ae0-6e766d655f63617264-6e766d655f63617264-00000001 -> ../../nvme0n1
+lrwxrwxrwx 1 root root 13 Dec  2 04:43 nvme-nvme_card_nvme_card -> ../../nvme0n1
+lrwxrwxrwx 1 root root 13 Dec  2 04:43 nvme-nvme_card_nvme_card_1 -> ../../nvme0n1
+lrwxrwxrwx 1 root root  9 Dec  2 04:43 scsi-0Google_PersistentDisk_persistent-disk-0 -> ../../sda
+== /sys/class/nvme/nvme0
+model: nvme_card
+pci: 0000:00:04.0
+driver: nvme
+queue_count: 3
+nvme0n1
+== nvme id-ctrl (local ssd)
+-- /dev/nvme0n1

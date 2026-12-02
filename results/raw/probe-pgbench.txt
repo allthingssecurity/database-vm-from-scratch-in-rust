@@ -1,0 +1,16 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:16 UTC
+2
+Mem:            7934         868        5376         286        2239        7066
+server PostgreSQL 18.7 (Ubuntu 18.7-1.pg
+on fdatasync 128MB /var/lib/postgresql/18/main 
+done in 1.46 s (drop tables 0.00 s, create tables 0.00 s, client-side generate 0.94 s, vacuum 0.13 s, primary keys 0.39 s).
+pd -c 1: number of transactions actually processed: 51783 latency average = 1.159 ms tps = 863.084941 (without initial connection time) 
+pd -c 8: number of transactions actually processed: 167465 latency average = 2.866 ms tps = 2791.133155 (without initial connection time) 
+server PostgreSQL 18.7 (Ubuntu 18.7-1.pg
+on fdatasync 128MB /mnt/nvme/pg/18 
+done in 1.30 s (drop tables 0.00 s, create tables 0.01 s, client-side generate 0.80 s, vacuum 0.14 s, primary keys 0.36 s).
+nvme -c 1: number of transactions actually processed: 74606 latency average = 0.804 ms tps = 1243.502617 (without initial connection time) 
+nvme -c 8: number of transactions actually processed: 165240 latency average = 2.905 ms tps = 2753.825040 (without initial connection time) 
+== synchronous_commit=off, -c 1, 30 s (what the fsync costs)
+port 5432: latency average = 0.597 ms tps = 1675.097215 (without initial connection time) 
+port 5433: latency average = 0.596 ms tps = 1676.845251 (without initial connection time) 

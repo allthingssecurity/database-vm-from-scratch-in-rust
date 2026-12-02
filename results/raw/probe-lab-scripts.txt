@@ -1,0 +1,26 @@
+# VM dbprobe-n1, n1-standard-1, kernel 7.0.0-1018-gcp, 2026-12-02 05:24 UTC
+== inside-ssd-mount.sh (twice: the second run must change nothing)
+TARGET   SOURCE       FSTYPE OPTIONS
+/mnt/ssd /dev/nvme0n1 ext4   rw,relatime
+TARGET   SOURCE       FSTYPE OPTIONS
+/mnt/ssd /dev/nvme0n1 ext4   rw,relatime
+LABEL=ssd /mnt/ssd ext4 defaults,nofail 0 2
+# VM dbprobe-n1, n1-standard-1, kernel 7.0.0-1018-gcp, 2026-12-02 05:24 UTC
+== setup-vm.sh
+dbprobe-n1 is up
+kernel 7.0.0-1018-gcp
+rustc 1.97.1 (8bab26f4f 2026-07-14) (built from a source tarball)
+cargo 1.97.1 (c980f4866 2026-06-30) (built from a source tarball)
+psql (PostgreSQL) 18.7 (Ubuntu 18.7-1.pgdg24.04+5)
+3.45.1 2024-01-30
+psycopg 3.1.17
+fio-3.36
+perf version 7.0.14
+== resize.sh dbprobe-n1 n1-standard-2 (VM with a local SSD)
+dbprobe-n1 is up
+# VM dbprobe-n1, n1-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:28 UTC
+2
+/mnt/ssd not mounted after the stop (SSD discarded)
+TARGET   SOURCE       FSTYPE OPTIONS
+/mnt/ssd /dev/nvme0n1 ext4   rw,relatime
+lost+found

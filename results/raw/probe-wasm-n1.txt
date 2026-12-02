@@ -1,0 +1,13 @@
+# VM dbprobe-n1, n1-standard-1, kernel 7.0.0-1018-gcp, 2026-12-02 05:15 UTC
+1
+Mem:            3656         587         451           0        2895        3068
+info: downloading component rust-std
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+== cargo install wasm-bindgen-cli (timed, 1 vCPU)
+wasm-bindgen-cli build: 332.01 s wall, 640524 KB max RSS
+wasm-bindgen 0.2.130
+== wasm-pack: wasm-pack = "0.15.1"
+wasmhello release build: 15.07 s
+-rw-rw-r-- 1 user user 19547 Dec  2 05:21 pkg/wasmhello_bg.wasm
+page_sum(4096 x 7) = 28672

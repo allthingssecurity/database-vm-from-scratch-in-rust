@@ -1,0 +1,177 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 04:44 UTC
+== nvme id-ctrl /dev/nvme0
+NVME Identify Controller:
+vid       : 0x1ae0
+ssvid     : 0
+sn        : nvme_card
+mn        : nvme_card
+fr        : 2       
+rab       : 255
+ieee      : 000000
+cmic      : 0
+mdts      : 9
+cntlid    : 0
+ver       : 0
+rtd3r     : 0
+rtd3e     : 0
+oaes      : 0x100
+ctratt    : 0
+rrls      : 0
+cntrltype : 0
+fguid     : 00000000-0000-0000-0000-000000000000
+crdt1     : 0
+crdt2     : 0
+crdt3     : 0
+nvmsr     : 0
+vwci      : 0
+mec       : 0
+oacs      : 0x180
+acl       : 0
+aerl      : 0
+frmw      : 0
+lpa       : 0
+elpe      : 0
+npss      : 0
+avscc     : 0
+apsta     : 0
+wctemp    : 0
+cctemp    : 0
+mtfa      : 0
+hmpre     : 0
+hmmin     : 0
+tnvmcap   : 0
+unvmcap   : 0
+rpmbs     : 0
+edstt     : 0
+dsto      : 0
+fwug      : 0
+kas       : 0
+hctma     : 0
+mntmt     : 0
+mxtmt     : 0
+sanicap   : 0
+hmminds   : 0
+hmmaxd    : 0
+nsetidmax : 0
+endgidmax : 0
+anatt     : 0
+anacap    : 0
+anagrpmax : 0
+nanagrpid : 0
+pels      : 0
+domainid  : 0
+megcap    : 0
+sqes      : 0x66
+cqes      : 0x44
+maxcmd    : 0
+nn        : 1
+oncs      : 0x24
+fuses     : 0
+fna       : 0
+vwc       : 0x1
+awun      : 0
+awupf     : 0
+icsvscc   : 0
+nwpc      : 0
+acwu      : 0
+ocfs      : 0
+sgls      : 0
+mnan      : 0
+maxdna    : 0
+maxcna    : 0
+oaqd      : 0
+subnqn    : 
+ioccsz    : 0
+iorcsz    : 0
+icdoff    : 0
+fcatt     : 0
+msdbd     : 0
+ofcs      : 0
+ps      0 : mp:0.00W operational enlat:0 exlat:0 rrt:0 rrl:0
+            active_power_workload:-
+== nvme id-ns /dev/nvme0n1 (head)
+NVME Identify Namespace 1:
+nsze    : 0x5dc0000
+ncap    : 0x5dc0000
+nuse    : 0
+nsfeat  : 0x2
+nlbaf   : 0
+flbas   : 0
+mc      : 0
+dpc     : 0
+dps     : 0
+nmic    : 0
+rescap  : 0
+fpi     : 0
+dlfeat  : 0
+nawun   : 0
+nawupf  : 0
+nacwu   : 0
+nabsn   : 0
+nabo    : 0
+nabspf  : 0
+noiob   : 0
+nvmcap  : 0
+mssrl   : 0
+mcl     : 0
+msrc    : 0
+nulbaf  : 0
+anagrpid: 0
+nsattr	: 0
+nvmsetid: 0
+endgid  : 0
+nguid   : 7d360038ee8d603d60706c026faf050a
+eui64   : 0000000000000000
+lbaf  0 : ms:0   lbads:12 rp:0 (in use)
+== nvme get-feature 7 (number of queues)
+get-feature:0x07 (Number of Queues), Current value:0x000f000f
+	Number of IO Completion Queues Allocated (NCQA): 16
+	Number of IO Submission Queues Allocated (NSQA): 16
+== queue sysfs
+3
+0
+1
+1023
+2048
+4096
+4096
+[none] mq-deadline 
+write back
+== nvme module params
+io_queue_depth=1024
+max_host_mem_size_mb=128
+noacpi=N
+poll_queues=0
+quirks=
+sgl_threshold=32768
+use_cmb_sqes=Y
+use_threaded_interrupts=0
+write_queues=0
+== lspci -vv 00:04.0 (caps)
+	Region 0: Memory at c0000000 (64-bit, non-prefetchable) [size=16K]
+	Region 4: Memory at c0100000 (32-bit, non-prefetchable) [size=512]
+	Capabilities: [80] MSI-X: Enable+ Count=16 Masked-
+	Kernel driver in use: nvme
+	Kernel modules: nvme
+== /proc/interrupts nvme
+           CPU0       CPU1       
+ 33:         12         13 PCI-MSIX-0000:00:04.0   0-edge      nvme0q0
+ 34:         94          0 PCI-MSIX-0000:00:04.0   1-edge      nvme0q1
+ 35:          0         42 PCI-MSIX-0000:00:04.0   2-edge      nvme0q2
+== IOMMU
+[    0.544484] iommu: Default domain type: Translated
+[    0.544487] iommu: DMA domain TLB invalidation policy: lazy mode
+groups: 0
+BOOT_IMAGE=/vmlinuz-7.0.0-1018-gcp root=PARTUUID=72c6e280-6159-433c-bb0e-1702d42a5642 ro console=ttyS0,115200 panic=-1
+== CPU
+2
+model name	: Intel(R) Xeon(R) CPU @ 2.80GHz
+4
+               total        used        free      shared  buff/cache   available
+Mem:            7934         558        6779           0         838        7375
+Swap:              0           0           0
+== dmesg nvme
+[    0.762005] nvme nvme0: pci function 0000:00:04.0
+[    0.788796] nvme nvme0: 2/0/0 default/read/poll queues
+[    2.041690] systemd[1]: Starting modprobe@nvme_fabrics.service - Load Kernel Module nvme_fabrics...
+[    2.649733] nvme nvme0: using unchecked data buffer
