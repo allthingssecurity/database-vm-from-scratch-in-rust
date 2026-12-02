@@ -1,0 +1,5 @@
+<!doctype html><script>
+const w = new Worker("opfs-worker.js");
+w.onmessage = (e) => { window.result = e.data; };
+w.onerror = (e) => { window.result = { error: "worker: " + e.message }; };
+</script>
