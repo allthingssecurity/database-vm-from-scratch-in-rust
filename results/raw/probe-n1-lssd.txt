@@ -1,0 +1,21 @@
+# VM dbprobe-n1, n1-standard-1, kernel 7.0.0-1018-gcp, 2026-12-02 04:55 UTC
+1
+               total        used        free      shared  buff/cache   available
+Mem:            3656         497        2830           0         545        3158
+NAME      SIZE TRAN   MODEL
+loop0    66.8M        
+loop1   274.7M        
+loop2    32.5M        
+sda        20G        PersistentDisk
+nvme0n1   375G nvme   nvme_card
+00:04.0 Non-Volatile memory controller [0108]: Google, Inc. NVMe device [1ae0:001f] (rev 01)
+lrwxrwxrwx 1 root root 13 Dec  2 04:55 google-local-nvme-ssd-0 -> ../../nvme0n1
+lrwxrwxrwx 1 root root  9 Dec  2 04:55 google-persistent-disk-0 -> ../../sda
+lrwxrwxrwx 1 root root 10 Dec  2 04:55 google-persistent-disk-0-part1 -> ../../sda1
+lrwxrwxrwx 1 root root 11 Dec  2 04:55 google-persistent-disk-0-part14 -> ../../sda14
+lrwxrwxrwx 1 root root 11 Dec  2 04:55 google-persistent-disk-0-part15 -> ../../sda15
+lrwxrwxrwx 1 root root 11 Dec  2 04:55 google-persistent-disk-0-part16 -> ../../sda16
+[    0.861918] nvme nvme0: pci function 0000:00:04.0
+[    0.881741] nvme nvme0: 1/0/0 default/read/poll queues
+[    3.637775] nvme nvme0: using unchecked data buffer
+2

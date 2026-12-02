@@ -1,0 +1,12 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:23 UTC
+2
+Mem:            7934         816        6193         286        1452        7118
+info: downloading component rust-std
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+== cargo install wasm-bindgen-cli (timed, 2 vCPU)
+wasm-bindgen-cli build: 213.74 s wall, 659296 KB max RSS
+wasm-bindgen 0.2.130
+== wasm-pack: wasm-pack = "0.15.1"
+wasmhello release build: 11.30 s
+-rw-rw-r-- 1 user user 19547 Dec  2 05:28 pkg/wasmhello_bg.wasm

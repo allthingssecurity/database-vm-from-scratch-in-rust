@@ -1,0 +1,7 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:21 UTC
+nvme sqlite 3.45.1 WAL sync=FULL 10000 autocommit inserts: 4.829875031 s (2070 commits/s)
+nvme sqlite 3.45.1 WAL sync=NORMAL 10000 autocommit inserts: .167795369 s (59596 commits/s)
+nvme sqlite WAL 1,000,000 rows in one transaction: .474660888 s
+pd sqlite 3.45.1 WAL sync=FULL 10000 autocommit inserts: 5.041023590 s (1983 commits/s)
+pd sqlite 3.45.1 WAL sync=NORMAL 10000 autocommit inserts: .184047465 s (54333 commits/s)
+pd sqlite WAL 1,000,000 rows in one transaction: .541411205 s

@@ -1,0 +1,37 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:22 UTC
+== kill -9 of the PostgreSQL server during pgbench (local-SSD cluster)
+kill -9 postmaster 7040 at 05:22:22
+initial connection time = 9.992 ms
+tps = 2626.327028 (without initial connection time)
+pgbench: error: Run was aborted; the above results are incomplete.
+2026-12-02 05:22:25.202 UTC [7918] CONTEXT:  WAL redo at 0/ADADD28 for Database/DROP: dir 1663/16384
+2026-12-02 05:22:25.202 UTC [7918] CONTEXT:  WAL redo at 0/ADADD28 for Database/DROP: dir 1663/16384
+2026-12-02 05:22:27.148 UTC [7918] LOG:  redo done at 0/1AF5BC68 system usage: CPU: user: 1.69 s, system: 0.25 s, elapsed: 1.94 s
+2026-12-02 05:22:27.610 UTC [7916] LOG:  checkpoint complete: wrote 16282 buffers (99.4%), wrote 13 SLRU buffers; 0 WAL file(s) added, 0 removed, 16 recycled; w
+2026-12-02 05:22:27.616 UTC [7912] LOG:  database system is ready to accept connections
+accounts 1000000
+history rows 21074
+
+== hard reset (gcloud compute instances reset) during pgbench
+history rows before 21074
+pgbench running
+gcloud compute instances reset fsprobe1 at 05:22:53
+fsprobe1 is up
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:23 UTC
+ 05:23:40 up 0 min,  1 user,  load average: 0.49, 0.12, 0.04
+/dev/nvme0n1
+marker 05:22:42
+[   35.607091] EXT4-fs (nvme0n1): Supports (experimental) DIO atomic writes awu_min: 4096, awu_max: 4096
+[   35.806746] EXT4-fs (nvme0n1): recovery complete
+[   35.807905] EXT4-fs (nvme0n1): mounted filesystem 9b8cedb0-7c08-4da1-a50b-577b8d446046 r/w with ordered data mode. Quota mode: none.
+Ver Cluster Port Status Owner    Data directory              Log file
+18  main    5432 online postgres /var/lib/postgresql/18/main /var/log/postgresql/postgresql-18-main.log
+18  nvme    5433 down   postgres /mnt/nvme/pg/18             /var/log/postgresql/postgresql-18-nvme.log
+Ver Cluster Port Status Owner    Data directory              Log file
+18  main    5432 online postgres /var/lib/postgresql/18/main /var/log/postgresql/postgresql-18-main.log
+18  nvme    5433 online postgres /mnt/nvme/pg/18             /var/log/postgresql/postgresql-18-nvme.log
+2026-12-02 05:23:40.978 UTC [1238] LOG:  redo starts at 0/1AF5BD08
+2026-12-02 05:23:41.601 UTC [1238] LOG:  redo done at 0/244B7D18 system usage: CPU: user: 0.28 s, system: 0.27 s, elapsed: 0.62 s
+2026-12-02 05:23:41.956 UTC [1236] LOG:  checkpoint complete: wrote 16275 buffers (99.3%), wrote 4 SLRU buffers; 0 WAL file(s) added, 0 removed, 10 recycled; wr
+2026-12-02 05:23:41.961 UTC [1232] LOG:  database system is ready to accept connections
+history rows after 36194

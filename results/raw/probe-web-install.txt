@@ -1,0 +1,7 @@
+# VM dbprobe-n1, n1-standard-1, kernel 7.0.0-1018-gcp, 2026-12-02 05:05 UTC
+v26.14.0
+Version 1.65.2
+web@1.0.0 /home/user/web
+├── @sqlite.org/sqlite-wasm@3.54.1-build1
+└── playwright@1.65.2
+

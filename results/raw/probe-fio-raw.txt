@@ -1,0 +1,9 @@
+# VM fsprobe1, n2-standard-2, kernel 7.0.0-44-generic, 2026-12-02 04:52 UTC
+2
+== prefill 16 GiB (128k seq write, not timed)
+fill: 410 MB/s
+randread-qd1       read     6556 IOPS    26.9 MB/s clat p50   144 us p99    226 us
+randread-qd32x2    read   180009 IOPS   737.3 MB/s clat p50   272 us p99    757 us
+randwrite-qd32x2   write  100014 IOPS   409.7 MB/s clat p50   831 us p99   1036 us
+seqread-128k       read     5626 IOPS   737.4 MB/s clat p50  5996 us p99   6455 us
+seqwrite-128k      write    3126 IOPS   409.7 MB/s clat p50 10289 us p99  11206 us

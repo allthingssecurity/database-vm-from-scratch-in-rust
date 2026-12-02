@@ -1,0 +1,18 @@
+# VM dbprobe-n1, n1-standard-1, kernel 7.0.0-1018-gcp, 2026-12-02 05:09 UTC
+Chrome for Testing 159.0.8154.6 (playwright chromium v1255) downloaded to /home/user/.cache/ms-playwright/chromium-1255
+Chrome Headless Shell 159.0.8154.6 (playwright chromium-headless-shell v1255) downloaded to /home/user/.cache/ms-playwright/chromium_headless_shell-1255
+Firefox 159.0 (playwright firefox v1572) downloaded to /home/user/.cache/ms-playwright/firefox-1572
+WebKit 27.2 (playwright webkit v2388) downloaded to /home/user/.cache/ms-playwright/webkit-2388
+playwright install --with-deps: 80.16 s
+== OPFS: 10,000 x 4 KiB writes through FileSystemSyncAccessHandle, flush() every 100 (persistent profiles on the local SSD)
+chromium chromium 159.0.8154.6 {"sync":true,"ms":337.7,"flushMs":68.7,"flushes":100,"size":40960000,"readMs":21.8,"persisted":false}
+firefox firefox 159.0 {"sync":true,"ms":1466,"flushMs":80,"flushes":100,"size":40960000,"readMs":528,"persisted":false}
+webkit webkit 27.2 {"sync":true,"ms":143,"flushMs":112,"flushes":100,"size":40960000,"readMs":29,"persisted":false}
+== second run (file exists, overwritten in place)
+chromium chromium 159.0.8154.6 {"sync":true,"ms":359.7,"flushMs":87.8,"flushes":100,"size":40960000,"readMs":23.1,"persisted":false}
+firefox firefox 159.0 {"sync":true,"ms":1547,"flushMs":66,"flushes":100,"size":40960000,"readMs":518,"persisted":false}
+webkit webkit 27.2 {"sync":true,"ms":132,"flushMs":84,"flushes":100,"size":40960000,"readMs":30,"persisted":false}
+== sqlite-wasm on opfs-sahpool: 10,000 inserts in 1 txn, then 10,000 in 1,000 txns of 10
+chromium chromium 159.0.8154.6 {"version":"3.54.1","journal":"delete","oneTxnMs":266,"thousandTxnMs":3011,"rows":20000}
+firefox firefox 159.0 {"version":"3.54.1","journal":"delete","oneTxnMs":111,"thousandTxnMs":5811,"rows":20000}
+webkit webkit 27.2 {"version":"3.54.1","journal":"delete","oneTxnMs":219,"thousandTxnMs":2999,"rows":20000}
