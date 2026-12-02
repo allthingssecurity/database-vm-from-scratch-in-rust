@@ -50,6 +50,12 @@ jobs:
       - name: Chapter 3 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch03-format\run.ps1
+      - name: Chapter 4 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch04-bufferpool/run.sh
+      - name: Chapter 4 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch04-bufferpool\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7
@@ -106,6 +112,8 @@ jobs:
         run: ../ch02-lab/run.sh
       - name: Chapter 3
         run: ../ch03-format/run.sh
+      - name: Chapter 4
+        run: ../ch04-bufferpool/run.sh
       - name: Keep the file the wasm build wrote
         uses: actions/upload-artifact@v7
         with:

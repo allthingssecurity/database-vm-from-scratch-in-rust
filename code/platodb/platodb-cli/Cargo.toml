@@ -12,3 +12,4 @@ path = "src/main.rs"
 
 [dependencies]
 platodb-format = { path = "../platodb-format" }
+platodb-store = { path = "../platodb-store" }

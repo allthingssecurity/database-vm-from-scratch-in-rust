@@ -21,6 +21,10 @@ pub fn run(tool: &str, args: &[String]) -> Result<(), String> {
         }
         "flip" => flip(args),
         "dump" => dump(args),
+        "grow" => crate::pool::grow(args),
+        "pages" => crate::pool::pages(args),
+        "cache" => crate::pool::cache(args),
+        "memory" => crate::pool::memory(args),
         _ => Err(format!("unknown debug tool '{tool}'")),
     }
 }

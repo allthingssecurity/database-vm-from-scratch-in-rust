@@ -1,37 +1,42 @@
 //! `platodb init` writes a new database file; `platodb inspect` prints
-//! its header (spec 4.2). Chapter 4 moves file access behind the pager.
+//! its header (spec 4.2). Both go through the pager (chapter 4).
 
 use platodb_format::PAGE_SIZE;
-use platodb_format::header::{Access, Header};
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use platodb_format::header::{HEADER_CRC_AT, Header};
+use platodb_store::{OsVfs, Pager};
+use std::path::Path;
+
+/// How the CLI opens a database: the default pool, and the pager's trace
+/// when the PLATODB_TRACE variable names it.
+pub fn options() -> platodb_store::Options {
+    let trace = std::env::var("PLATODB_TRACE")
+        .is_ok_and(|v| v.split(',').any(|t| t == "pager"));
+    platodb_store::Options {
+        trace,
+        ..Default::default()
+    }
+}
+
+pub fn open(path: &str) -> Result<Pager, String> {
+    Pager::open(&OsVfs, Path::new(path), options())
+        .map_err(|e| format!("{path}: {e}"))
+}
 
 /// A new database is one page: page 0, the header.
 pub fn init(path: &str) -> Result<(), String> {
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true) // never overwrite an existing file
-        .open(path)
-        .map_err(|e| format!("{path}: {e}"))?;
-    f.write_all(&Header::new().encode())
-        .and_then(|()| f.sync_all())
+    Pager::create(&OsVfs, Path::new(path), options())
         .map_err(|e| format!("{path}: {e}"))?;
     println!("created {path}: 1 page of {PAGE_SIZE} bytes");
     Ok(())
 }
 
 pub fn inspect(path: &str) -> Result<(), String> {
-    let err = |e: std::io::Error| format!("{path}: {e}");
-    let mut f = File::open(path).map_err(err)?;
-    let size = f.metadata().map_err(err)?.len();
-    let mut page0 = Vec::with_capacity(PAGE_SIZE);
-    Read::by_ref(&mut f)
-        .take(PAGE_SIZE as u64)
-        .read_to_end(&mut page0)
-        .map_err(err)?;
-    let (h, access) =
-        Header::decode(&page0).map_err(|e| format!("{path}: {e}"))?;
-    let crc = u32::from_le_bytes(page0[60..64].try_into().unwrap());
+    let pager = open(path)?;
+    let size = pager.file_size().map_err(|e| e.to_string())?;
+    let h: Header = pager.header();
+    let page0 = h.encode();
+    let at = HEADER_CRC_AT;
+    let crc = u32::from_le_bytes(page0[at..at + 4].try_into().unwrap());
     let w = h.writer_version;
     let rows: Vec<(&str, String)> = vec![
         ("file", format!("{path}, {size} bytes")),
@@ -62,7 +67,7 @@ pub fn inspect(path: &str) -> Result<(), String> {
     for (k, v) in rows {
         println!("{k:<16}{v}");
     }
-    if access == Access::ReadOnly {
+    if h.write_version > platodb_format::header::WRITE_VERSION {
         println!("(written by a newer platodb: read-only for this one)");
     }
     let want = h.page_count as u64 * PAGE_SIZE as u64;
