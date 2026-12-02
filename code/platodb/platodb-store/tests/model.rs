@@ -71,7 +71,7 @@ fn opts(frames: usize) -> Options {
     Options {
         frames,
         policy: Policy::TwoQ,
-        trace: false,
+        ..Options::default()
     }
 }
 
@@ -157,8 +157,9 @@ fn random_operations_match_a_btreemap() {
         }
         agree(&pager, &tree, &model);
         round += 1;
-        // Everything must survive a flush and a reopen.
-        pager.flush().unwrap();
+        // Everything must survive a commit and a reopen, with the WAL
+        // read at open (no close, so no checkpoint).
+        pager.commit().unwrap();
         drop(pager);
         pager = Pager::open(&vfs, path, opts(16)).unwrap();
         agree(&pager, &BTree::open(&pager, root), &model);

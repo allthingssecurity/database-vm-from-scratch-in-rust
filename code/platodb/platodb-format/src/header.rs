@@ -7,7 +7,7 @@
 //!     16    4 page size        4096
 //!     20    2 read version     1: a reader older than this refuses
 //!     22    2 write version    1: a writer older than this reads only
-//!     24    4 change counter   +1 each time the file is changed
+//!     24    4 change counter   +1 by each commit that logs page 0
 //!     28    4 page count       pages in the file, page 0 included
 //!     32    4 free list head   first free-list trunk page, 0 if none
 //!     36    4 free pages       pages on the free list

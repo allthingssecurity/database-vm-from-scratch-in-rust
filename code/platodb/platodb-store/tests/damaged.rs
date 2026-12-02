@@ -30,7 +30,8 @@ fn damaged_pages_give_errors_not_panics() {
             tree.delete(format!("key{i:05}").as_bytes()).unwrap();
         }
         let root = tree.root();
-        pager.flush().unwrap();
+        pager.commit().unwrap();
+        pager.close().unwrap();
         root
     };
     let file = vfs.open(path, false).unwrap();

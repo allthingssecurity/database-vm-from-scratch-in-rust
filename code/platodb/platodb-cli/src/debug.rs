@@ -31,6 +31,9 @@ pub fn run(tool: &str, args: &[String]) -> Result<(), String> {
         "tree" => crate::tree::tree(args),
         "blob" => crate::tree::blob(args),
         "check" => crate::tree::check_file(args),
+        "commits" => crate::wal::commits(args),
+        "writer" => crate::crash::writer(args),
+        "crash" => crate::crash::crash(args),
         _ => Err(format!("unknown debug tool '{tool}'")),
     }
 }

@@ -44,6 +44,12 @@ pub enum FormatError {
         field: &'static str,
         value: u32,
     },
+    /// The WAL header, or frame `frame` of the WAL, is not valid
+    /// (spec 4.8).
+    Wal {
+        frame: Option<u32>,
+        what: &'static str,
+    },
 }
 
 impl fmt::Display for FormatError {
@@ -96,6 +102,11 @@ impl fmt::Display for FormatError {
             PageField { page, field, value } => {
                 write!(f, "page {page}: {field} {value} is out of range")
             }
+            Wal { frame: None, what } => write!(f, "wal: {what}"),
+            Wal {
+                frame: Some(n),
+                what,
+            } => write!(f, "wal frame {n}: {what}"),
         }
     }
 }

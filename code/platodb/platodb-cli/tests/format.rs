@@ -20,6 +20,7 @@ fn temp_db(name: &str) -> PathBuf {
     let p = std::env::temp_dir()
         .join(format!("platodb-{}-{name}.db", std::process::id()));
     let _ = std::fs::remove_file(&p);
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
     p
 }
 
@@ -48,11 +49,13 @@ fn init_then_inspect() {
             "user version    0",
             "writer version  1000 (platodb 0.1.0)",
             "header crc32c   0xda184b26 ok",
+            "wal             empty (seq 0, scan stopped: no header)",
         ]
     );
     // init never overwrites.
     assert!(!platodb(&["init", path]).status.success());
     std::fs::remove_file(&p).unwrap();
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
 }
 
 #[test]
@@ -69,6 +72,7 @@ fn one_flipped_bit_in_the_header_is_an_error() {
          computed 0x5b613c02)\n"
     ));
     std::fs::remove_file(&p).unwrap();
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
 }
 
 #[test]

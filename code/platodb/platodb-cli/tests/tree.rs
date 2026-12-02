@@ -21,6 +21,7 @@ fn temp_db(name: &str) -> PathBuf {
     let p = std::env::temp_dir()
         .join(format!("platodb-{}-{name}.db", std::process::id()));
     let _ = std::fs::remove_file(&p);
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
     p
 }
 
@@ -48,6 +49,7 @@ fn kv_put_get_scan_delete() {
         ": ok, 2 keys, height 1; pages: 1 tree, 0 overflow, 0 free\n"
     ));
     std::fs::remove_file(&p).unwrap();
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
 }
 
 #[test]
@@ -59,7 +61,9 @@ fn a_seeded_load_has_the_same_shape_everywhere() {
     assert_eq!(
         load,
         "20000 sessions put (random order, seed 1): file has 319 pages\n\
-         pool of 64 frames: 9099 reads, 9417 writes (9353 by eviction)\n"
+         pool of 64 frames: 9099 reads, 9417 writes (9353 by eviction)\n\
+         wal: 319 frames written, 9099 pages written again in place, 1 \
+         commit, 2 syncs\n"
     );
     let del = stdout(&platodb(&["debug", "delete", f, "20000", "50"]));
     assert_eq!(del, "9915 sessions deleted; file has 319 pages\n");
@@ -71,6 +75,7 @@ fn a_seeded_load_has_the_same_shape_everywhere() {
     let check = stdout(&platodb(&["debug", "check", f]));
     assert!(check.contains(": ok, 10085 keys, height 2;"), "{check}");
     std::fs::remove_file(&p).unwrap();
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
 }
 
 /// The bytes of a small leaf page, pinned by a conformance vector.
@@ -92,4 +97,5 @@ fn leaf_page_bytes_match_the_conformance_vector() {
         .collect();
     assert_eq!(got, want);
     std::fs::remove_file(&p).unwrap();
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
 }

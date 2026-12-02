@@ -21,6 +21,8 @@ pub enum StoreError {
     KeyTooLong { len: usize },
     /// A value longer than the limit of spec 4.5.
     ValueTooLong { len: usize },
+    /// An earlier write or sync failed; the pager does nothing more.
+    Broken,
 }
 
 impl fmt::Display for StoreError {
@@ -43,6 +45,10 @@ impl fmt::Display for StoreError {
             StoreError::KeyTooLong { len } => {
                 write!(f, "key of {len} bytes is over the limit of 512")
             }
+            StoreError::Broken => write!(
+                f,
+                "an earlier write failed; reopen the database to recover"
+            ),
             StoreError::ValueTooLong { len } => write!(
                 f,
                 "value of {len} bytes is over the limit of {}",

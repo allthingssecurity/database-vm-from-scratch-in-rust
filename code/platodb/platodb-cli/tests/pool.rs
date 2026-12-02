@@ -21,6 +21,7 @@ fn temp_db(name: &str) -> PathBuf {
     let p = std::env::temp_dir()
         .join(format!("platodb-{}-{name}.db", std::process::id()));
     let _ = std::fs::remove_file(&p);
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
     p
 }
 
@@ -31,7 +32,7 @@ fn grow_and_measure_the_pool() {
     stdout(&platodb(&["init", path]));
     let grown = stdout(&platodb(&["debug", "grow", path, "50", "frames=8"]));
     assert!(grown.ends_with(
-        "50 pages added, 51 in all; 8 written by flush, 42 by eviction\n"
+        "50 pages added, 51 in all; 8 written at commit, 42 by eviction\n"
     ));
     let args = ["debug", "cache", path, "frames=10", "lookups=2000"];
     let scans = stdout(&platodb(&[&args[..], &["scans=10"]].concat()));
@@ -48,6 +49,7 @@ fn grow_and_measure_the_pool() {
          2q             1140            860    57.00%        1269\n"
     ));
     std::fs::remove_file(&p).unwrap();
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
 }
 
 #[test]
@@ -70,4 +72,5 @@ fn a_damaged_page_is_named() {
         "{err}"
     );
     std::fs::remove_file(&p).unwrap();
+    let _ = std::fs::remove_file(format!("{}-wal", p.display()));
 }

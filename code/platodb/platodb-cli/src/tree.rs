@@ -68,7 +68,7 @@ pub fn session_key(s: &Session) -> Vec<u8> {
     key::encode(&[Value::Text(s.token.clone())])
 }
 
-fn session_value(s: &Session) -> Vec<u8> {
+pub fn session_value(s: &Session) -> Vec<u8> {
     row::encode(&[Value::Int(s.user), Value::Timestamp(s.expires)])
 }
 
@@ -121,8 +121,9 @@ pub fn load(args: &[String]) -> Result<(), String> {
             tree.put(&session_key(&s), &session_value(&s)).map_err(e)?;
         }
     }
-    let flushed = pager.flush().map_err(e)?;
+    let flushed = pager.commit().map_err(e)?;
     let s = pager.stats();
+    let w = pager.wal_stats();
     println!(
         "{n} sessions put ({} order, seed {}): file has {} pages",
         if a.sorted { "sorted" } else { "random" },
@@ -136,6 +137,12 @@ pub fn load(args: &[String]) -> Result<(), String> {
         s.writes,
         s.writes - flushed as u64
     );
+    println!(
+        "wal: {} frames written, {} pages written again in place, {} \
+         commit, {} syncs",
+        w.frames, w.overwritten, w.commits, w.syncs
+    );
+    pager.close().map_err(e)?;
     Ok(())
 }
 
@@ -166,11 +173,10 @@ pub fn delete(args: &[String]) -> Result<(), String> {
             gone += tree.delete(&session_key(&s)).map_err(e)? as u64;
         }
     }
-    pager.flush().map_err(e)?;
-    println!(
-        "{gone} sessions deleted; file has {} pages",
-        pager.page_count()
-    );
+    pager.commit().map_err(e)?;
+    let pages = pager.page_count();
+    pager.close().map_err(e)?;
+    println!("{gone} sessions deleted; file has {pages} pages");
     Ok(())
 }
 
@@ -228,11 +234,12 @@ pub fn blob(args: &[String]) -> Result<(), String> {
     kv::tree(&pager, true)?
         .put(&key::encode_dir(&[(v, d)]), &value)
         .map_err(e)?;
-    pager.flush().map_err(e)?;
+    pager.commit().map_err(e)?;
+    let pages = pager.page_count();
+    pager.close().map_err(e)?;
     println!(
-        "stored a value of {} bytes; file has {} pages",
-        value.len(),
-        pager.page_count()
+        "stored a value of {} bytes; file has {pages} pages",
+        value.len()
     );
     Ok(())
 }
@@ -336,12 +343,14 @@ fn outline(
     Ok(())
 }
 
-/// `debug check FILE`: spec 4.4 to 4.6 on the whole file.
+/// `platodb check FILE` (and `debug check`): what recovery found in the
+/// WAL, then spec 4.4 to 4.6 on every page, read through the WAL.
 pub fn check_file(args: &[String]) -> Result<(), String> {
     let [path] = args else {
-        return Err("usage: platodb debug check FILE".into());
+        return Err("usage: platodb check FILE".into());
     };
     let pager = kv::open(path)?;
+    println!("{path}: wal {}", crate::inspect::wal_line(&pager));
     let root = pager.header().kv_root;
     let roots: Vec<u32> = if root == 0 { vec![] } else { vec![root] };
     let r = check(&pager, &roots);
