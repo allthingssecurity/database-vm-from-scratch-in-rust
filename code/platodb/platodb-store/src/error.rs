@@ -21,6 +21,10 @@ pub enum StoreError {
     KeyTooLong { len: usize },
     /// A value longer than the limit of spec 4.5.
     ValueTooLong { len: usize },
+    /// A sync failed (spec 13.1.3): what it should have made durable may
+    /// be lost, and no later sync can say otherwise. The pager stops;
+    /// only reopening the database (recovery) goes on. Which file.
+    Sync(&'static str, std::io::Error),
     /// An earlier write or sync failed; the pager does nothing more.
     Broken,
     /// Another connection holds a lock we need (spec 12.5): SQLite's
@@ -42,6 +46,8 @@ impl StoreError {
             StoreError::Busy { .. } => Some("55P03"),
             StoreError::Snapshot => Some("40001"),
             StoreError::InTransaction => Some("25001"),
+            // PostgreSQL's io_error: class 58, "system error".
+            StoreError::Sync(..) => Some("58030"),
             _ => None,
         }
     }
@@ -76,9 +82,15 @@ impl fmt::Display for StoreError {
             StoreError::InTransaction => {
                 write!(f, "there is already a transaction in progress")
             }
+            StoreError::Sync(what, e) => write!(
+                f,
+                "could not sync the {what}: {e}; the database must be \
+                 reopened"
+            ),
             StoreError::Broken => write!(
                 f,
-                "an earlier write failed; reopen the database to recover"
+                "an earlier write or sync failed; reopen the database to \
+                 recover"
             ),
             StoreError::ValueTooLong { len } => write!(
                 f,

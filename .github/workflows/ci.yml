@@ -34,6 +34,13 @@ jobs:
         run: cargo fmt --all --check
       - name: Lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # store::os has a Windows side; lint it from the other runners too.
+      - name: Lint for Windows
+        if: runner.os == 'Linux'
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo clippy --workspace --all-targets --locked \
+            --target x86_64-pc-windows-msvc -- -D warnings
       - name: Build
         run: cargo build --workspace --locked
       - name: Test
@@ -78,6 +85,16 @@ jobs:
       - name: Chapter 7 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch07-txn\run.ps1
+      # Sync modes (F_FULLFSYNC and F_BARRIERFSYNC on macOS, fdatasync on
+      # Linux, FlushFileBuffers on Windows), the sync-failure tests and the
+      # first write after opening. The power-cut replays are Linux VM
+      # scripts (dm-log-writes, dm-flakey), not run here.
+      - name: Chapter 8 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch08-durability/run.sh
+      - name: Chapter 8 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch08-durability\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7

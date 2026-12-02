@@ -10,6 +10,10 @@
 //! byte-range locks so that connections in several processes can share
 //! a file. The locks need the operating system's own calls, so the
 //! module `os` is the one place with `unsafe`; everything else denies it.
+//!
+//! Chapter 8 makes a commit durable on every disk: sync modes per
+//! platform, a sync of the directory after a file is created, a WAL
+//! written ahead with zeros, and a failed sync that stops the pager.
 #![deny(unsafe_code)]
 
 pub mod btree;
@@ -34,7 +38,7 @@ pub use os::OsVfs;
 pub use pager::{Options, Pager, Txn, wal_path};
 pub use pool::{PageMut, PageRef, Stats};
 pub use txn::Connection;
-pub use vfs::{CrashCounts, FaultVfs, Lock, MemVfs, Vfs, VfsFile};
+pub use vfs::{CrashCounts, FaultVfs, Lock, MemVfs, SyncMode, Vfs, VfsFile};
 pub use wal::{Recovery, Stop, WalStats};
 
 /// Where page `pgno` starts in the database file.

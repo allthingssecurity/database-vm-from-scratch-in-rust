@@ -4,11 +4,12 @@
 
 use platodb_format::PAGE_SIZE;
 use platodb_format::header::{HEADER_CRC_AT, Header};
-use platodb_store::{OsVfs, Pager};
+use platodb_store::{OsVfs, Pager, SyncMode};
 use std::path::Path;
 
 /// How the CLI opens a database: the default pool, and the traces the
-/// PLATODB_TRACE variable names (`pager`, `wal`).
+/// PLATODB_TRACE variable names (`pager`, `wal`, `txn`), and the sync
+/// mode PLATODB_SYNC names (chapter 8).
 pub fn options() -> platodb_store::Options {
     let on = |name: &str| {
         std::env::var("PLATODB_TRACE")
@@ -18,8 +19,25 @@ pub fn options() -> platodb_store::Options {
         trace: on("pager"),
         trace_wal: on("wal"),
         trace_txn: on("txn"),
+        sync: sync_mode(),
         ..Default::default()
     }
+}
+
+/// PLATODB_SYNC=full|barrier|fsync|off (spec 12.4), `full` if unset. A
+/// value we do not know falls back to `full`, with a warning: a typo
+/// must never make a database less durable than asked.
+pub fn sync_mode() -> SyncMode {
+    let Ok(v) = std::env::var("PLATODB_SYNC") else {
+        return SyncMode::Full;
+    };
+    SyncMode::parse(&v).unwrap_or_else(|| {
+        eprintln!(
+            "platodb: PLATODB_SYNC={v} is not full, barrier, fsync or off; \
+             using full"
+        );
+        SyncMode::Full
+    })
 }
 
 pub fn open(path: &str) -> Result<Pager, String> {

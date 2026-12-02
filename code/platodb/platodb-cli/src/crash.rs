@@ -7,7 +7,10 @@
 //!
 //! `Child::kill` is SIGKILL on Unix and TerminateProcess on Windows: the
 //! process stops between any two instructions, and only what it handed
-//! to the operating system survives. A power cut is chapter 8's.
+//! to the operating system survives. A power cut is chapter 8's: there
+//! `debug writer step=yes` waits for a line on its input after each
+//! commit, so a script can mark the disk's log at that moment, and
+//! `debug verify` checks a file against the model after a replay.
 
 use crate::inspect::options;
 use crate::kv;
@@ -15,7 +18,7 @@ use platodb_format::{Value, key, row};
 use platodb_store::check::check;
 use platodb_store::{BTree, Cursor, OsVfs, Pager, Stop, StoreError};
 use std::collections::{BTreeMap, HashMap};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -72,21 +75,25 @@ type Contents = BTreeMap<Vec<u8>, Vec<u8>>;
 const WRITER_FRAMES: usize = 32;
 const WRITER_CHECKPOINT: u32 = 200;
 
-/// `debug writer FILE seed=S from=I`: transactions I, I+1, ... forever.
-/// After each commit returns it prints `commit I`; around a checkpoint it
-/// prints `checkpoint` and `checkpointed`.
+/// `debug writer FILE seed=S from=I step=yes`: transactions I, I+1, ...
+/// forever. After each commit returns it prints `commit I`; around a
+/// checkpoint it prints `checkpoint` and `checkpointed`. With `step=yes`
+/// it then waits for a line on its input, and stops at its end.
 pub fn writer(args: &[String]) -> Result<(), String> {
     let [path, rest @ ..] = args else {
         return Err("usage: platodb debug writer FILE seed=S from=I".into());
     };
-    let (mut seed, mut from) = (1u64, 1u64);
+    let (mut seed, mut from, mut step) = (1u64, 1u64, false);
     for a in rest {
         match a.split_once('=') {
             Some(("seed", v)) => seed = num(v)?,
             Some(("from", v)) => from = num(v)?,
+            Some(("step", v)) => step = v == "yes",
             _ => return Err(format!("unknown setting '{a}'")),
         }
     }
+    let mut input = std::io::stdin().lock();
+    let mut line = String::new();
     let opts = platodb_store::Options {
         frames: WRITER_FRAMES,
         // This loop checkpoints itself, so it can say when.
@@ -108,6 +115,13 @@ pub fn writer(args: &[String]) -> Result<(), String> {
         }
         pager.commit().map_err(e)?;
         println!("commit {i}");
+        if step {
+            std::io::stdout().flush().map_err(|e| e.to_string())?;
+            line.clear();
+            if input.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+                return Ok(());
+            }
+        }
         if pager.wal_state().2 >= WRITER_CHECKPOINT {
             println!("checkpoint");
             pager.checkpoint().map_err(e)?;
@@ -129,14 +143,14 @@ struct Verdict {
 /// number under 'txn' says which transaction was the last to commit.
 fn inspect(path: &str) -> Result<(Verdict, Contents), String> {
     let pager = Pager::open(&OsVfs, Path::new(path), options())
-        .map_err(|e| format!("{path}: open after kill: {e}"))?;
+        .map_err(|e| format!("{path}: open: {e}"))?;
     let r = pager.recovery().clone();
     let mut all = Contents::new();
     let root = pager.header().kv_root;
     if root != 0 {
         let report = check(&pager, &[root]);
         if let Some(p) = report.problems.first() {
-            return Err(format!("{path}: check after kill: {p}"));
+            return Err(format!("{path}: check: {p}"));
         }
         let tree = BTree::open(&pager, root);
         let mut c = Cursor::new(&tree);
@@ -173,7 +187,66 @@ fn stop_name(s: &Stop) -> &'static str {
         Stop::Number(_) => "wrong frame number",
         Stop::Crc(_) => "crc chain broken",
         Stop::Page(_) => "damaged page",
+        Stop::Empty(_) => "empty frame",
     }
+}
+
+/// The model after transactions 1 to `n` of the writer with `seed`.
+fn model_of(seed: u64, n: u64) -> Contents {
+    let mut model = Contents::new();
+    for i in 1..=n {
+        for (k, val) in txn(seed, i) {
+            match val {
+                Some(val) => model.insert(k, val),
+                None => model.remove(&k),
+            };
+        }
+    }
+    model
+}
+
+/// `debug verify FILE [seed=S min=N max=M]`: after a power cut replayed
+/// onto a disk (chapter 8), the file must open, pass the checker, hold
+/// some transaction T of the writer, at least N (the last commit
+/// reported before the cut) and at most M, and equal the model of T.
+pub fn verify(args: &[String]) -> Result<(), String> {
+    let [path, rest @ ..] = args else {
+        return Err("usage: platodb debug verify FILE [seed=S min=N]".into());
+    };
+    let (mut seed, mut min, mut max) = (1u64, 0u64, u64::MAX);
+    for a in rest {
+        match a.split_once('=') {
+            Some(("seed", v)) => seed = num(v)?,
+            Some(("min", v)) => min = num(v)?,
+            Some(("max", v)) => max = num(v)?,
+            _ => return Err(format!("unknown setting '{a}'")),
+        }
+    }
+    let (v, contents) = inspect(path)?;
+    if v.txn < min {
+        return Err(format!(
+            "{path}: lost commits: transaction {} on disk, {min} reported",
+            v.txn
+        ));
+    }
+    if v.txn > max {
+        return Err(format!(
+            "{path}: transaction {} on disk, never started before {max}",
+            v.txn
+        ));
+    }
+    if contents != model_of(seed, v.txn) {
+        return Err(format!(
+            "{path}: contents differ from the model of transaction {}",
+            v.txn
+        ));
+    }
+    println!(
+        "{path}: transaction {}, {} keys, checked, equal to the model \
+         (scan stopped: {})",
+        v.txn, v.keys, v.stop
+    );
+    Ok(())
 }
 
 /// `debug crash FILE [kills=N seed=S max_ms=M verbose=yes]`: the loop.

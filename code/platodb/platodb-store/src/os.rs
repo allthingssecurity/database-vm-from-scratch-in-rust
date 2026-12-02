@@ -1,10 +1,11 @@
 //! `store::os`: the `Vfs` on a real file system. This is the only module
 //! of platodb that may use Unix-only or Windows-only APIs, each behind
 //! `cfg` with the other side implemented, and the only one with `unsafe`
-//! (chapter 7: the byte-range locks, which std does not offer).
+//! (chapter 7: the byte-range locks, which std does not offer; chapter
+//! 8: the macOS sync calls, which std does not offer either).
 #![allow(unsafe_code)]
 
-use crate::vfs::{Lock, Vfs, VfsFile};
+use crate::vfs::{Lock, SyncMode, Vfs, VfsFile};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
@@ -32,6 +33,22 @@ impl Vfs for OsVfs {
             cursor: std::sync::Mutex::new(()),
         }))
     }
+
+    /// Unix: a new file's name lives in its directory, and fsync(2) on
+    /// the file "does not necessarily ensure that the entry in the
+    /// directory containing the file has also reached disk"; the
+    /// directory needs its own sync (spec 13.1.3).
+    #[cfg(unix)]
+    fn sync_dir(&self, path: &Path, mode: SyncMode) -> io::Result<()> {
+        let dir = match path.parent() {
+            Some(d) if !d.as_os_str().is_empty() => d,
+            _ => Path::new("."),
+        };
+        sync_file(&File::open(dir)?, mode)
+    }
+
+    // Windows and WASI: no directory sync, as in SQLite, whose Windows
+    // VFS ignores its own directory-sync flag ("Not used on win32").
 }
 
 impl VfsFile for OsFile {
@@ -102,8 +119,8 @@ impl VfsFile for OsFile {
         self.file.set_len(len)
     }
 
-    fn sync(&self) -> io::Result<()> {
-        self.file.sync_data()
+    fn sync(&self, mode: SyncMode) -> io::Result<()> {
+        sync_file(&self.file, mode)
     }
 
     fn try_lock(&self, start: u64, len: u64, kind: Lock) -> io::Result<bool> {
@@ -112,6 +129,64 @@ impl VfsFile for OsFile {
 
     fn unlock(&self, start: u64, len: u64) -> io::Result<()> {
         lock_range(&self.file, start, len, None).map(|_| ())
+    }
+}
+
+/// macOS: fsync(2) only hands the data to the drive, which "may not
+/// physically write the data to the platters for quite some time and it
+/// may be written in an out-of-order sequence" (fsync(2)). F_FULLFSYNC
+/// also flushes the drive's cache; F_BARRIERFSYNC only keeps the order.
+/// Rust's `sync_data` and `sync_all` are both F_FULLFSYNC on Apple
+/// systems, so the other two calls are made here (spec 12.4).
+#[cfg(target_vendor = "apple")]
+fn sync_file(file: &File, mode: SyncMode) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let fd = file.as_raw_fd();
+    let cmd = match mode {
+        SyncMode::Off => return Ok(()),
+        SyncMode::Full => libc::F_FULLFSYNC,
+        SyncMode::Barrier => libc::F_BARRIERFSYNC,
+        SyncMode::Fsync => {
+            // SAFETY: fsync takes a descriptor, which stays open while
+            // `file` is borrowed, and touches no memory of ours.
+            return match unsafe { libc::fsync(fd) } {
+                0 => Ok(()),
+                _ => Err(io::Error::last_os_error()),
+            };
+        }
+    };
+    // SAFETY: as above; these fcntl commands take no third argument.
+    if unsafe { libc::fcntl(fd, cmd) } != -1 {
+        return Ok(());
+    }
+    let e = io::Error::last_os_error();
+    match e.raw_os_error() {
+        // A file system without the command (a network share, FAT on
+        // some versions) says so with ENOTSUP or EINVAL: then fsync, as
+        // SQLite's full_fsync() does. Any other error is a failed sync.
+        Some(libc::ENOTSUP | libc::EINVAL) => {
+            // SAFETY: as above.
+            match unsafe { libc::fsync(fd) } {
+                0 => Ok(()),
+                _ => Err(io::Error::last_os_error()),
+            }
+        }
+        _ => Err(e),
+    }
+}
+
+/// Linux and the other Unix systems: fdatasync(2) for `full` (Rust's
+/// `sync_data`), which skips metadata that reading the data back does
+/// not need, such as the time of the last change; fsync(2) for `fsync`.
+/// Linux has no call that orders writes without waiting for them, so
+/// `barrier` is `full`. Windows: FlushFileBuffers for every mode but
+/// `off` (Rust's `sync_data` and `sync_all` are both that call).
+#[cfg(not(target_vendor = "apple"))]
+fn sync_file(file: &File, mode: SyncMode) -> io::Result<()> {
+    match mode {
+        SyncMode::Off => Ok(()),
+        SyncMode::Full | SyncMode::Barrier => file.sync_data(),
+        SyncMode::Fsync => file.sync_all(),
     }
 }
 
