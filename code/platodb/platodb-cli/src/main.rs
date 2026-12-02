@@ -1,10 +1,12 @@
 //! The `platodb` command line. Chapter 2 gave it `--version`; chapter 3
-//! adds `init`, `inspect` and the `debug` tools for keys, rows and
-//! checksums. Later chapters add `kv`, `asm`, `run`, `sql` and `serve`.
+//! added `init`, `inspect` and the `debug` tools for keys, rows and
+//! checksums; chapter 4 adds the pager and buffer pool tools. Later
+//! chapters add `kv`, `asm`, `run`, `sql` and `serve`.
 #![forbid(unsafe_code)]
 
 mod debug;
 mod inspect;
+mod pool;
 
 use std::process::ExitCode;
 
@@ -18,8 +20,13 @@ usage: platodb [--version | --help]
        platodb debug sort VALUE...     sort values by their key bytes
        platodb debug row VALUE...      encode a row
        platodb debug crc32c TEXT       CRC32C of the text's bytes
-       platodb debug dump FILE OFFSET LEN  print bytes in hex
-       platodb debug flip FILE OFFSET  invert the low bit of one byte";
+       platodb debug dump FILE OFFSET LEN  bytes in hex
+       platodb debug flip FILE OFFSET  invert the low bit of one byte
+       platodb debug grow FILE N [frames=F]  append N empty pages
+       platodb debug pages FILE [FIRST [COUNT]]  page headers
+       platodb debug cache FILE [frames=N lookups=N scans=N seed=N
+                                 once=yes policy=lru|clock|2q]
+       platodb debug memory FRAMES     memory of a buffer pool";
 
 /// What the command line asked for. Parsing is kept apart from acting on
 /// it, so a unit test can check it without starting a process.

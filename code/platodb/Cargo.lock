@@ -7,8 +7,16 @@ name = "platodb-cli"
 version = "0.1.0"
 dependencies = [
  "platodb-format",
+ "platodb-store",
 ]
 
 [[package]]
 name = "platodb-format"
 version = "0.1.0"
+
+[[package]]
+name = "platodb-store"
+version = "0.1.0"
+dependencies = [
+ "platodb-format",
+]
