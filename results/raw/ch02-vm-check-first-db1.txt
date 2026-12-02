@@ -1,0 +1,36 @@
+# VM db1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 05:44 UTC
+# First version of vm-check.sh (fio with --directory=/mnt/ssd --size=256m --time_based --runtime=10, a new file
+# that fio laid out itself). Copied from the session log: record.sh wrote this run to ch02-vm-check-db1.txt, and
+# the later runs of the final script overwrote that file. Only the fio part is kept here.
+== 8 KiB appends, fdatasync after each, on /mnt/ssd (10 s)
+wal: (g=0): rw=write, bs=(R) 8192B-8192B, (W) 8192B-8192B, (T) 8192B-8192B, ioengine=psync, iodepth=1
+fio-3.36
+Starting 1 process
+wal: Laying out IO file (1 file / 256MiB)
+
+wal: (groupid=0, jobs=1): err= 0: pid=6799: Wed Dec  2 05:45:01 2026
+  write: IOPS=2997, BW=23.4MiB/s (24.6MB/s)(234MiB/10001msec); 0 zone resets
+    clat (usec): min=6, max=445, avg= 9.50, stdev= 4.77
+     lat (usec): min=6, max=445, avg= 9.74, stdev= 4.79
+    clat percentiles (nsec):
+     |  50th=[ 8384],  99th=[19584]
+   bw (  KiB/s): min=19392, max=25936, per=100.00%, avg=24114.53, stdev=1716.48, samples=19
+   iops        : min= 2424, max= 3242, avg=3014.32, stdev=214.56, samples=19
+  lat (usec)   : 10=60.26%, 20=38.91%, 50=0.81%, 100=0.02%, 250=0.01%
+  lat (usec)   : 500=0.01%
+  fsync/fdatasync/sync_file_range:
+    sync (usec): min=274, max=2406, avg=321.96, stdev=57.43
+    sync percentiles (usec):
+     |  50th=[  314],  99th=[  523]
+  cpu          : usr=1.60%, sys=10.01%, ctx=59958, majf=0, minf=13
+  IO depths    : 1=200.0%, 2=0.0%, 4=0.0%, 8=0.0%, 16=0.0%, 32=0.0%, >=64=0.0%
+     submit    : 0=0.0%, 4=100.0%, 8=0.0%, 16=0.0%, 32=0.0%, 64=0.0%, >=64=0.0%
+     complete  : 0=0.0%, 4=100.0%, 8=0.0%, 16=0.0%, 32=0.0%, 64=0.0%, >=64=0.0%
+     issued rwts: total=0,29978,0,0 short=29978,0,0,0 dropped=0,0,0,0
+     latency   : target=0, window=0, percentile=100.00%, depth=1
+
+Run status group 0 (all jobs):
+  WRITE: bw=23.4MiB/s (24.6MB/s), 23.4MiB/s-23.4MiB/s (24.6MB/s-24.6MB/s), io=234MiB (246MB), run=10001-10001msec
+
+Disk stats (read/write):
+  nvme0n1: ios=0/89105, sectors=0/1442160, merge=0/61463, ticks=0/6995, in_queue=7532, util=70.85%

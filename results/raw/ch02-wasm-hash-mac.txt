@@ -1,0 +1,3 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 05:50 UTC
+$ shasum -a 256 target/wasm32-wasip2/release/platodb.wasm
+50eea93a839fe3b69430035e90338c247e9f9f15c75728992052dc063ad421de  target/wasm32-wasip2/release/platodb.wasm

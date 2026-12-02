@@ -1,0 +1,23 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 05:40 UTC
+$ ./build.sh
+   Compiling platodb-cli v0.1.0 (/Users/user/projects/db-book/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.37s
+   Compiling platodb-cli v0.1.0 (/Users/user/projects/db-book/code/platodb/platodb-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/f010886a32e5a968/out/platodb-f010886a32e5a968)
+
+running 3 tests
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+test tests::no_arguments_is_help ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/83512c45400dc6a0/out/version-83512c45400dc6a0)
+
+running 2 tests
+test rejects_an_unknown_argument ... ok
+test prints_its_version ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+

@@ -1,0 +1,15 @@
+# from the Mac: ./ssd-vm.sh db1, started 2026-12-02 05:41:43 UTC
+$ ./ssd-vm.sh db1
+WARNING: You have selected a disk size of under [200GB]. This may result in poor I/O performance. For more information, see: https://developers.google.com/compute/docs/disks#performance.
+Created [https://www.googleapis.com/compute/v1/projects/my-project/zones/us-central1-a/instances/db1].
+WARNING: Some requests generated warnings:
+ - Disk size: '30 GB' is larger than image size: '10 GB'. You might need to resize the root repartition manually if the operating system does not support automatic resizing. See https://cloud.google.com/compute/docs/disks/add-persistent-disk#resize_pd for details.
+
+NAME  ZONE           MACHINE_TYPE   PREEMPTIBLE  INTERNAL_IP  EXTERNAL_IP    STATUS
+db1   us-central1-a  n2-standard-2               x.x.x.x   x.x.x.x  RUNNING
+db1 is up
+TARGET   SOURCE       FSTYPE OPTIONS
+/mnt/ssd /dev/nvme0n1 ext4   rw,relatime
+real 66.56
+user 2.74
+sys 0.98

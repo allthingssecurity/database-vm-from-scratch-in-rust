@@ -1,0 +1,19 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 05:40 UTC
+$ ./run.sh
+== toolchain
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+aarch64-apple-darwin
+wasm32-unknown-unknown
+wasm32-wasip2
+== platodb --version
+platodb 0.1.0
+== platodb --help
+usage: platodb [--version | --help]
+== an argument platodb does not know
+platodb: unknown argument '--frobnicate'
+usage: platodb [--version | --help]
+exit status 2
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+platodb 0.1.0

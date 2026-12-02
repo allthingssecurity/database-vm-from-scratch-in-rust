@@ -1,0 +1,18 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, 2026-12-02 05:40 UTC
+# (run with PROFILE set to a scratch file, so the installer edits that file instead of ~/.zshrc)
+$ curl https://wasmtime.dev/install.sh -sSf | bash -s -- --version v51.0.0
+  Installing Wasmtime version v51.0.0
+    Checking for existing Wasmtime installation
+    Fetching archive for macOS, version v51.0.0
+https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.0/wasmtime-v51.0.0-aarch64-macos.tar.xz 
+(curl progress bar)
+    Creating directory layout
+  Extracting Wasmtime binaries
+x wasmtime-v51.0.0-aarch64-macos/
+x wasmtime-v51.0.0-aarch64-macos/wasmtime
+x wasmtime-v51.0.0-aarch64-macos/LICENSE
+x wasmtime-v51.0.0-aarch64-macos/README.md
+     Editing user profile ((scratch profile file))
+    Finished installation. Open a new terminal to start using Wasmtime!
+$ ~/.wasmtime/bin/wasmtime --version
+wasmtime 51.0.0 (32656dc48 2026-11-20)
