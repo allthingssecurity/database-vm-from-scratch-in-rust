@@ -44,6 +44,48 @@ jobs:
       - name: Run (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch02-lab\run.ps1
+      - name: Chapter 3 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch03-format/run.sh
+      - name: Chapter 3 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch03-format\run.ps1
+      # The files this runner wrote, for the interchange job below.
+      - name: Keep the database files
+        uses: actions/upload-artifact@v7
+        with:
+          name: db-${{ matrix.os }}
+          path: code/ch03-format/work/new.db
+
+  # A database file written on one OS must open on every other (WRITERS:
+  # same bytes everywhere). Each runner opens the files all three OSes and
+  # the wasm build wrote.
+  interchange:
+    name: files from every OS (${{ matrix.os }})
+    needs: [native, wasi]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain
+        working-directory: code/platodb
+        run: rustup toolchain install
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: db-*
+          path: dbs
+      - name: Open every file
+        shell: bash
+        run: |
+          cd code/platodb
+          cargo build --locked -p platodb-cli
+          for f in ../../dbs/*/*.db; do
+            echo "== $f"
+            ./target/debug/platodb inspect "$f"
+          done
 
   wasi:
     name: wasm32-wasip2 (wasmtime)
@@ -62,3 +104,10 @@ jobs:
           echo "$HOME/.wasmtime/bin" >> "$GITHUB_PATH"
       - name: Run
         run: ../ch02-lab/run.sh
+      - name: Chapter 3
+        run: ../ch03-format/run.sh
+      - name: Keep the file the wasm build wrote
+        uses: actions/upload-artifact@v7
+        with:
+          name: db-wasip2
+          path: code/ch03-format/work/wasm.db

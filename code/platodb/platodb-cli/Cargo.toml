@@ -9,3 +9,6 @@ license.workspace = true
 [[bin]]
 name = "platodb"
 path = "src/main.rs"
+
+[dependencies]
+platodb-format = { path = "../platodb-format" }

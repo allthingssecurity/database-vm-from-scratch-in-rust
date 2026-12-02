@@ -1,12 +1,25 @@
-//! The `platodb` command line. In chapter 2 it can only say which platodb
-//! it is; later chapters add `inspect`, `kv`, `asm`, `run`, `sql` and
-//! `serve`.
+//! The `platodb` command line. Chapter 2 gave it `--version`; chapter 3
+//! adds `init`, `inspect` and the `debug` tools for keys, rows and
+//! checksums. Later chapters add `kv`, `asm`, `run`, `sql` and `serve`.
 #![forbid(unsafe_code)]
+
+mod debug;
+mod inspect;
 
 use std::process::ExitCode;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const USAGE: &str = "usage: platodb [--version | --help]";
+const USAGE: &str = "\
+usage: platodb [--version | --help]
+       platodb init FILE
+       platodb inspect FILE
+       platodb debug key VALUE...      encode a key, part by part
+       platodb debug decode HEX        decode a key
+       platodb debug sort VALUE...     sort values by their key bytes
+       platodb debug row VALUE...      encode a row
+       platodb debug crc32c TEXT       CRC32C of the text's bytes
+       platodb debug dump FILE OFFSET LEN  print bytes in hex
+       platodb debug flip FILE OFFSET  invert the low bit of one byte";
 
 /// What the command line asked for. Parsing is kept apart from acting on
 /// it, so a unit test can check it without starting a process.
@@ -14,13 +27,25 @@ const USAGE: &str = "usage: platodb [--version | --help]";
 enum Command {
     Version,
     Help,
+    Init(String),
+    Inspect(String),
+    Debug(String, Vec<String>),
     Unknown(String),
 }
 
 fn parse(args: &[String]) -> Command {
+    let rest = || args[1..].to_vec();
     match args.first().map(String::as_str) {
         None | Some("--help" | "-h") => Command::Help,
         Some("--version" | "-V") => Command::Version,
+        Some("init") if args.len() == 2 => Command::Init(args[1].clone()),
+        Some("inspect") if args.len() == 2 => Command::Inspect(args[1].clone()),
+        Some("debug") if args.len() >= 2 => {
+            Command::Debug(args[1].clone(), args[2..].to_vec())
+        }
+        Some(other @ ("init" | "inspect" | "debug")) => {
+            Command::Unknown(format!("{other} {}", rest().join(" ")))
+        }
         Some(other) => Command::Unknown(other.to_string()),
     }
 }
@@ -32,19 +57,29 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    match parse(&args) {
+    let result = match parse(&args) {
         Command::Version => {
             println!("platodb {VERSION}");
-            ExitCode::SUCCESS
+            Ok(())
         }
         Command::Help => {
             println!("{USAGE}");
-            ExitCode::SUCCESS
+            Ok(())
         }
+        Command::Init(path) => inspect::init(&path),
+        Command::Inspect(path) => inspect::inspect(&path),
+        Command::Debug(tool, values) => debug::run(&tool, &values),
         Command::Unknown(arg) => {
-            eprintln!("platodb: unknown argument '{arg}'");
+            eprintln!("platodb: unknown argument '{}'", arg.trim_end());
             eprintln!("{USAGE}");
-            ExitCode::from(2)
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(msg) => {
+            eprintln!("platodb: {msg}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -74,5 +109,18 @@ mod tests {
             parse(&args(&["--frobnicate"])),
             Command::Unknown("--frobnicate".to_string())
         );
+    }
+
+    #[test]
+    fn file_commands() {
+        assert_eq!(
+            parse(&args(&["inspect", "new.db"])),
+            Command::Inspect("new.db".to_string())
+        );
+        assert_eq!(
+            parse(&args(&["debug", "key", "42", "'a'"])),
+            Command::Debug("key".to_string(), args(&["42", "'a'"]))
+        );
+        assert!(matches!(parse(&args(&["init"])), Command::Unknown(_)));
     }
 }
