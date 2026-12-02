@@ -46,7 +46,11 @@ done
 # sqlite3_analyzer, sqldiff, sqlite3_rsync). Ubuntu 24.04 has only 3.45.1.
 Z=sqlite-tools-linux-x64-$SQLITE.zip
 D=$(mktemp -d)
-curl -fsS -o "$D/$Z" "https://www.sqlite.org/$SQLITE_YEAR/$Z"
+# sqlite.org does not answer every cloud address (it timed out from one of
+# our VMs): then download the zip yourself and copy it to the VM first,
+# ./copy-to.sh NAME sqlite-tools-linux-x64-3540100.zip; the hash still counts.
+[ -f "$HOME/$Z" ] && cp "$HOME/$Z" "$D/$Z" ||
+  curl -fsS -o "$D/$Z" "https://www.sqlite.org/$SQLITE_YEAR/$Z"
 python3 - "$D/$Z" "$SQLITE_SHA3" <<'EOF'
 import hashlib, sys
 h = hashlib.sha3_256(open(sys.argv[1], "rb").read()).hexdigest()
