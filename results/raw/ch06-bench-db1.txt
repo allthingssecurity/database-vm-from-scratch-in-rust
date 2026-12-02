@@ -1,0 +1,20 @@
+# VM db1, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 07:53 UTC
+$ WORK=/mnt/ssd/ch06 ./bench.sh
+sqlite 3.54.1
+== platodb: 2000 commits, 5 runs
+2000 commits in 0.934 s: 2141 commits/s, 467.0 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+2000 commits in 0.869 s: 2302 commits/s, 434.4 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+2000 commits in 0.900 s: 2223 commits/s, 449.9 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+2000 commits in 0.941 s: 2126 commits/s, 470.3 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+2000 commits in 0.908 s: 2202 commits/s, 454.1 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+== SQLite WAL, synchronous=FULL, fullfsync=ON: 2000 commits, 5 runs
+2000 commits in 0.951 s: 2103 commits/s (2000 rows)
+2000 commits in 0.882 s: 2268 commits/s (2000 rows)
+2000 commits in 0.819 s: 2442 commits/s (2000 rows)
+2000 commits in 0.786 s: 2545 commits/s (2000 rows)
+2000 commits in 0.886 s: 2257 commits/s (2000 rows)

@@ -1,0 +1,34 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 07:48 UTC. Only the test summary lines and the runs they belong to.
+$ ./build.sh
+     Running unittests src/main.rs (target/debug/build/platodb-cli/d15111021997b5f5/out/platodb-d15111021997b5f5)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/format.rs (target/debug/build/platodb-cli/33e10cb1c004b462/out/format-33e10cb1c004b462)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running tests/pool.rs (target/debug/build/platodb-cli/21bea36df4248f78/out/pool-21bea36df4248f78)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests/tree.rs (target/debug/build/platodb-cli/336b600774d34b0c/out/tree-336b600774d34b0c)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.52s
+     Running tests/version.rs (target/debug/build/platodb-cli/8a2c207bc8df3abc/out/version-8a2c207bc8df3abc)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/build/platodb-format/4cb2818647e3f9ff/out/platodb_format-4cb2818647e3f9ff)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/keys.rs (target/debug/build/platodb-format/4ec86fcd90e95d04/out/keys-4ec86fcd90e95d04)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+     Running tests/never_panic.rs (target/debug/build/platodb-format/c340ee7204cb03cb/out/never_panic-c340ee7204cb03cb)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/rows.rs (target/debug/build/platodb-format/40d6536098323380/out/rows-40d6536098323380)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/build/platodb-store/f5842b8854194386/out/platodb_store-f5842b8854194386)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/crash.rs (target/debug/build/platodb-store/ad7c51db8723cf59/out/crash-ad7c51db8723cf59)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.43s
+     Running tests/damaged.rs (target/debug/build/platodb-store/ccb5cd90d2d3b63a/out/damaged-ccb5cd90d2d3b63a)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.07s
+     Running tests/model.rs (target/debug/build/platodb-store/e547b0f03916a6aa/out/model-e547b0f03916a6aa)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.87s
+     Running tests/pool.rs (target/debug/build/platodb-store/d3f6021aa28019bf/out/pool-d3f6021aa28019bf)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/3a9186249ba7b421/out/wal_bytes-3a9186249ba7b421)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
