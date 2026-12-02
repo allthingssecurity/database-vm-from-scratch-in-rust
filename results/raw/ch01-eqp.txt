@@ -1,0 +1,6 @@
+# command: sqlite3 :memory: "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined INTEGER); EXPLAIN QUERY PLAN SELECT name FROM users WHERE city = 'Pune';"; sqlite3 :memory: "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined INTEGER); CREATE INDEX users_city ON users(city); EXPLAIN QUERY PLAN SELECT name FROM users WHERE city = 'Pune';" | machine: author's Mac: macOS 27.2.1, Apple M4 Pro, /usr/bin/sqlite3 3.54.0 | date: 2026-12-02T05:37Z
+$ sqlite3 :memory: "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined INTEGER); EXPLAIN QUERY PLAN SELECT name FROM users WHERE city = 'Pune';"; sqlite3 :memory: "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined INTEGER); CREATE INDEX users_city ON users(city); EXPLAIN QUERY PLAN SELECT name FROM users WHERE city = 'Pune';"
+QUERY PLAN
+`--SCAN users
+QUERY PLAN
+`--SEARCH users USING INDEX users_city (city=?)

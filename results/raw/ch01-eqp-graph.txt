@@ -1,0 +1,11 @@
+# command: sqlite3 :memory: "CREATE TABLE follows(src INTEGER, dst INTEGER, since INTEGER, PRIMARY KEY(src, dst));  EXPLAIN QUERY PLAN WITH RECURSIVE reach(id, depth) AS (SELECT 1, 0 UNION SELECT f.dst, r.depth + 1 FROM reach r JOIN follows f ON f.src = r.id WHERE r.depth < 2) SELECT id FROM reach;"; sqlite3 :memory: "CREATE TABLE follows(src INTEGER, dst INTEGER, since INTEGER, PRIMARY KEY(src, dst));  EXPLAIN WITH RECURSIVE reach(id, depth) AS (SELECT 1, 0 UNION SELECT f.dst, r.depth + 1 FROM reach r JOIN follows f ON f.src = r.id WHERE r.depth < 2) SELECT id FROM reach;" | tail -n +3 | wc -l | machine: author's Mac: macOS 27.2.1, Apple M4 Pro, /usr/bin/sqlite3 3.54.0 | date: 2026-12-02T05:37Z
+$ sqlite3 :memory: "CREATE TABLE follows(src INTEGER, dst INTEGER, since INTEGER, PRIMARY KEY(src, dst));  EXPLAIN QUERY PLAN WITH RECURSIVE reach(id, depth) AS (SELECT 1, 0 UNION SELECT f.dst, r.depth + 1 FROM reach r JOIN follows f ON f.src = r.id WHERE r.depth < 2) SELECT id FROM reach;"; sqlite3 :memory: "CREATE TABLE follows(src INTEGER, dst INTEGER, since INTEGER, PRIMARY KEY(src, dst));  EXPLAIN WITH RECURSIVE reach(id, depth) AS (SELECT 1, 0 UNION SELECT f.dst, r.depth + 1 FROM reach r JOIN follows f ON f.src = r.id WHERE r.depth < 2) SELECT id FROM reach;" | tail -n +3 | wc -l
+QUERY PLAN
+|--CO-ROUTINE reach
+|  |--SETUP
+|  |  `--SCAN CONSTANT ROW
+|  `--RECURSIVE STEP
+|     |--SCAN r
+|     `--SEARCH f USING COVERING INDEX sqlite_autoindex_follows_1 (src=?)
+`--SCAN reach
+      48
