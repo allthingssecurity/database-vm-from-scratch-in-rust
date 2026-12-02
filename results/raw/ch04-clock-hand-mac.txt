@@ -1,0 +1,16 @@
+# Mac: macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), release build, 2026-12-02 06:37 UTC. Hit counts are deterministic (seeded workload), not timings.
+# c.db: platodb init, then platodb debug grow c.db 10000
+# Run 1: CLOCK's loaded_once only clears the frame's reference bit (the line 'self.hand = frame;' removed).
+$ platodb debug cache c.db frames=2000 lookups=200000 scans=100 once=yes
+10000 pages, 2000 frames (8000 KiB), zipf, 200000 lookups, 100 scans read once, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+lru          152668          47332    76.33%      848582
+clock        125033          74967    62.52%     1048347
+2q           157120          42880    78.56%      844130
+# Run 2: loaded_once also puts the hand on the frame (evict.rs as committed).
+$ platodb debug cache c.db frames=2000 lookups=200000 scans=100 once=yes
+10000 pages, 2000 frames (8000 KiB), zipf, 200000 lookups, 100 scans read once, seed 1
+policy  lookup hits  lookup misses  hit rate  file reads
+lru          152668          47332    76.33%      848582
+clock        151050          48950    75.53%      850202
+2q           157120          42880    78.56%      844130
