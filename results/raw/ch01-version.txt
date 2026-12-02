@@ -1,0 +1,5 @@
+# command: sqlite3 --version; sqlite3 :memory: "SELECT sqlite_version();"; sqlite3 :memory: "PRAGMA compile_options;" | grep EXPLAIN | machine: author's Mac: macOS 27.2.1, Apple M4 Pro, /usr/bin/sqlite3 3.54.0 | date: 2026-12-02T05:37Z
+$ sqlite3 --version; sqlite3 :memory: "SELECT sqlite_version();"; sqlite3 :memory: "PRAGMA compile_options;" | grep EXPLAIN
+3.54.0 2026-04-09 12:25:13 8fa8248e303219400c646a885e36dfc52eae33d83f4412e3f369b2be5373aapl (64-bit)
+3.54.0
+ENABLE_EXPLAIN_COMMENTS
