@@ -1,0 +1,5 @@
+<!doctype html><script>
+const w = new Worker("sqlite-worker.mjs", { type: "module" });
+w.onmessage = (e) => { window.result = e.data; };
+w.onerror = (e) => { window.result = { error: "worker: " + e.message }; };
+</script>
