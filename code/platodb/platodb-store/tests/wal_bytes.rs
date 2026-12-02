@@ -1,7 +1,9 @@
 //! The bytes of a WAL after one commit, pinned by a conformance vector
-//! (spec 4.8): a new database, one put, one commit, no checkpoint.
+//! (spec 4.8): a new database, one put, one commit, no checkpoint. From
+//! chapter 8 on, zeros written ahead follow the two frames.
 use platodb_format::wal::{FRAME_LEN, WAL_HEADER_LEN};
 use platodb_format::{Value, key, row};
+use platodb_store::wal::WAL_GROW;
 use platodb_store::{BTree, MemVfs, Options, Pager, Vfs, wal_path};
 use std::path::Path;
 
@@ -28,7 +30,9 @@ fn wal_bytes_match_the_conformance_vector() {
     let f = vfs.open(&wal_path(path), false).unwrap();
     let mut wal = vec![0u8; f.size().unwrap() as usize];
     f.read_at(&mut wal, 0).unwrap();
-    assert_eq!(wal.len(), WAL_HEADER_LEN + 2 * FRAME_LEN);
+    assert_eq!(wal.len(), WAL_HEADER_LEN + WAL_GROW as usize * FRAME_LEN);
+    let ahead = &wal[WAL_HEADER_LEN + 2 * FRAME_LEN..];
+    assert!(ahead.iter().all(|&b| b == 0), "zeros after the frames");
     let mut got = hex_lines(0, &wal[..32]);
     for n in 0..2 {
         let at = WAL_HEADER_LEN + n * FRAME_LEN;

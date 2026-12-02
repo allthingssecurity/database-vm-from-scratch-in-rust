@@ -34,6 +34,7 @@ pub fn run(tool: &str, args: &[String]) -> Result<(), String> {
         "commits" => crate::wal::commits(args),
         "writer" => crate::crash::writer(args),
         "crash" => crate::crash::crash(args),
+        "verify" => crate::crash::verify(args),
         "hermitage" => crate::hermitage::run(args),
         _ => Err(format!("unknown debug tool '{tool}'")),
     }

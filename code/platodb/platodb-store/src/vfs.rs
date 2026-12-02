@@ -4,7 +4,9 @@
 //! to implement on a POSIX file, a Windows file, a block of memory and,
 //! in chapter 20, the browser's OPFS. Chapter 7 adds byte-range locks,
 //! so that several connections, in one process or many, can share a
-//! database (spec 13.1.2).
+//! database (spec 13.1.2). Chapter 8 says what `sync` means: a mode
+//! chosen per database (spec 12.4), and a sync of the directory after a
+//! file is created.
 
 use std::collections::HashMap;
 use std::io;
@@ -20,9 +22,10 @@ pub trait VfsFile {
     fn write_at(&self, buf: &[u8], off: u64) -> io::Result<()>;
     fn size(&self) -> io::Result<u64>;
     fn set_size(&self, len: u64) -> io::Result<()>;
-    /// Makes what was written durable. Chapter 8 says what that means on
-    /// each platform; until then it is `File::sync_data`.
-    fn sync(&self) -> io::Result<()>;
+    /// Makes what was written durable, as far as `mode` asks (spec
+    /// 12.4). An error means nobody knows what reached the disk: the
+    /// caller MUST NOT try again and trust the answer (spec 13.1.3).
+    fn sync(&self, mode: SyncMode) -> io::Result<()>;
     /// Tries to lock `len` bytes from `start` without waiting: `Ok(true)`
     /// if this handle now holds the lock, `Ok(false)` if another handle
     /// (in this process or another) holds a lock that conflicts. Locks
@@ -48,10 +51,55 @@ pub enum Lock {
     Exclusive,
 }
 
+/// What a sync asks of the platform (spec 12.4). The names say what a
+/// commit survives; `os.rs` maps each one to a call per platform.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SyncMode {
+    /// Survives a power cut, if the device keeps its promises: fdatasync
+    /// on Linux, F_FULLFSYNC on macOS, FlushFileBuffers on Windows.
+    #[default]
+    Full,
+    /// macOS: F_BARRIERFSYNC, writes stay in order but the newest commits
+    /// may be lost at a power cut. Elsewhere the same as `Full`.
+    Barrier,
+    /// The plain fsync(2) of the platform: durable on Linux (and slower
+    /// than fdatasync), only as far as the drive's cache on macOS.
+    Fsync,
+    /// No sync at all: a commit survives the process, not the machine.
+    Off,
+}
+
+impl SyncMode {
+    pub fn parse(s: &str) -> Option<SyncMode> {
+        Some(match s {
+            "full" => SyncMode::Full,
+            "barrier" => SyncMode::Barrier,
+            "fsync" => SyncMode::Fsync,
+            "off" => SyncMode::Off,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SyncMode::Full => "full",
+            SyncMode::Barrier => "barrier",
+            SyncMode::Fsync => "fsync",
+            SyncMode::Off => "off",
+        }
+    }
+}
+
 pub trait Vfs {
     /// Opens a file; with `create`, makes a new one and fails if it
     /// exists.
     fn open(&self, path: &Path, create: bool) -> io::Result<Box<dyn VfsFile>>;
+    /// Makes the directory holding `path` durable, so that a file just
+    /// created there is still there after a power cut (spec 13.1.3).
+    fn sync_dir(&self, path: &Path, mode: SyncMode) -> io::Result<()> {
+        let _ = (path, mode);
+        Ok(())
+    }
 }
 
 /// Files that live in memory, for tests and for `:memory:` databases.
@@ -119,7 +167,7 @@ impl VfsFile for MemFile {
         Ok(())
     }
 
-    fn sync(&self) -> io::Result<()> {
+    fn sync(&self, _mode: SyncMode) -> io::Result<()> {
         Ok(())
     }
 }
@@ -138,6 +186,12 @@ pub struct Faults {
     /// `FaultVfs::crash_image` then gives what a disk could hold.
     pub crash_after: Option<u64>,
     pub ops: u64,
+    /// Fail the sync with this number (counting from 0) the way Linux
+    /// fails an fsync: the writes it covered are dropped from the disk
+    /// but stay readable, and a later sync does not bring them back
+    /// (fsyncgate, chapter 8).
+    pub fail_sync: Option<u64>,
+    pub syncs: u64,
 }
 
 /// A change to a file that no sync has made durable yet.
@@ -152,6 +206,9 @@ enum Op {
 struct Disk {
     durable: Vec<u8>,
     pending: Vec<Op>,
+    /// Created and not yet made durable by a sync of its directory: a
+    /// crash may leave no file at all.
+    new: bool,
 }
 
 fn apply(data: &mut Vec<u8>, op: &Op) {
@@ -173,6 +230,8 @@ pub struct CrashCounts {
     pub kept: u64,
     pub lost: u64,
     pub torn: u64,
+    /// Files created without a sync of their directory, gone.
+    pub files_lost: u64,
 }
 
 /// Wraps another `Vfs` and breaks it on purpose, so tests can see what
@@ -205,7 +264,8 @@ impl<V: Vfs> FaultVfs<V> {
     /// The files as a crash could leave them (the model SQLite's crash
     /// tests use): what the last sync made durable, then each later
     /// change kept, lost or, for a write, torn into a mix of new and old
-    /// 512-byte sectors, chosen by `seed`.
+    /// 512-byte sectors, chosen by `seed`. A file created since the last
+    /// sync of its directory may be missing altogether.
     pub fn crash_image(&self, seed: u64) -> (MemVfs, CrashCounts) {
         let mut r = seed;
         let mut c = CrashCounts::default();
@@ -215,6 +275,10 @@ impl<V: Vfs> FaultVfs<V> {
         paths.sort(); // the same seed gives the same image
         for path in paths {
             let d = &disks[path];
+            if d.new && splitmix(&mut r).is_multiple_of(2) {
+                c.files_lost += 1;
+                continue;
+            }
             let mut data = d.durable.clone();
             for op in &d.pending {
                 match (splitmix(&mut r) % 3, op) {
@@ -268,6 +332,7 @@ impl<V: Vfs> Vfs for FaultVfs<V> {
             let disk = Disk {
                 durable,
                 pending: Vec::new(),
+                new: create,
             };
             disks.insert(path.to_path_buf(), disk);
         }
@@ -277,6 +342,21 @@ impl<V: Vfs> Vfs for FaultVfs<V> {
             disks: self.disks.clone(),
             path: path.to_path_buf(),
         }))
+    }
+
+    fn sync_dir(&self, path: &Path, mode: SyncMode) -> io::Result<()> {
+        self.inner.sync_dir(path, mode)?;
+        if mode == SyncMode::Off {
+            return Ok(());
+        }
+        let dir = path.parent();
+        let mut disks = self.disks.lock().expect("lock");
+        for (p, d) in disks.iter_mut() {
+            if p.parent() == dir {
+                d.new = false;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -344,11 +424,26 @@ impl VfsFile for FaultFile {
         self.inner.unlock(start, len)
     }
 
-    fn sync(&self) -> io::Result<()> {
+    fn sync(&self, mode: SyncMode) -> io::Result<()> {
         self.op()?;
-        self.inner.sync()?;
+        let failed = {
+            let mut f = self.faults.lock().expect("lock");
+            f.syncs += 1;
+            f.fail_sync == Some(f.syncs - 1)
+        };
         let mut disks = self.disks.lock().expect("lock");
         let disk = disks.get_mut(&self.path).expect("opened");
+        if failed {
+            // Linux after a failed writeback: the pages are marked clean,
+            // so the data stays readable from the cache but no later
+            // fsync will write it (LWN, "PostgreSQL's fsync() surprise").
+            disk.pending.clear();
+            return Err(io::Error::other("injected sync failure"));
+        }
+        self.inner.sync(mode)?;
+        if mode == SyncMode::Off {
+            return Ok(());
+        }
         for op in std::mem::take(&mut disk.pending) {
             apply(&mut disk.durable, &op);
         }

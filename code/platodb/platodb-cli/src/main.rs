@@ -3,7 +3,8 @@
 //! checksums; chapter 4 adds the pager and buffer pool tools; chapter 5
 //! adds `kv` and the B+tree tools; chapter 6 adds `check`, `wal`,
 //! `checkpoint` and the crash loop; chapter 7 adds `session` and the
-//! Hermitage tests. Later chapters add `asm`, `run`, `sql` and `serve`.
+//! Hermitage tests; chapter 8 adds `debug verify` and the sync modes
+//! (PLATODB_SYNC). Later chapters add `asm`, `run`, `sql` and `serve`.
 #![forbid(unsafe_code)]
 
 mod crash;
@@ -51,9 +52,12 @@ usage: platodb [--version | --help]
        platodb debug tree FILE [show=LEVELS]  the tree's shape
        platodb debug check FILE        the same as platodb check
        platodb debug commits FILE N [seed=S]  N one-put commits, timed
-       platodb debug writer FILE [seed=S from=I]  commit until killed
+       platodb debug writer FILE [seed=S from=I step=yes]
+                                       commit until killed
        platodb debug crash FILE [kills=N seed=S max_ms=M verbose=yes]
                                        kill the writer N times, check
+       platodb debug verify FILE [seed=S min=N max=M]
+                                       the writer's file against its model
        platodb debug hermitage DIR [sqlite=PATH only=TEST]
                                        isolation tests, two processes";
 

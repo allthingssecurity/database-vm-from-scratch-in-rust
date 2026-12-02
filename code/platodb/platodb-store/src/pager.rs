@@ -6,12 +6,17 @@
 //! transaction sees a snapshot, the WAL up to a mark; a write
 //! transaction holds the one writer lock. Both begin by themselves at the
 //! first read or write, and end with `commit` or `rollback` (spec 12.1).
+//!
+//! Chapter 8: syncs follow the database's sync mode (spec 12.4); a new
+//! file's directory is synced; a failed sync stops the pager for good;
+//! and the first write after opening makes what recovery found durable
+//! again before anything is built on it (spec 13.1.3).
 
 use crate::evict::Policy;
 use crate::lock::{self, GATE, WRITER, mark_byte};
 use crate::pool::{BufferPool, PageBuf, PageIo, PageMut, PageRef, Stats};
-use crate::vfs::{Lock, Vfs, VfsFile};
-use crate::wal::{Recovery, Wal, WalStats};
+use crate::vfs::{Lock, SyncMode, Vfs, VfsFile};
+use crate::wal::{Recovery, Wal, WalStats, sync};
 use crate::{StoreError, page_offset};
 use platodb_format::header::{Access, Header};
 use platodb_format::page::{PAGE_HEADER_LEN, PageHeader, PageType};
@@ -41,6 +46,8 @@ pub struct Options {
     /// `StoreError::Busy` (spec 12.5). Zero, SQLite's default, means one
     /// try.
     pub busy_timeout: Duration,
+    /// What a sync asks of the platform (spec 12.4).
+    pub sync: SyncMode,
 }
 
 impl Options {
@@ -64,6 +71,7 @@ impl Default for Options {
             trace_txn: false,
             checkpoint_frames: 1000,
             busy_timeout: Duration::ZERO,
+            sync: SyncMode::Full,
         }
     }
 }
@@ -110,6 +118,10 @@ pub struct Pager {
     stale: Cell<bool>,
     busy_timeout: Duration,
     trace_txn: bool,
+    sync: SyncMode,
+    /// Opened, and nothing written yet: the first write transaction
+    /// makes the recovered state durable again first (`renew`).
+    renew: Cell<bool>,
 }
 
 /// Page numbers a free-list trunk page holds (spec 4.6).
@@ -123,17 +135,23 @@ pub fn wal_path(db: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// Opens the WAL if it exists; a writable database gets a new, empty one.
+/// Opens the WAL if it exists; a writable database gets a new, empty one,
+/// and its directory is synced so that the new name survives a power cut
+/// with the frames that will be synced into it (spec 13.1.3).
 fn open_wal(
     vfs: &dyn Vfs,
     db: &Path,
     create: bool,
+    mode: SyncMode,
 ) -> Result<Option<Box<dyn VfsFile>>, StoreError> {
     let path = wal_path(db);
     match vfs.open(&path, false) {
         Ok(f) => Ok(Some(f)),
         Err(e) if e.kind() == io::ErrorKind::NotFound && create => {
-            Ok(Some(vfs.open(&path, true)?))
+            let f = vfs.open(&path, true)?;
+            vfs.sync_dir(&path, mode)
+                .map_err(|e| StoreError::Sync("directory", e))?;
+            Ok(Some(f))
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.into()),
@@ -170,12 +188,15 @@ impl Pager {
         let file = vfs.open(path, true)?;
         let header = Header::new();
         file.write_at(&header.encode(), 0)?;
-        file.sync()?;
-        let wal = open_wal(vfs, path, true)?;
+        sync(&*file, opts.sync, "database file")?;
+        // open_wal syncs the directory, for both new names.
+        let wal = open_wal(vfs, path, true, opts.sync)?;
         if let Some(w) = &wal {
             w.set_size(0)?;
         }
-        Pager::with(file, wal, header, Access::ReadWrite, opts)
+        let p = Pager::with(file, wal, header, Access::ReadWrite, opts)?;
+        p.renew.set(false); // nothing recovered, nothing to renew
+        Ok(p)
     }
 
     /// Opens an existing file: scans its WAL and rebuilds the index
@@ -190,7 +211,7 @@ impl Pager {
         let mut page0 = vec![0u8; PAGE_SIZE.min(size as usize)];
         file.read_at(&mut page0, 0)?;
         let (header, access) = Header::decode(&page0)?;
-        let wal = open_wal(vfs, path, access == Access::ReadWrite)?;
+        let wal = open_wal(vfs, path, access == Access::ReadWrite, opts.sync)?;
         Pager::with(file, wal, header, access, opts)
     }
 
@@ -206,10 +227,11 @@ impl Pager {
         // 4.7): no checkpoint may restart the WAL in the middle of it.
         let wait = o.busy_timeout.max(GATE_WAIT);
         lock::take(&*db, GATE, Lock::Shared, wait, "the gate")?;
-        let opened = Wal::open(wal, seed, o.trace_wal).and_then(|(w, r)| {
-            let h = read_header(&*db, &w, w.committed())?;
-            Ok((w, r, h))
-        });
+        let opened =
+            Wal::open(wal, seed, o.trace_wal, o.sync).and_then(|(w, r)| {
+                let h = read_header(&*db, &w, w.committed())?;
+                Ok((w, r, h))
+            });
         db.unlock(GATE, 1)?;
         let (wal, recovery, header) = opened?;
         let db_size = db.size()?;
@@ -247,7 +269,14 @@ impl Pager {
             stale: Cell::new(false),
             busy_timeout: o.busy_timeout,
             trace_txn: o.trace_txn,
+            sync: o.sync,
+            renew: Cell::new(true),
         })
+    }
+
+    /// What a sync asks of the platform for this database (spec 12.4).
+    pub fn sync_mode(&self) -> SyncMode {
+        self.sync
     }
 
     /// What the scan of the WAL found when the database was opened.
@@ -560,10 +589,35 @@ impl Pager {
             });
             return Err(StoreError::Snapshot);
         }
+        if self.renew.replace(false)
+            && let Err(e) = self.renew_durable()
+        {
+            self.broken.set(true);
+            self.db.unlock(WRITER, 1)?;
+            return Err(e);
+        }
         self.mark.set(self.wal.borrow().committed());
         self.txn.set(Txn::Write);
         self.trace(|| format!("begin write at {} wal frames", self.mark.get()));
         Ok(())
+    }
+
+    /// The first write after opening a database, before anything is built
+    /// on what recovery found (spec 13.1.3). A sync that failed in an
+    /// earlier life of this file may have left frames that every reader
+    /// sees in the operating system's cache but that never reached the
+    /// disk, and no later sync will write them (fsyncgate). So the
+    /// committed frames are copied into the database file again and it is
+    /// synced, and the WAL starts over with a new header that is synced:
+    /// whatever the cache held is now durable or no longer needed.
+    fn renew_durable(&self) -> Result<(), StoreError> {
+        // Our own read mark (a read that becomes a write) must not hold
+        // back our own checkpoint (on Windows our own lock conflicts).
+        if let Some(m) = self.held_mark.take() {
+            self.db.unlock(mark_byte(m), 1)?;
+        }
+        self.trace(|| "renew: checkpoint and a new wal header".to_string());
+        self.checkpoint_locked(false, true).map(|_| ())
     }
 
     /// With the writer lock held, nobody else can commit: read the WAL
@@ -649,7 +703,7 @@ impl Pager {
             // The commit is durable already; a checkpoint that finds the
             // gate busy simply runs after a later commit.
             if frames >= self.checkpoint_frames {
-                match self.checkpoint_locked(false) {
+                match self.checkpoint_locked(false, false) {
                     Ok(_) | Err(StoreError::Busy { .. }) => {}
                     Err(e) => result = Err(e),
                 }
@@ -716,8 +770,11 @@ impl Pager {
         if self.txn.get() != Txn::None {
             return Err(StoreError::InTransaction);
         }
+        // A broken pager must not copy frames a failed sync may have
+        // lost from the disk (chapter 8).
+        self.usable()?;
         self.write_txn()?;
-        let done = self.checkpoint_locked(false);
+        let done = self.checkpoint_locked(false, false);
         self.end()?;
         done
     }
@@ -728,7 +785,12 @@ impl Pager {
     /// take marks at the end of the WAL, past what is copied); then, if
     /// all is copied, look again under the gate and restart the WAL only
     /// if no reader holds a mark at all.
-    fn checkpoint_locked(&mut self, truncate: bool) -> Result<u32, StoreError> {
+    /// `renew` starts a new generation even when the WAL holds no frame.
+    fn checkpoint_locked(
+        &self,
+        truncate: bool,
+        renew: bool,
+    ) -> Result<u32, StoreError> {
         let committed = self.wal.borrow().committed();
         let oldest = self.oldest_reader(committed)?;
         let limit = oldest.unwrap_or(committed);
@@ -749,7 +811,7 @@ impl Pager {
         lock::take(&*self.db, GATE, Lock::Exclusive, wait, "the gate")?;
         let done =
             lock::oldest_mark(&*self.db, committed).and_then(|m| match m {
-                None => self.wal.borrow_mut().restart(truncate),
+                None => self.wal.borrow_mut().restart(truncate, renew),
                 Some(m) => {
                     self.trace(|| {
                         format!("wal not restarted: a reader at frame {m}")
@@ -787,7 +849,7 @@ impl Pager {
                 Err(StoreError::Busy { .. }) => return Ok(()),
                 Err(e) => return Err(e),
             }
-            let done = self.checkpoint_locked(true);
+            let done = self.checkpoint_locked(true, false);
             self.end()?;
             done?;
         }

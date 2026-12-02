@@ -11,9 +11,15 @@
 //! committed or restarted the WAL; a checkpoint copies only the frames
 //! every reader's snapshot already includes (`backfill`), and the WAL
 //! starts over only when no reader uses it (`restart`).
+//!
+//! Chapter 8: every sync goes through the database's sync mode, a sync
+//! that fails is reported as `StoreError::Sync` and never tried again,
+//! and the file grows in steps of zeros written ahead of the frames
+//! (`WAL_GROW`), so that a commit's sync finds blocks the file system
+//! already maps and has no metadata to make durable.
 
 use crate::StoreError;
-use crate::vfs::VfsFile;
+use crate::vfs::{SyncMode, VfsFile};
 use platodb_format::header::Header;
 use platodb_format::page;
 use platodb_format::wal::{
@@ -43,6 +49,8 @@ pub enum Stop {
     Crc(u32),
     /// The page inside the frame fails its own checks.
     Page(u32),
+    /// The frame header is all zeros: space written ahead (chapter 8).
+    Empty(u32),
 }
 
 impl std::fmt::Display for Stop {
@@ -56,6 +64,7 @@ impl std::fmt::Display for Stop {
             Stop::Number(n) => write!(f, "frame {n} has the wrong number"),
             Stop::Crc(n) => write!(f, "frame {n} fails the crc chain"),
             Stop::Page(n) => write!(f, "frame {n} holds a damaged page"),
+            Stop::Empty(n) => write!(f, "frame {n} is empty"),
         }
     }
 }
@@ -83,7 +92,16 @@ pub struct WalStats {
     pub copied: u64,
     pub refreshes: u64,
     pub rescans: u64,
+    /// Times the file grew by `WAL_GROW` frames of zeros.
+    pub grown: u64,
 }
+
+/// The WAL grows by this many frames of zeros at a time (about 1 MiB),
+/// written for real, not just reserved: a sync over blocks the file
+/// already holds commits no file system metadata. On ext4 that saves a
+/// journal commit per commit (chapter 8; PostgreSQL's `wal_init_zero`
+/// fills new WAL segments with zeros for the same reason).
+pub const WAL_GROW: u32 = 256;
 
 pub struct Wal {
     file: Option<Box<dyn VfsFile>>,
@@ -112,6 +130,9 @@ pub struct Wal {
     rechain_from: Option<u32>,
     stats: WalStats,
     trace: bool,
+    sync: SyncMode,
+    /// Bytes of the file known to be written (frames or zeros).
+    written: u64,
 }
 
 /// The next salt: SplitMix64, so a restart never repeats the previous
@@ -130,6 +151,7 @@ impl Wal {
         file: Option<Box<dyn VfsFile>>,
         seed: u64,
         trace: bool,
+        sync: SyncMode,
     ) -> Result<(Wal, Recovery), StoreError> {
         let mut wal = Wal {
             file,
@@ -149,6 +171,8 @@ impl Wal {
             rechain_from: None,
             stats: WalStats::default(),
             trace,
+            sync,
+            written: 0,
         };
         let r = wal.scan()?;
         if wal.trace {
@@ -182,6 +206,7 @@ impl Wal {
             return Ok(r);
         };
         let size = file.size()?;
+        self.written = size;
         if size < WAL_HEADER_LEN as u64 {
             self.reset = size > 0;
             return Ok(r);
@@ -223,6 +248,9 @@ impl Wal {
                 break Stop::Short(n);
             }
             file.read_at(&mut buf, off)?;
+            if buf[..FRAME_HEADER_LEN].iter().all(|&b| b == 0) {
+                break Stop::Empty(n);
+            }
             let fh = FrameHeader::decode(&buf)?;
             let page = &buf[FRAME_HEADER_LEN..];
             if fh.salt != self.hdr.salt {
@@ -382,7 +410,11 @@ impl Wal {
             file.set_size(0)?;
         }
         file.write_at(&self.hdr.encode(), 0)?;
-        file.sync()?;
+        sync(file, self.sync, "WAL")?;
+        if self.reset {
+            self.written = 0;
+        }
+        self.written = self.written.max(WAL_HEADER_LEN as u64);
         self.stats.syncs += 1;
         self.live = true;
         self.reset = false;
@@ -433,6 +465,7 @@ impl Wal {
         };
         let mut buf = vec![0u8; FRAME_LEN];
         let crc = fh.encode(prev, page, &mut buf);
+        self.grow(n)?;
         // One write per frame: header and page reach the file together.
         self.file()?.write_at(&buf, frame_offset(n))?;
         self.crcs.push(crc);
@@ -446,6 +479,27 @@ impl Wal {
                 String::new()
             };
             eprintln!("wal: frame {n}: page {pgno}{c}");
+        }
+        Ok(())
+    }
+
+    /// Before frame `n` is written past the end of what the file holds:
+    /// write `WAL_GROW` frames of zeros there first. The next sync makes
+    /// the new size and blocks durable once, and the frames that follow
+    /// are written over blocks that are already there (spec 4.8.2).
+    fn grow(&mut self, n: u32) -> Result<(), StoreError> {
+        let end = frame_offset(n) + FRAME_LEN as u64;
+        if end <= self.written {
+            return Ok(());
+        }
+        let to = frame_offset(n + WAL_GROW);
+        let from = self.written.max(frame_offset(n));
+        let zeros = vec![0u8; (to - from) as usize];
+        self.file()?.write_at(&zeros, from)?;
+        self.written = to;
+        self.stats.grown += 1;
+        if self.trace {
+            eprintln!("wal: grown to {} frames of zeros", n + WAL_GROW);
         }
         Ok(())
     }
@@ -494,7 +548,7 @@ impl Wal {
         self.start()?;
         self.rechain()?;
         self.append(pgno, page, db_pages)?;
-        self.file()?.sync()?;
+        sync(self.file()?, self.sync, "WAL")?;
         self.stats.syncs += 1;
         self.stats.commits += 1;
         self.committed = self.frames;
@@ -557,7 +611,7 @@ impl Wal {
             db.set_size(len)?;
         }
         // The database must hold every page before the WAL forgets them.
-        db.sync()?;
+        sync(db, self.sync, "database file")?;
         let copied = newest.len() as u32;
         self.backfilled = limit;
         self.stats.syncs += 1;
@@ -578,13 +632,18 @@ impl Wal {
     /// WAL: the caller holds the writer lock and the gate, and has looked
     /// for read marks. The new header is written and synced at once, so
     /// a reader that begins next sees an empty WAL. With `truncate`, the
-    /// file is cut to the header.
-    pub fn restart(&mut self, truncate: bool) -> Result<(), StoreError> {
+    /// file is cut to the header. With `renew`, a new header is written
+    /// even if the WAL holds no frame (chapter 8: after an open).
+    pub fn restart(
+        &mut self,
+        truncate: bool,
+        renew: bool,
+    ) -> Result<(), StoreError> {
         assert_eq!(self.backfilled, self.committed, "restart before backfill");
         if self.file.is_none() {
             return Ok(());
         }
-        if self.committed > 0 {
+        if self.committed > 0 || (renew && self.live) {
             self.hdr = WalHeader {
                 seq: self.hdr.seq.wrapping_add(1),
                 salt: next_salt(self.hdr.salt),
@@ -601,9 +660,20 @@ impl Wal {
         self.start()?;
         if truncate {
             self.file()?.set_size(WAL_HEADER_LEN as u64)?;
+            self.written = WAL_HEADER_LEN as u64;
         }
         Ok(())
     }
+}
+
+/// One sync, in the database's mode. Its error is `StoreError::Sync`, so
+/// that nobody mistakes it for a write that could simply be tried again.
+pub(crate) fn sync(
+    file: &dyn VfsFile,
+    mode: SyncMode,
+    what: &'static str,
+) -> Result<(), StoreError> {
+    file.sync(mode).map_err(|e| StoreError::Sync(what, e))
 }
 
 /// The checks a page inside a frame must pass: its own CRC32C, or for
@@ -633,7 +703,7 @@ mod tests {
             Ok(f) => f,
             Err(_) => vfs.open(Path::new("w"), true).unwrap(),
         };
-        Wal::open(Some(f), 1, false).unwrap()
+        Wal::open(Some(f), 1, false, SyncMode::Full).unwrap()
     }
 
     #[test]
@@ -660,7 +730,7 @@ mod tests {
         assert_eq!((w.frames(), w.stats().overwritten), (3, 1));
         assert_eq!(w.stats().rechained, 2); // frames 0 and 1
         let (w2, r) = wal(&vfs);
-        assert_eq!((r.committed, r.stop.clone()), (3, Stop::End));
+        assert_eq!((r.committed, r.stop.clone()), (3, Stop::Empty(3)));
         let mut buf = vec![0u8; PAGE_SIZE];
         w2.read(w2.find(3, 3).unwrap(), &mut buf).unwrap();
         assert_eq!(buf[100], 2);

@@ -149,6 +149,7 @@ fn crashes_lose_nothing_that_was_committed() {
                 Stop::Number(_) => "wrong frame number",
                 Stop::Crc(_) => "crc chain broken",
                 Stop::Page(_) => "damaged page",
+                Stop::Empty(_) => "empty frame",
             };
             *stops.entry(stop).or_default() += 1;
             let got = contents(&pager)
