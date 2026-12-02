@@ -1,0 +1,8 @@
+# Mac, 2026-12-02 09:15 UTC: deleting the chapter 8 VM
+$ ./down.sh db3
+Deleted [https://www.googleapis.com/compute/v1/projects/my-project/zones/us-central1-a/instances/db3].
+Listed 0 items.
+$ gcloud compute instances list
+Listed 0 items.
+$ gcloud compute disks list
+Listed 0 items.

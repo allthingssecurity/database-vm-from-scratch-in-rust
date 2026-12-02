@@ -1,0 +1,12 @@
+# VM db3, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 08:47 UTC
+sqlite 3.54.1
+file system: ext4   rw,relatime on nvme0n1
+== platodb (platodb 0.1.0): 2000 commits, sync mode full
+2000 commits in 1.822 s: 1098 commits/s, 911.0 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+  ext4 journal commits: 958
+  fdatasync: 2008 calls; median 387 us in the first half, 143 us in the second
+== SQLite WAL, synchronous=FULL: 2000 commits
+  ext4 journal commits: 871
+  fdatasync: 2010 calls; median 413 us in the first half, 135 us in the second
+  rows: 2000

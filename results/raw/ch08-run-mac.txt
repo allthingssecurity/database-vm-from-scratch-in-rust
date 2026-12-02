@@ -1,0 +1,38 @@
+# macOS 27.2.1, Apple M4 Pro, internal SSD, APFS, rustc 1.100.1 (20ddd0171 2026-11-25) (the toolchain code/platodb pins), 2026-12-02 09:08 UTC. Timings: this machine only.
+$ ./run.sh
+== the sync tests
+..20 crashes: the unsynced name lost 10 times, kept 10
+.sync failed in the WAL (commit)             273
+sync failed in the database file (commit)    27
+300 rounds: the failed commit visible after reopening 290, not visible 10; 3196 later commits, none lost in a crash
+.
+== the first write after opening
+created t.db: 1 page of 4096 bytes
+inserted
+wal: recovery: 0 valid frames, 0 commits, keeping 0 frames; stopped: end of file
+txn: renew: checkpoint and a new wal header
+wal: header seq 2 salt b18a02f46d8d86c3, synced
+txn: begin write at 0 wal frames
+inserted
+wal: grown to 256 frames of zeros
+wal: frame 0: page 1 commit (2 pages)
+wal: sync: 1 frames committed
+txn: commit, 1 wal frames
+txn: end
+txn: begin write at 1 wal frames
+wal: checkpoint: 1 pages copied, frames up to 1 of 1, database synced
+wal: header seq 3 salt e28195ddd9ee4956, synced
+txn: end
+== 300 commits in each sync mode
+300 commits in 0.937 s: 320 commits/s, sync mode full
+per commit: median 3015 us, p99 4074 us, max 6071 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.076 s: 3943 commits/s, sync mode barrier
+per commit: median 196 us, p99 552 us, max 625 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.013 s: 23570 commits/s, sync mode fsync
+per commit: median 40 us, p99 75 us, max 303 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.005 s: 56510 commits/s, sync mode off
+per commit: median 16 us, p99 45 us, max 90 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times

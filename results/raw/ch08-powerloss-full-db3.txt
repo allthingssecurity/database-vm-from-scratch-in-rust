@@ -1,0 +1,15 @@
+# VM db3, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 08:59 UTC
+== record: ext4 on dm-log-writes, 300 commits, sync mode full
+created /mnt/pl/p.db: 1 page of 4096 bytes
+== the log
+entries: 1937
+flushes: 356, FUA writes: 49
+marks: 302 (mkfs, init, c1 to c300)
+points to replay: 855
+== replay
+== results
+points replayed: 855
+  before the database was created: 7
+  ok, last reported commit: 502
+  ok, also the commit in flight: 346
+  failed: 0

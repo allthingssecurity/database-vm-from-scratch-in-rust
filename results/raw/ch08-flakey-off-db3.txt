@@ -1,0 +1,15 @@
+# VM db3, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 09:10 UTC
+== 20 power cuts, sync mode off
+1 107 ms: reported 571, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 571 reported
+2 171 ms: reported 861, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 861 reported
+3 206 ms: reported 1011, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1011 reported
+4 323 ms: reported 1522, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1522 reported
+5 379 ms: reported 1752, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1752 reported
+...
+== results
+rounds: 20, last commit reported: 810
+  ok, every reported commit on disk, contents equal to the model: 0
+  failed: 20
+1 107 ms: reported 571, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 571 reported
+2 171 ms: reported 861, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 861 reported
+3 206 ms: reported 1011, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1011 reported
