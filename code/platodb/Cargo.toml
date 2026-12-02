@@ -1,0 +1,11 @@
+# platodb, a database virtual machine written from scratch in Rust.
+# One workspace for the whole book; each chapter adds the crates it needs.
+[workspace]
+resolver = "3"
+members = ["platodb-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"

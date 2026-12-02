@@ -1,6 +1,6 @@
 #!/bin/sh
-# Install swap, Ubuntu's Rust toolchain, PostgreSQL 18, SQLite and the
-# storage lab tools (fio, nvme-cli, perf) on a lab VM.
+# Install swap, Rust (rustup) and wasmtime, PostgreSQL 19, SQLite 3.54.1
+# and the storage lab tools (fio, nvme-cli, perf) on a lab VM.
 # Usage: ./setup-vm.sh NAME
 cd "$(dirname "$0")"
 NAME=${1:?usage: setup-vm.sh NAME}
