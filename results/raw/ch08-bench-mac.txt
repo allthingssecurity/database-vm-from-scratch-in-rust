@@ -1,0 +1,90 @@
+# Mac (the author's): macOS 27.2.1, Apple M4 Pro, internal SSD, APFS, rustc 1.100.1 (20ddd0171 2026-11-25) (the toolchain code/platodb pins), 2026-12-02 08:56 UTC. Timings: this machine only. SQLite: the 3.54.1 shell built from the amalgamation (research/notes-ch03.md), given as SQLITE3.
+$ SQLITE3=.../sqlite3 ./bench.sh
+sqlite 3.54.1
+== platodb, sync mode full: 2000 commits, 5 runs
+2000 commits in 6.395 s: 313 commits/s, sync mode full
+per commit: median 3018 us, p99 4969 us, max 12075 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 7.383 s: 271 commits/s, sync mode full
+per commit: median 3939 us, p99 4918 us, max 12909 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 7.059 s: 283 commits/s, sync mode full
+per commit: median 3152 us, p99 5078 us, max 12075 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 7.397 s: 270 commits/s, sync mode full
+per commit: median 3945 us, p99 4878 us, max 12992 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 7.082 s: 282 commits/s, sync mode full
+per commit: median 3850 us, p99 4932 us, max 12988 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+== platodb, sync mode barrier: 2000 commits, 5 runs
+2000 commits in 0.327 s: 6109 commits/s, sync mode barrier
+per commit: median 151 us, p99 389 us, max 733 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.400 s: 5002 commits/s, sync mode barrier
+per commit: median 198 us, p99 264 us, max 791 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.396 s: 5048 commits/s, sync mode barrier
+per commit: median 195 us, p99 273 us, max 831 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.400 s: 4998 commits/s, sync mode barrier
+per commit: median 197 us, p99 263 us, max 779 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.390 s: 5123 commits/s, sync mode barrier
+per commit: median 191 us, p99 259 us, max 757 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+== platodb, sync mode fsync: 2000 commits, 5 runs
+2000 commits in 0.072 s: 27723 commits/s, sync mode fsync
+per commit: median 34 us, p99 66 us, max 664 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.073 s: 27489 commits/s, sync mode fsync
+per commit: median 34 us, p99 66 us, max 261 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.072 s: 27781 commits/s, sync mode fsync
+per commit: median 34 us, p99 66 us, max 262 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.071 s: 28305 commits/s, sync mode fsync
+per commit: median 33 us, p99 65 us, max 265 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.072 s: 27922 commits/s, sync mode fsync
+per commit: median 34 us, p99 66 us, max 255 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+== platodb, sync mode off: 2000 commits, 5 runs
+2000 commits in 0.034 s: 58171 commits/s, sync mode off
+per commit: median 16 us, p99 46 us, max 175 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.034 s: 58201 commits/s, sync mode off
+per commit: median 16 us, p99 46 us, max 176 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.034 s: 58400 commits/s, sync mode off
+per commit: median 16 us, p99 45 us, max 186 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.034 s: 58712 commits/s, sync mode off
+per commit: median 16 us, p99 46 us, max 174 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.033 s: 59804 commits/s, sync mode off
+per commit: median 15 us, p99 46 us, max 165 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+== SQLite WAL, synchronous=FULL, fullfsync=ON: 2000 commits, 5 runs
+2000 commits in 7.716 s: 259 commits/s, 3858 us each
+2000 commits in 7.583 s: 264 commits/s, 3792 us each
+2000 commits in 7.767 s: 257 commits/s, 3884 us each
+2000 commits in 7.582 s: 264 commits/s, 3791 us each
+2000 commits in 7.752 s: 258 commits/s, 3876 us each
+== SQLite WAL, synchronous=FULL, fullfsync=OFF: 2000 commits, 5 runs
+2000 commits in 0.117 s: 17094 commits/s, 58 us each
+2000 commits in 0.125 s: 16000 commits/s, 62 us each
+2000 commits in 0.120 s: 16667 commits/s, 60 us each
+2000 commits in 0.118 s: 16949 commits/s, 59 us each
+2000 commits in 0.110 s: 18182 commits/s, 55 us each
+== summary
+platodb full                      282 commits/s (270 to 313)
+  per commit, median of medians   3850 us
+platodb barrier                  5048 commits/s (4998 to 6109)
+  per commit, median of medians    195 us
+platodb fsync                   27781 commits/s (27489 to 28305)
+  per commit, median of medians     34 us
+platodb off                     58400 commits/s (58171 to 59804)
+  per commit, median of medians     16 us
+sqlite fullfsync=ON               259 commits/s (257 to 263)
+sqlite fullfsync=OFF            16949 commits/s (16000 to 18181)

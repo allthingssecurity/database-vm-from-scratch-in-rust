@@ -1,0 +1,12 @@
+# VM db3, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 09:07 UTC
+disk nvme0n1 (259,0): write cache write back, fua 1
+write + fdatasync           10060 writes/s  median write     5 us  sync    90 us  journal commits 0
+                         requests: 9999 FF, 9999 W
+write + fsync                7943 writes/s  median write     5 us  sync    92 us  journal commits 1249
+                         requests: 9999 FF, 11249 W, 1249 WF
+O_DSYNC                      9533 writes/s  median write    95 us  sync     0 us  journal commits 0
+                         requests: 10000 FF, 10001 W
+O_DIRECT + fdatasync        10846 writes/s  median write    69 us  sync    19 us  journal commits 1
+                         requests: 10000 FF, 10008 W, 1 WF
+O_DIRECT|O_DSYNC            13755 writes/s  median write    70 us  sync     0 us  journal commits 0
+                         requests: 10000 WF

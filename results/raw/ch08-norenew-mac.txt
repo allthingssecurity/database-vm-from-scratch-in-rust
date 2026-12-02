@@ -1,0 +1,20 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 08:52 UTC; throwaway build: renew_durable() never called
+$ cargo test -q -p platodb-store --test sync after_a_failed -- --nocapture
+running 1 test
+thread 'after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost' (1142367) panicked at platodb-store/tests/sync.rs:237:9:
+round 3: a reported commit was lost
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost --- FAILED
+failures:
+failures:
+    after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.07s
+error: test failed, to rerun pass `-p platodb-store --test sync`
+
+# the same, counting the rounds that lose a commit instead of stopping at the first
+sync failed in the LOST: a reported commit    74
+sync failed in the WAL (commit)             273
+sync failed in the database file (commit)    27
+300 rounds: the failed commit visible after reopening 290, not visible 10; 3196 later commits, none lost in a crash
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 4.97s
+# note: in this throwaway the test's last line ('none lost in a crash') is its fixed text; the LOST line is the count of rounds that lost a reported commit (74 of 300)

@@ -1,0 +1,12 @@
+# VM db3, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 09:10 UTC
+== 50 power cuts, sync mode full
+1 107 ms: reported 138, on disk 152, ok
+2 171 ms: reported 350, on disk 363, ok
+3 206 ms: reported 598, on disk 615, ok
+4 323 ms: reported 958, on disk 972, ok
+5 379 ms: reported 1398, on disk 1413, ok
+...
+== results
+rounds: 50, last commit reported: 12692
+  ok, every reported commit on disk, contents equal to the model: 50
+  failed: 0

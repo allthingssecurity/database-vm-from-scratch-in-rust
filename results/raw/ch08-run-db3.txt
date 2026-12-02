@@ -1,0 +1,37 @@
+# VM db3, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 09:13 UTC
+== the sync tests
+..20 crashes: the unsynced name lost 10 times, kept 10
+.sync failed in the WAL (commit)             273
+sync failed in the database file (commit)    27
+300 rounds: the failed commit visible after reopening 290, not visible 10; 3196 later commits, none lost in a crash
+.
+== the first write after opening
+created t.db: 1 page of 4096 bytes
+inserted
+wal: recovery: 0 valid frames, 0 commits, keeping 0 frames; stopped: end of file
+txn: renew: checkpoint and a new wal header
+wal: header seq 2 salt b18a02f46d8d86c3, synced
+txn: begin write at 0 wal frames
+inserted
+wal: grown to 256 frames of zeros
+wal: frame 0: page 1 commit (2 pages)
+wal: sync: 1 frames committed
+txn: commit, 1 wal frames
+txn: end
+txn: begin write at 1 wal frames
+wal: checkpoint: 1 pages copied, frames up to 1 of 1, database synced
+wal: header seq 3 salt e28195ddd9ee4956, synced
+txn: end
+== 300 commits in each sync mode
+300 commits in 0.041 s: 7313 commits/s, sync mode full
+per commit: median 125 us, p99 201 us, max 2189 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.043 s: 7058 commits/s, sync mode barrier
+per commit: median 125 us, p99 228 us, max 2179 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.108 s: 2766 commits/s, sync mode fsync
+per commit: median 322 us, p99 2077 us, max 2242 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.008 s: 39175 commits/s, sync mode off
+per commit: median 20 us, p99 60 us, max 1117 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times

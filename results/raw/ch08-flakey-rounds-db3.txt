@@ -1,0 +1,73 @@
+# VM db3, n2-standard-2, kernel 7.0.0-1018-gcp, 2026-12-02 09:14 UTC
+== flakey-full/rounds.txt
+1 107 ms: reported 138, on disk 152, ok
+2 171 ms: reported 350, on disk 363, ok
+3 206 ms: reported 598, on disk 615, ok
+4 323 ms: reported 958, on disk 972, ok
+5 379 ms: reported 1398, on disk 1413, ok
+6 286 ms: reported 1722, on disk 1735, ok
+7 389 ms: reported 2172, on disk 2178, ok
+8 47 ms: reported 2230, on disk 2244, ok
+9 392 ms: reported 2691, on disk 2703, ok
+10 53 ms: reported 2749, on disk 2761, ok
+11 398 ms: reported 3191, on disk 3203, ok
+12 397 ms: reported 3635, on disk 3650, ok
+13 169 ms: reported 3819, on disk 3826, ok
+14 162 ms: reported 3990, on disk 4003, ok
+15 212 ms: reported 4232, on disk 4246, ok
+16 214 ms: reported 4487, on disk 4501, ok
+17 183 ms: reported 4700, on disk 4713, ok
+18 177 ms: reported 4903, on disk 4917, ok
+19 83 ms: reported 5002, on disk 5010, ok
+20 158 ms: reported 5194, on disk 5206, ok
+21 187 ms: reported 5419, on disk 5429, ok
+22 93 ms: reported 5529, on disk 5545, ok
+23 346 ms: reported 5928, on disk 5939, ok
+24 253 ms: reported 6223, on disk 6230, ok
+25 167 ms: reported 6431, on disk 6445, ok
+26 127 ms: reported 6585, on disk 6593, ok
+27 94 ms: reported 6691, on disk 6704, ok
+28 329 ms: reported 7068, on disk 7078, ok
+29 379 ms: reported 7497, on disk 7514, ok
+30 147 ms: reported 7669, on disk 7683, ok
+31 344 ms: reported 8062, on disk 8078, ok
+32 149 ms: reported 8240, on disk 8284, ok
+33 224 ms: reported 8532, on disk 8543, ok
+34 284 ms: reported 8832, on disk 8841, ok
+35 233 ms: reported 9090, on disk 9140, ok
+36 378 ms: reported 9542, on disk 9555, ok
+37 357 ms: reported 9938, on disk 9946, ok
+38 159 ms: reported 10108, on disk 10123, ok
+39 265 ms: reported 10388, on disk 10400, ok
+40 366 ms: reported 10796, on disk 10806, ok
+41 361 ms: reported 11211, on disk 11222, ok
+42 76 ms: reported 11295, on disk 11302, ok
+43 57 ms: reported 11364, on disk 11371, ok
+44 117 ms: reported 11482, on disk 11491, ok
+45 385 ms: reported 11866, on disk 11875, ok
+46 140 ms: reported 12034, on disk 12048, ok
+47 129 ms: reported 12184, on disk 12194, ok
+48 277 ms: reported 12484, on disk 12498, ok
+49 30 ms: reported 12533, on disk 12548, ok
+50 137 ms: reported 12692, on disk 12704, ok
+== flakey-off/rounds.txt
+1 107 ms: reported 571, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 571 reported
+2 171 ms: reported 861, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 861 reported
+3 206 ms: reported 1011, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1011 reported
+4 323 ms: reported 1522, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1522 reported
+5 379 ms: reported 1752, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1752 reported
+6 286 ms: reported 1364, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1364 reported
+7 389 ms: reported 1805, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1805 reported
+8 47 ms: reported 296, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 296 reported
+9 392 ms: reported 1809, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1809 reported
+10 53 ms: reported 322, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 322 reported
+11 398 ms: reported 1819, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1819 reported
+12 397 ms: reported 1844, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1844 reported
+13 169 ms: reported 850, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 850 reported
+14 162 ms: reported 800, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 800 reported
+15 212 ms: reported 1006, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1006 reported
+16 214 ms: reported 1040, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1040 reported
+17 183 ms: reported 917, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 917 reported
+18 177 ms: reported 891, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 891 reported
+19 83 ms: reported 460, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 460 reported
+20 158 ms: reported 810, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 810 reported

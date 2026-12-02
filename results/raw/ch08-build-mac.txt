@@ -1,0 +1,41 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-02 09:07 UTC
+$ cargo fmt --all --check && cargo clippy ... -D warnings (native and --target x86_64-pc-windows-msvc) && ./build.sh
+fmt and clippy (native, windows-msvc): clean
+     Running unittests src/main.rs (target/debug/build/platodb-cli/a5591f5cc8cb9683/out/platodb-a5591f5cc8cb9683)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/format.rs (target/debug/build/platodb-cli/40c5bce02780d3e1/out/format-40c5bce02780d3e1)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+     Running tests/pool.rs (target/debug/build/platodb-cli/409bcb93da032350/out/pool-409bcb93da032350)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+     Running tests/tree.rs (target/debug/build/platodb-cli/588481075c69f848/out/tree-588481075c69f848)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+     Running tests/txn.rs (target/debug/build/platodb-cli/c4a1dbefd82f628b/out/txn-c4a1dbefd82f628b)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.67s
+     Running tests/version.rs (target/debug/build/platodb-cli/412a5abe8f3bd72f/out/version-412a5abe8f3bd72f)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/debug/build/platodb-format/4cb2818647e3f9ff/out/platodb_format-4cb2818647e3f9ff)
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/keys.rs (target/debug/build/platodb-format/4ec86fcd90e95d04/out/keys-4ec86fcd90e95d04)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests/never_panic.rs (target/debug/build/platodb-format/c340ee7204cb03cb/out/never_panic-c340ee7204cb03cb)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/rows.rs (target/debug/build/platodb-format/40d6536098323380/out/rows-40d6536098323380)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/build/platodb-store/48da7e0f41d615dd/out/platodb_store-48da7e0f41d615dd)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/crash.rs (target/debug/build/platodb-store/04c8dc9faefe18f0/out/crash-04c8dc9faefe18f0)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.54s
+     Running tests/damaged.rs (target/debug/build/platodb-store/f396d7071cf084f3/out/damaged-f396d7071cf084f3)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s
+     Running tests/model.rs (target/debug/build/platodb-store/e89376faade2ef97/out/model-e89376faade2ef97)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.65s
+     Running tests/pool.rs (target/debug/build/platodb-store/a0fe67e45a86f127/out/pool-a0fe67e45a86f127)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/sync.rs (target/debug/build/platodb-store/61929cb1c9a1957a/out/sync-61929cb1c9a1957a)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.03s
+     Running tests/txn.rs (target/debug/build/platodb-store/457b2d51e4556c5b/out/txn-457b2d51e4556c5b)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.73s
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/a655df9fd880d059/out/wal_bytes-a655df9fd880d059)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
