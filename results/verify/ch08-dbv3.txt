@@ -1,0 +1,527 @@
+# Verification of chapter 8 on lab VM dbv3 (fresh n2-standard-2 + one Local SSD, made with code/lab/ssd-vm.sh and set up with setup-vm.sh as in chapter 2; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked, and copied to the VM first with copy-to.sh; the setup's first ssh got a transient gcloud 502 and was simply rerun). Tag ch08 (9d1ce15) checked out in a worktree, pushed fresh with code/lab/push.sh dbv3 platodb ch08-durability to ~/code -> /mnt/ssd/code (Local SSD); chapter 7's platodb (tag ch07, 1908578) copied with git archive to ~/ch07 for the chapter 7 trace. One script ran every step under code/lab/locked.sh with setsid nohup into ~/ch08.log, saved here with record.sh dbv3 ... 'cat ~/ch08.log'. Compared with results/raw/ch08-*-db3.txt: the sync-test counts, the first-write trace (salts included), the test count (85) and the dm-log-writes replay with sync on (1937 entries, 356 flushes, 49 FUA, 855 points, 7/502/346, failed 0) match exactly; journal commits 958 (chapter 7) and 8 (chapter 8) match exactly. Timings drift: bench full 6430/s (book 7368), fsync 2363 (2607), SQLite 2945 (3184), same order and ratios within about 10%. PLATODB_SYNC=off replay: 534 entries, 9 flushes, 7 FUA, failed 302 of 311 (book 540/11/10, 304 of 315: 302 + 2 lost-commit points); this run had no lost-commit points, all 302 failures were the missing file. Kernel here 7.0.0-1021-gcp (book 1018).
+# VM dbv3, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-06 13:31 UTC
+== machine
+$ nproc; free -g | head -2; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           4           0           2           7
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+$ rustc --version; cargo --version; rustup show active-toolchain; sqlite3 --version | cut -d' ' -f1-2
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+3.54.1 2026-10-16
+$ cat /sys/block/nvme0n1/queue/write_cache /sys/block/nvme0n1/queue/fua
+write back
+1
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy --workspace --all-targets --locked -- -D warnings
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded libc v0.2.191
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling libc v0.2.191
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.80s
+[exit 0]
+== ./build.sh (in code/ch08-durability: cargo build + cargo test)
+$ ./build.sh
+   Compiling libc v0.2.191
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.74s
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.49s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/72d9e292868baf51/out/platodb-72d9e292868baf51)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/8580ff6d9ced675f/out/format-8580ff6d9ced675f)
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/91df2e4a7025f1d1/out/pool-91df2e4a7025f1d1)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/c8996ee4638df94e/out/tree-c8996ee4638df94e)
+
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/900c8f3e00dd453b/out/txn-900c8f3e00dd453b)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/97ef43f30e11f5c4/out/version-97ef43f30e11f5c4)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 20 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 2 tests
+test one_users_row_byte_for_byte ... ok
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/01b1195d05ecf12a/out/platodb_store-01b1195d05ecf12a)
+
+running 13 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test node::tests::spill_rule ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/39030757a7cef53c/out/crash-39030757a7cef53c)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.50s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/cac08292261d3ad0/out/damaged-cac08292261d3ad0)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.04s
+
+     Running tests/model.rs (target/debug/build/platodb-store/b4e424d6ba626dba/out/model-b4e424d6ba626dba)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.19s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/177ca076de71f69d/out/pool-177ca076de71f69d)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test a_real_file ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/sync.rs (target/debug/build/platodb-store/012efe7bbd327df3/out/sync-012efe7bbd327df3)
+
+running 4 tests
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.61s
+
+     Running tests/txn.rs (target/debug/build/platodb-store/f22aadebdbf811e3/out/txn-f22aadebdbf811e3)
+
+running 8 tests
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_stale_snapshot_cannot_write ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test begin_twice_is_an_error ... ok
+test one_writer_at_a_time ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/41c63607c443a245/out/wal_bytes-41c63607c443a245)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+[exit 0]
+== ./run.sh (in code/ch08-durability)
+$ WORK=/mnt/ssd/ch08run ./run.sh
+== the sync tests
+..20 crashes: the unsynced name lost 10 times, kept 10
+.sync failed in the WAL (commit)             273
+sync failed in the database file (commit)    27
+300 rounds: the failed commit visible after reopening 290, not visible 10; 3196 later commits, none lost in a crash
+.
+== the first write after opening
+created t.db: 1 page of 4096 bytes
+inserted
+wal: recovery: 0 valid frames, 0 commits, keeping 0 frames; stopped: end of file
+txn: renew: checkpoint and a new wal header
+wal: header seq 2 salt b18a02f46d8d86c3, synced
+txn: begin write at 0 wal frames
+inserted
+wal: grown to 256 frames of zeros
+wal: frame 0: page 1 commit (2 pages)
+wal: sync: 1 frames committed
+txn: commit, 1 wal frames
+txn: end
+txn: begin write at 1 wal frames
+wal: checkpoint: 1 pages copied, frames up to 1 of 1, database synced
+wal: header seq 3 salt e28195ddd9ee4956, synced
+txn: end
+== 300 commits in each sync mode
+300 commits in 0.044 s: 6848 commits/s, sync mode full
+per commit: median 132 us, p99 250 us, max 2400 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.042 s: 7117 commits/s, sync mode barrier
+per commit: median 124 us, p99 259 us, max 2375 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.121 s: 2473 commits/s, sync mode fsync
+per commit: median 354 us, p99 2140 us, max 4254 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+300 commits in 0.008 s: 39470 commits/s, sync mode off
+per commit: median 20 us, p99 61 us, max 1163 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+[exit 0]
+== ./fsync-cost.sh
+$ WORK=/mnt/ssd/ch08 ./fsync-cost.sh
+disk nvme0n1 (259,0): write cache write back, fua 1
+write + fdatasync            9662 writes/s  median write     5 us  sync    93 us  journal commits 0
+                         requests: 9999 FF, 9999 W
+write + fsync                6969 writes/s  median write     6 us  sync   102 us  journal commits 1428
+                         requests: 9999 FF, 11428 W, 1428 WF
+O_DSYNC                      9276 writes/s  median write   101 us  sync     0 us  journal commits 0
+                         requests: 10000 FF, 10001 W
+O_DIRECT + fdatasync        10132 writes/s  median write    72 us  sync    20 us  journal commits 1
+                         requests: 10000 FF, 10001 W, 1 WF
+O_DIRECT|O_DSYNC            13038 writes/s  median write    73 us  sync     0 us  journal commits 0
+                         requests: 10000 WF
+[exit 0]
+== ./bench.sh
+$ SQLITE3=/usr/local/bin/sqlite3 WORK=/mnt/ssd/ch08 ./bench.sh
+sqlite 3.54.1
+== platodb, sync mode full: 2000 commits, 5 runs
+2000 commits in 0.329 s: 6071 commits/s, sync mode full
+per commit: median 126 us, p99 2069 us, max 2601 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.297 s: 6729 commits/s, sync mode full
+per commit: median 131 us, p99 254 us, max 4043 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.311 s: 6430 commits/s, sync mode full
+per commit: median 128 us, p99 451 us, max 3903 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.321 s: 6235 commits/s, sync mode full
+per commit: median 131 us, p99 1784 us, max 4310 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.290 s: 6888 commits/s, sync mode full
+per commit: median 128 us, p99 252 us, max 4596 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+== platodb, sync mode fsync: 2000 commits, 5 runs
+2000 commits in 0.786 s: 2546 commits/s, sync mode fsync
+per commit: median 339 us, p99 2150 us, max 4354 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.846 s: 2363 commits/s, sync mode fsync
+per commit: median 365 us, p99 2173 us, max 3158 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.873 s: 2291 commits/s, sync mode fsync
+per commit: median 363 us, p99 2228 us, max 3226 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.869 s: 2303 commits/s, sync mode fsync
+per commit: median 365 us, p99 2228 us, max 2450 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.832 s: 2403 commits/s, sync mode fsync
+per commit: median 354 us, p99 2217 us, max 2492 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+== platodb, sync mode off: 2000 commits, 5 runs
+2000 commits in 0.048 s: 41525 commits/s, sync mode off
+per commit: median 21 us, p99 55 us, max 1203 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.048 s: 41511 commits/s, sync mode off
+per commit: median 21 us, p99 54 us, max 1174 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.048 s: 41459 commits/s, sync mode off
+per commit: median 21 us, p99 55 us, max 1207 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.048 s: 41623 commits/s, sync mode off
+per commit: median 21 us, p99 54 us, max 1165 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+2000 commits in 0.049 s: 41153 commits/s, sync mode off
+per commit: median 21 us, p99 55 us, max 1208 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+== SQLite WAL, synchronous=FULL, fullfsync=OFF: 2000 commits, 5 runs
+2000 commits in 0.625 s: 3200 commits/s, 312 us each
+2000 commits in 0.730 s: 2740 commits/s, 365 us each
+2000 commits in 0.709 s: 2821 commits/s, 354 us each
+2000 commits in 0.679 s: 2946 commits/s, 340 us each
+2000 commits in 0.664 s: 3012 commits/s, 332 us each
+== summary
+platodb full                     6430 commits/s (6071 to 6888)
+  per commit, median of medians    128 us
+platodb fsync                    2363 commits/s (2291 to 2546)
+  per commit, median of medians    363 us
+platodb off                     41511 commits/s (41153 to 41623)
+  per commit, median of medians     21 us
+sqlite fullfsync=OFF             2945 commits/s (2739 to 3200)
+[exit 0]
+== ./trace-commits.sh (chapter 8 platodb)
+$ WORK=/mnt/ssd/ch08 ./trace-commits.sh
+sqlite 3.54.1
+file system: ext4   rw,relatime on nvme0n1
+== platodb (platodb 0.1.0): 2000 commits, sync mode full
+2000 commits in 1.607 s: 1245 commits/s, sync mode full
+per commit: median 781 us, p99 1007 us, max 4447 us
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints, grown 3 times
+  ext4 journal commits: 8
+  fdatasync: 2008 calls; median 152 us in the first half, 152 us in the second
+== SQLite WAL, synchronous=FULL: 2000 commits
+  ext4 journal commits: 871
+  fdatasync: 2010 calls; median 436 us in the first half, 148 us in the second
+  rows: 2000
+[exit 0]
+== build chapter 7 platodb (tag ch07, git archive) for the trace
+$ cargo build -q --locked --release -p platodb-cli
+[exit 0]
+== ./trace-commits.sh (chapter 7 platodb)
+$ P=/home/user/ch07/code/platodb/target/release/platodb WORK=/mnt/ssd/ch08 ./trace-commits.sh
+sqlite 3.54.1
+file system: ext4   rw,relatime on nvme0n1
+== platodb (platodb 0.1.0): 2000 commits, sync mode full
+2000 commits in 1.898 s: 1054 commits/s, 948.9 us each
+wal: 2093 frames (1.05 per commit), 2004 syncs, 2 checkpoints
+  ext4 journal commits: 958
+  fdatasync: 2008 calls; median 456 us in the first half, 144 us in the second
+== SQLite WAL, synchronous=FULL: 2000 commits
+  ext4 journal commits: 872
+  fdatasync: 2010 calls; median 422 us in the first half, 147 us in the second
+  rows: 2000
+[exit 0]
+== ./get-replay-log.sh
+$ ./get-replay-log.sh
+xfstests d07dca72d2455f4ba8c660ad4c008541ccccb707 (2026-10-15)
+replay-log 22568 bytes
+[exit 0]
+== ./powerloss.sh (sync full, book size: 300 commits, 300 random points)
+$ WORK=/mnt/ssd/ch08 ./powerloss.sh
+== record: ext4 on dm-log-writes, 300 commits, sync mode full
+created /mnt/pl/p.db: 1 page of 4096 bytes
+== the log
+entries: 1937
+flushes: 356, FUA writes: 49
+marks: 302 (mkfs, init, c1 to c300)
+points to replay: 855
+== replay
+== results
+points replayed: 855
+  before the database was created: 7
+  ok, last reported commit: 502
+  ok, also the commit in flight: 346
+  failed: 0
+[exit 0]
+== ./powerloss.sh (PLATODB_SYNC=off)
+$ PLATODB_SYNC=off WORK=/mnt/ssd/ch08 ./powerloss.sh
+== record: ext4 on dm-log-writes, 300 commits, sync mode off
+created /mnt/pl/p.db: 1 page of 4096 bytes
+== the log
+entries: 534
+flushes: 9, FUA writes: 7
+marks: 302 (mkfs, init, c1 to c300)
+points to replay: 313
+== replay
+== results
+points replayed: 313
+  before the database was created: 2
+  ok, last reported commit: 9
+  ok, also the commit in flight: 0
+  failed: 302
+    302 platodb: /mnt/plcheck/p.db: No such file or directory (os error 2)
+205 init FAIL platodb: /mnt/plcheck/p.db: No such file or directory (os error 2)
+206 c1 FAIL platodb: /mnt/plcheck/p.db: No such file or directory (os error 2)
+207 c2 FAIL platodb: /mnt/plcheck/p.db: No such file or directory (os error 2)
+[exit 0]
+== ./flakey.sh (sync full, 50 cuts)
+$ WORK=/mnt/ssd/ch08 ./flakey.sh
+== 50 power cuts, sync mode full
+1 107 ms: reported 149, on disk 161, ok
+2 171 ms: reported 345, on disk 356, ok
+3 206 ms: reported 573, on disk 590, ok
+4 323 ms: reported 938, on disk 958, ok
+5 379 ms: reported 1348, on disk 1359, ok
+...
+== results
+rounds: 50, last commit reported: 12204
+  ok, every reported commit on disk, contents equal to the model: 50
+  failed: 0
+[exit 0]
+== flakey-full rounds.txt
+$ cat rounds.txt
+1 107 ms: reported 149, on disk 161, ok
+2 171 ms: reported 345, on disk 356, ok
+3 206 ms: reported 573, on disk 590, ok
+4 323 ms: reported 938, on disk 958, ok
+5 379 ms: reported 1348, on disk 1359, ok
+6 286 ms: reported 1664, on disk 1673, ok
+7 389 ms: reported 2076, on disk 2086, ok
+8 47 ms: reported 2130, on disk 2141, ok
+9 392 ms: reported 2545, on disk 2560, ok
+10 53 ms: reported 2617, on disk 2638, ok
+11 398 ms: reported 3046, on disk 3056, ok
+12 397 ms: reported 3451, on disk 3459, ok
+13 169 ms: reported 3634, on disk 3645, ok
+14 162 ms: reported 3809, on disk 3821, ok
+15 212 ms: reported 4053, on disk 4065, ok
+16 214 ms: reported 4300, on disk 4306, ok
+17 183 ms: reported 4490, on disk 4504, ok
+18 177 ms: reported 4698, on disk 4711, ok
+19 83 ms: reported 4793, on disk 4807, ok
+20 158 ms: reported 4974, on disk 4991, ok
+21 187 ms: reported 5194, on disk 5204, ok
+22 93 ms: reported 5296, on disk 5307, ok
+23 346 ms: reported 5675, on disk 5685, ok
+24 253 ms: reported 5949, on disk 5963, ok
+25 167 ms: reported 6136, on disk 6149, ok
+26 127 ms: reported 6277, on disk 6284, ok
+27 94 ms: reported 6403, on disk 6416, ok
+28 329 ms: reported 6759, on disk 6772, ok
+29 379 ms: reported 7155, on disk 7170, ok
+30 147 ms: reported 7324, on disk 7336, ok
+31 344 ms: reported 7704, on disk 7714, ok
+32 149 ms: reported 7882, on disk 7891, ok
+33 224 ms: reported 8124, on disk 8130, ok
+34 284 ms: reported 8418, on disk 8429, ok
+35 233 ms: reported 8682, on disk 8696, ok
+36 378 ms: reported 9080, on disk 9090, ok
+37 357 ms: reported 9449, on disk 9461, ok
+38 159 ms: reported 9627, on disk 9635, ok
+39 265 ms: reported 9901, on disk 9913, ok
+40 366 ms: reported 10271, on disk 10285, ok
+41 361 ms: reported 10663, on disk 10673, ok
+42 76 ms: reported 10761, on disk 10774, ok
+43 57 ms: reported 10840, on disk 10849, ok
+44 117 ms: reported 10974, on disk 10987, ok
+45 385 ms: reported 11390, on disk 11399, ok
+46 140 ms: reported 11540, on disk 11552, ok
+47 129 ms: reported 11678, on disk 11691, ok
+48 277 ms: reported 11986, on disk 12003, ok
+49 30 ms: reported 12032, on disk 12051, ok
+50 137 ms: reported 12204, on disk 12217, ok
+[exit 0]
+== ./flakey.sh (PLATODB_SYNC=off, 20 cuts as in the book)
+$ ROUNDS=20 PLATODB_SYNC=off WORK=/mnt/ssd/ch08 ./flakey.sh
+== 20 power cuts, sync mode off
+1 107 ms: reported 563, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 563 reported
+2 171 ms: reported 861, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 861 reported
+3 206 ms: reported 996, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 996 reported
+4 323 ms: reported 1518, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1518 reported
+5 379 ms: reported 1738, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 1738 reported
+...
+== results
+rounds: 20, last commit reported: 789
+  ok, every reported commit on disk, contents equal to the model: 0
+  failed: 20
+1 107 ms: reported 563, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 563 reported
+2 171 ms: reported 861, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 861 reported
+3 206 ms: reported 996, FAIL platodb: /mnt/fl/p.db: lost commits: transaction 0 on disk, 996 reported
+[exit 0]
+== done 2026-12-06 13:31 UTC
