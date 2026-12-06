@@ -1,0 +1,21 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), wabt 1.0.42, 2026-12-06 13:56 UTC
+$ ./stack.sh
+1.0.42
+000022 func[0] <add>:
+ 000023: 01 7e                      | local[2] type=i64
+ 000025: 20 00                      | local.get 0
+ 000027: 20 01                      | local.get 1
+ 000029: 7c                         | i64.add
+ 00002a: 21 02                      | local.set 2
+ 00002c: 20 02                      | local.get 2
+ 00002e: 0b                         | end
+add.pbc: 39 bytes; 2 instructions, 3 registers, 0 constants, 0 cursors
+.program add
+.param r0 int
+.param r1 int
+.reg r2 int
+
+        add r2, r0, r1               ; 0
+        emit r2..r2                  ; 1
+(42)
+1 row, 0 changes, 2 instructions

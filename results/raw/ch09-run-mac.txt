@@ -1,0 +1,181 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), wasmtime 51.0.0, SQLite 3.54.1 shell built from the amalgamation (research/notes-ch09.md), 2026-12-06 14:05 UTC. Counts, no timings.
+$ SQLITE3=.../sqlite3 ./run.sh
+== round trips and damaged programs
+10000 damaged programs: 10000 rejected by the checksum alone; with the checksum fixed, 9833 rejected, 167 loaded
+   1454  a name, register or cursor declaration
+    592  a number or a constant
+    721  magic
+    627  operand out of range
+   4850  section order or length
+   1227  unknown opcode
+    362  version or flags
+29 hand-written programs round-trip
+2000 random programs (40781 instructions) round-trip
+== conformance cases
+5 conformance files, 25 programs: output as expected
+== the story, native build
+created social.db: 1 page of 4096 bytes
+10000 sessions put (random order, seed 1): file has 159 pages
+scan.pbc: 100 bytes; 17 instructions, 11 registers, 0 constants, 1 cursor
+insert.pbc: 59 bytes; 7 instructions, 5 registers, 0 constants, 1 cursor
+rotate.pbc: 88 bytes; 16 instructions, 8 registers, 0 constants, 1 cursor
+add.pbc: 39 bytes; 2 instructions, 3 registers, 0 constants, 0 cursors
+-- run scan: tokens from 'Qa' to 'Qb', expiring before 2026-12-05
+('QaZ_4Y7kvR2OljSc6BiXEs', 850736, ts:1796327469732530)
+1 row, 0 changes, 44 instructions
+-- the same, traced (PLATODB_TRACE=vm)
+vm:    0  begin read
+vm:    1  open c0
+vm:    2  make_key r3, r0..r0         r3 = x'3051610001'
+vm:    3  make_key r4, r1..r1         r4 = x'3051620001'
+vm:    4  seek_ge c0, r3, L16
+vm:    5  key r5, c0                  r5 = x'305161345a527678357735654b556a69385663564f5f320001'
+vm:    6  ge r6, r5, r4               r6 = false
+vm:    7  jump_if r6, L16
+vm:    8  value r7, c0                r7 = x'020307e2946086ad8fe9829db106'
+vm:    9  column r10, r7, 1           r10 = ts:1797100594654019
+vm:   10  lt r6, r10, r2              r6 = false
+vm:   11  jump_if_not r6, L15         jump to 15
+vm:   15  next c0, L5                 jump to 5
+vm:    5  key r5, c0                  r5 = x'3051615a5f3459376b7652324f6c6a53633642695845730001'
+vm:    6  ge r6, r5, r4               r6 = false
+vm:    7  jump_if r6, L16
+vm:    8  value r7, c0                r7 = x'020307e0ec67e4cadecb82f0b006'
+vm:    9  column r10, r7, 1           r10 = ts:1796327469732530
+vm:   10  lt r6, r10, r2              r6 = true
+vm:   11  jump_if_not r6, L15
+vm:   12  key_column r8, r5, 0        r8 = 'QaZ_4Y7kvR2OljSc6BiXEs'
+vm:   13  column r9, r7, 0            r9 = 850736
+('QaZ_4Y7kvR2OljSc6BiXEs', 850736, ts:1796327469732530)
+vm:   14  emit r8..r10
+vm:   15  next c0, L5                 jump to 5
+vm:    5  key r5, c0                  r5 = x'305161637a6169386e57563365537934584561763770550001'
+vm:    6  ge r6, r5, r4               r6 = false
+vm:    7  jump_if r6, L16
+vm:    8  value r7, c0                r7 = x'020307b4951ad29a9687878bb106'
+vm:    9  column r10, r7, 1           r10 = ts:1796791925393065
+vm:   10  lt r6, r10, r2              r6 = false
+vm:   11  jump_if_not r6, L15         jump to 15
+vm:   15  next c0, L5                 jump to 5
+vm:    5  key r5, c0                  r5 = x'3051616f2d563044394a4f327a53704d5078524e585a4b0001'
+vm:    6  ge r6, r5, r4               r6 = false
+vm:    7  jump_if r6, L16
+vm:    8  value r7, c0                r7 = x'020307c6d72ce0fde8dad7b9b106'
+vm:    9  column r10, r7, 1           r10 = ts:1797593024503664
+vm:   10  lt r6, r10, r2              r6 = false
+vm:   11  jump_if_not r6, L15         jump to 15
+vm:   15  next c0, L5                 jump to 5
+vm:    5  key r5, c0                  r5 = x'305162774d6e796657744878385f75564b67596f554a750001'
+vm:    6  ge r6, r5, r4               r6 = true
+vm:    7  jump_if r6, L16             jump to 16
+vm:   16  halt
+1 row, 0 changes, 44 instructions
+-- run scan: tokens from 'Q' to 'R', expiring before 2026-12-03
+('Q6JX7Y9MzpAJ3bh68dL6_P', 759049, ts:1796231304745127)
+('Q7v43XbKC0srG4ok87aex2', 965601, ts:1796231230519371)
+('QZ152-7DlOLBqpGe-dsg_9', 950216, ts:1796248100488679)
+('QeVkiic7wBuJK6APxNGRs6', 490694, ts:1796240095760856)
+('Ql9wzve-wrdUm_eF6VoAtx', 330707, ts:1796200899214349)
+('QqysKie5h21FN6KKB7wmpD', 259718, ts:1796172794009464)
+('Qsx5edXLIX3CHAD1AQfh94', 374553, ts:1796205491631175)
+7 rows, 0 changes, 1374 instructions
+-- insert a session, then the same token again
+0 rows, 1 change, 7 instructions
+platodb: error 23505: instruction 4 (insert c0, r3, r4): duplicate key value violates unique constraint "kv": key ('Qa-new-session-000001') already exists
+-- rotate to a token that is taken: rolled back
+platodb: error 23505: instruction 7 (insert c0, r3, r4): duplicate key value violates unique constraint "kv": key ('QaZ_4Y7kvR2OljSc6BiXEs') already exists
+(42, ts:1796515200000000)
+-- rotate to a free token
+('Qa-new-session-000002', 42, ts:1796515200000000)
+1 row, 2 changes, 14 instructions
+('Qa-new-session-000002') => (42, ts:1796515200000000)
+('Qa4ZRvx5w5eKUji8VcVO_2') => (787761, ts:1797100594654019)
+('QaZ_4Y7kvR2OljSc6BiXEs') => (850736, ts:1796327469732530)
+('Qaczai8nWV3eSy4XEav7pU') => (214362, ts:1796791925393065)
+('Qao-V0D9JO2zSpMPxRNXZK') => (366051, ts:1797593024503664)
+5 keys
+social.db: ok, 10001 keys, height 2; pages: 158 tree, 0 overflow, 0 free
+-- disassemble, reassemble, compare
+again.pbc: 100 bytes; 17 instructions, 11 registers, 0 constants, 1 cursor
+scan.pbc and again.pbc are identical
+(42)
+1 row, 0 changes, 2 instructions
+== scan.pbc, byte by byte
+     0  00 70 62 63 01 00 00 00 01 04 73 63 61 6e 02 01  .pbc......scan..
+    16  00 03 0c 0b 84 84 86 05 05 05 01 05 04 02 06 04  ................
+    32  05 01 00 02 6b 76 05 38 11 48 00 30 00 28 03 00  ....kv.8.H.0.(..
+    48  01 28 04 01 01 34 00 03 10 39 05 00 1d 06 05 04  .(...4...9......
+    64  03 06 10 3a 07 00 2a 0a 07 01 1a 06 0a 02 04 06  ...:..*.........
+    80  0f 2b 08 05 00 2a 09 07 00 50 08 03 37 00 05 01  .+...*...P..7...
+    96  3e 48 3a d6                                      >H:.
+== add.pbc, byte by byte
+     0  00 70 62 63 01 00 00 00 01 03 61 64 64 02 01 00  .pbc......add...
+    16  03 04 03 82 82 02 04 01 00 05 08 02 20 02 00 01  ............ ...
+    32  50 02 01 1a c4 6a 3c                             P....j<
+== the disassembly of scan.pbc
+.program scan
+.param r0 text
+.param r1 text
+.param r2 timestamp
+.reg r3 bytes
+.reg r4 bytes
+.reg r5 bytes
+.reg r6 bool
+.reg r7 bytes
+.reg r8 text
+.reg r9 int
+.reg r10 timestamp
+.cursor c0 kv read
+
+        begin read                   ; 0
+        open c0                      ; 1
+        make_key r3, r0..r0          ; 2
+        make_key r4, r1..r1          ; 3
+        seek_ge c0, r3, L16          ; 4
+L5:     key r5, c0                   ; 5
+        ge r6, r5, r4                ; 6
+        jump_if r6, L16              ; 7
+        value r7, c0                 ; 8
+        column r10, r7, 1            ; 9
+        lt r6, r10, r2               ; 10
+        jump_if_not r6, L15          ; 11
+        key_column r8, r5, 0         ; 12
+        column r9, r7, 0             ; 13
+        emit r8..r10                 ; 14
+L15:    next c0, L5                  ; 15
+L16:    halt                         ; 16
+== the same story, wasm32-wasip2 build under wasmtime
+the VM's tests print the same counts under wasmtime
+native.txt and wasm.txt are identical: 86 lines
+scan.pbc is the same bytes from both
+== the same scan in SQLite
+sqlite 3.54.1
+QaZ_4Y7kvR2OljSc6BiXEs|850736|1796327469732530
+VM-steps: 30
+Q6JX7Y9MzpAJ3bh68dL6_P|759049|1796231304745127
+Q7v43XbKC0srG4ok87aex2|965601|1796231230519371
+QZ152-7DlOLBqpGe-dsg_9|950216|1796248100488679
+QeVkiic7wBuJK6APxNGRs6|490694|1796240095760856
+Ql9wzve-wrdUm_eF6VoAtx|330707|1796200899214349
+QqysKie5h21FN6KKB7wmpD|259718|1796172794009464
+Qsx5edXLIX3CHAD1AQfh94|374553|1796205491631175
+VM-steps: 710
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     14    0                    0   Start at 14
+1     OpenRead       1     2     0     k(1,)          0   root=2 iDb=0; sqlite_autoindex_sessions_1
+2     String8        0     1     0     Qa             0   r[1]='Qa'
+3     SeekGE         1     13    1     1              0   key=r[1]
+4     String8        0     1     0     Qb             0   r[1]='Qb'
+5       IdxGE          1     13    1     1              0   key=r[1]
+6       Column         1     2     2                    0   r[2]= cursor 1 column 2
+7       Ge             3     12    2     BINARY-8       84  if r[2]>=r[3] goto 12
+8       Column         1     0     4                    0   r[4]= cursor 1 column 0
+9       Column         1     1     5                    0   r[5]= cursor 1 column 1
+10      Column         1     2     6                    0   r[6]= cursor 1 column 2
+11      ResultRow      4     3     0                    0   output=r[4..6]
+12    Next           1     5     0                    0   
+13    Halt           0     0     0                    0   
+14    Transaction    0     0     1     0              1   usesStmtJournal=0
+15    Int64          -1401094144 3     418263                0   r[3]=1796428800000000
+16    Goto           0     1     0                    0   
