@@ -1,0 +1,181 @@
+//! The instruction set (spec 8): every opcode with its number, its name
+//! in platodb assembly and the kinds of its operands, in one table. The
+//! encoder, the loader, the assembler and the disassembler all read this
+//! table, so they cannot disagree about an instruction's shape.
+
+/// What one operand is. Each takes one slot of `Instr::a`, except
+/// `Regs`, which takes two (the first register and how many).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arg {
+    /// A register: `r3`.
+    Reg,
+    /// A run of registers: `r1..r3` (first r1, count 3).
+    Regs,
+    /// A cursor: `c0`.
+    Cur,
+    /// A constant from the pool: `k2`, or a literal such as `'Pune'`.
+    Const,
+    /// An instruction to jump to: a label in assembly, an index in bytes.
+    Label,
+    /// A small number, such as a column index.
+    Num,
+    /// `read` or `write`.
+    Mode,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Op {
+    Nop,
+    Halt,
+    Jump,
+    JumpIf,
+    JumpIfNot,
+    JumpIfNull,
+    Load,
+    Move,
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Add,
+    Sub,
+    MakeKey,
+    MakeRow,
+    Column,
+    KeyColumn,
+    Open,
+    Close,
+    First,
+    Last,
+    SeekGe,
+    SeekLe,
+    SeekEq,
+    Next,
+    Prev,
+    Key,
+    Value,
+    Put,
+    Insert,
+    Delete,
+    Begin,
+    Commit,
+    Rollback,
+    Emit,
+}
+
+use Arg::*;
+
+/// Spec 8.3. The register an instruction writes always comes first.
+/// Numbers are grouped by kind, with room for later chapters.
+#[rustfmt::skip]
+pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
+    // control (spec 8.2.1)
+    (Op::Nop,        0x00, "nop",          &[]),
+    (Op::Halt,       0x01, "halt",         &[]),
+    (Op::Jump,       0x02, "jump",         &[Label]),
+    (Op::JumpIf,     0x03, "jump_if",      &[Reg, Label]),
+    (Op::JumpIfNot,  0x04, "jump_if_not",  &[Reg, Label]),
+    (Op::JumpIfNull, 0x05, "jump_if_null", &[Reg, Label]),
+    // registers and constants (8.2.2)
+    (Op::Load,       0x10, "load",         &[Reg, Const]),
+    (Op::Move,       0x11, "move",         &[Reg, Reg]),
+    // comparison (8.2.3) and arithmetic (8.2.4)
+    (Op::Eq,         0x18, "eq",           &[Reg, Reg, Reg]),
+    (Op::Ne,         0x19, "ne",           &[Reg, Reg, Reg]),
+    (Op::Lt,         0x1a, "lt",           &[Reg, Reg, Reg]),
+    (Op::Le,         0x1b, "le",           &[Reg, Reg, Reg]),
+    (Op::Gt,         0x1c, "gt",           &[Reg, Reg, Reg]),
+    (Op::Ge,         0x1d, "ge",           &[Reg, Reg, Reg]),
+    (Op::Add,        0x20, "add",          &[Reg, Reg, Reg]),
+    (Op::Sub,        0x21, "sub",          &[Reg, Reg, Reg]),
+    // keys and rows (8.2.6)
+    (Op::MakeKey,    0x28, "make_key",     &[Reg, Regs]),
+    (Op::MakeRow,    0x29, "make_row",     &[Reg, Regs]),
+    (Op::Column,     0x2a, "column",       &[Reg, Reg, Num]),
+    (Op::KeyColumn,  0x2b, "key_column",   &[Reg, Reg, Num]),
+    // cursors (8.2.7)
+    (Op::Open,       0x30, "open",         &[Cur]),
+    (Op::Close,      0x31, "close",        &[Cur]),
+    (Op::First,      0x32, "first",        &[Cur, Label]),
+    (Op::Last,       0x33, "last",         &[Cur, Label]),
+    (Op::SeekGe,     0x34, "seek_ge",      &[Cur, Reg, Label]),
+    (Op::SeekLe,     0x35, "seek_le",      &[Cur, Reg, Label]),
+    (Op::SeekEq,     0x36, "seek_eq",      &[Cur, Reg, Label]),
+    (Op::Next,       0x37, "next",         &[Cur, Label]),
+    (Op::Prev,       0x38, "prev",         &[Cur, Label]),
+    (Op::Key,        0x39, "key",          &[Reg, Cur]),
+    (Op::Value,      0x3a, "value",        &[Reg, Cur]),
+    // writes (8.2.8)
+    (Op::Put,        0x40, "put",          &[Cur, Reg, Reg]),
+    (Op::Insert,     0x41, "insert",       &[Cur, Reg, Reg]),
+    (Op::Delete,     0x42, "delete",       &[Cur, Reg]),
+    // transactions (8.2.9)
+    (Op::Begin,      0x48, "begin",        &[Mode]),
+    (Op::Commit,     0x49, "commit",       &[]),
+    (Op::Rollback,   0x4a, "rollback",     &[]),
+    // output (8.2.10)
+    (Op::Emit,       0x50, "emit",         &[Regs]),
+];
+
+/// One instruction: an opcode and up to three operand slots, as a Lua 5
+/// instruction has its A, B and C fields. Unused slots are zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Instr {
+    pub op: Op,
+    pub a: [u32; 3],
+}
+
+impl Op {
+    fn row(self) -> &'static (Op, u8, &'static str, &'static [Arg]) {
+        OPS.iter()
+            .find(|r| r.0 == self)
+            .expect("every Op is in OPS")
+    }
+
+    pub fn code(self) -> u8 {
+        self.row().1
+    }
+
+    pub fn name(self) -> &'static str {
+        self.row().2
+    }
+
+    pub fn args(self) -> &'static [Arg] {
+        self.row().3
+    }
+
+    pub fn from_code(code: u8) -> Option<Op> {
+        OPS.iter().find(|r| r.1 == code).map(|r| r.0)
+    }
+
+    pub fn from_name(name: &str) -> Option<Op> {
+        OPS.iter().find(|r| r.2 == name).map(|r| r.0)
+    }
+
+    /// Does the instruction write the register in its first operand?
+    pub fn writes_reg(self) -> bool {
+        self.args().first() == Some(&Reg)
+            && !matches!(self, Op::JumpIf | Op::JumpIfNot | Op::JumpIfNull)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn table_is_consistent() {
+        for (i, (op, code, name, args)) in OPS.iter().enumerate() {
+            for (op2, code2, name2, _) in &OPS[i + 1..] {
+                assert!(op != op2 && code != code2 && name != name2);
+            }
+            let slots: usize =
+                args.iter().map(|a| if *a == Regs { 2 } else { 1 }).sum();
+            assert!(slots <= 3, "{name} needs {slots} slots");
+            assert_eq!(Op::from_code(*code), Some(*op));
+            assert_eq!(Op::from_name(name), Some(*op));
+        }
+    }
+}

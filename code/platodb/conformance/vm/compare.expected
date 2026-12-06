@@ -1,0 +1,6 @@
+== compare
+(true, false, true, true, NULL, NULL)
+1 row, 0 changes
+== types_in_order
+(true)
+1 row, 0 changes

@@ -1,0 +1,29 @@
+//! platodb's virtual machine. Chapter 9: the program format (`.pbc`), the
+//! instruction set, platodb assembly with an assembler and a disassembler
+//! that round-trip, and the interpreter. Chapter 10 writes the semantics
+//! down and tests them on every build; chapter 11 adds the verifier.
+#![forbid(unsafe_code)]
+
+pub mod asm;
+pub mod disasm;
+pub mod interp;
+pub mod op;
+pub mod program;
+
+pub use asm::{AsmError, assemble};
+pub use disasm::disassemble;
+pub use interp::{Stats, VmError, run};
+pub use op::{Instr, Op};
+pub use program::{LoadError, Program};
+
+/// A program from a file's bytes: a `.pbc` if they start with the
+/// program magic, otherwise platodb assembly text. Assembly never starts
+/// with a zero byte, so the two cannot be confused.
+pub fn load(bytes: &[u8]) -> Result<Program, String> {
+    if bytes.starts_with(program::MAGIC) {
+        return Program::decode(bytes).map_err(|e| e.to_string());
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "neither a program nor UTF-8 assembly".to_string())?;
+    assemble(text).map_err(|e| e.to_string())
+}

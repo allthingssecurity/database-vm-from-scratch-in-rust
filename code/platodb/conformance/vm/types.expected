@@ -1,0 +1,10 @@
+== wrong_type
+error 42804: instruction 0 (load r0, k0): r0 is int, the value is text
+== columns
+(7, 'seven', NULL)
+(7, 'seven')
+2 rows, 0 changes
+== row_into_int
+error 42804: instruction 2 (column r2, r1, 0): r2 is int, the value is text
+== not_a_row
+error XX001: instruction 1 (column r1, r0, 0): column: truncated varint at offset 0

@@ -1,0 +1,11 @@
+== arith
+(42, -38)
+(2)
+2 rows, 0 changes
+== null_in_null_out
+(NULL)
+1 row, 0 changes
+== overflow
+error 22003: instruction 2 (add r0, r0, r1): integer out of range
+== not_ints
+error 42883: instruction 2 (add r2, r0, r1): add needs two ints, found int and text

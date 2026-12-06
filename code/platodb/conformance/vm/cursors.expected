@@ -1,0 +1,25 @@
+== setup
+0 rows, 5 changes
+== forward
+(1)
+(2)
+(3)
+(4)
+(5)
+5 rows, 0 changes
+== backward
+(5)
+(4)
+(3)
+(2)
+(1)
+5 rows, 0 changes
+== seeks
+(3)
+(5)
+(4)
+3 rows, 0 changes
+== after_failed_seek
+error 24000: instruction 5 (key r2, c0): cursor c0 is not positioned on a key
+== not_open
+error 24000: instruction 1 (key r0, c0): cursor c0 is not open

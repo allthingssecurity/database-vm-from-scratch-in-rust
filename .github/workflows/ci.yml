@@ -95,6 +95,14 @@ jobs:
       - name: Chapter 8 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch08-durability\run.ps1
+      # The VM: assemble, run, trace, a rolled-back transaction, and a
+      # disassembly that reassembles to the same bytes.
+      - name: Chapter 9 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch09-bytecode/run.sh
+      - name: Chapter 9 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch09-bytecode\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7
@@ -170,6 +178,9 @@ jobs:
         run: ../ch05-btree/run.sh
       - name: Chapter 6
         run: ../ch06-wal/run.sh
+      # The same story natively and under wasmtime, compared byte for byte.
+      - name: Chapter 9
+        run: ../ch09-bytecode/run.sh
       - name: Keep the files the wasm build wrote
         uses: actions/upload-artifact@v7
         with:
