@@ -5,7 +5,8 @@
 //! `checkpoint` and the crash loop; chapter 7 adds `session` and the
 //! Hermitage tests; chapter 8 adds `debug verify` and the sync modes
 //! (PLATODB_SYNC); chapter 9 adds `asm`, `disasm` and `run`, the virtual
-//! machine. Later chapters add `sql` and `serve`.
+//! machine; chapter 10 gives `run` a host (PLATODB_NOW, PLATODB_SEED).
+//! Later chapters add `sql` and `serve`.
 #![forbid(unsafe_code)]
 
 mod crash;
@@ -36,7 +37,8 @@ usage: platodb [--version | --help]
        platodb session FILE [busy=MS]  transactions, one command a line
        platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
        platodb disasm PROGRAM.pbc      a program as assembly
-       platodb run FILE PROGRAM [ARG...]  run a program (.pasm or .pbc)
+       platodb run FILE PROGRAM [ARG...]  run a program (.pasm or .pbc);
+                                PLATODB_NOW=ts:N, PLATODB_SEED=N fix the host
        platodb debug key VALUE...      encode a key, part by part
        platodb debug decode HEX        decode a key
        platodb debug sort VALUE...     sort values by their key bytes

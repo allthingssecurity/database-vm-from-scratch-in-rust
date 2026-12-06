@@ -1,0 +1,12 @@
+[package]
+name = "platodb-conformance"
+description = "Runs platodb's conformance suite, natively and as WebAssembly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+platodb-format = { path = "../platodb-format" }
+platodb-store = { path = "../platodb-store" }
+platodb-vm = { path = "../platodb-vm" }

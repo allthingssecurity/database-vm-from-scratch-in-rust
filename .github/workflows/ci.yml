@@ -103,6 +103,14 @@ jobs:
       - name: Chapter 9 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch09-bytecode\run.ps1
+      # The conformance suite natively (and, where wasmtime is installed,
+      # as wasm32-wasip2), with the build's NaN and maths-library facts.
+      - name: Chapter 10 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch10-semantics/run.sh
+      - name: Chapter 10 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch10-semantics\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7
@@ -181,6 +189,9 @@ jobs:
       # The same story natively and under wasmtime, compared byte for byte.
       - name: Chapter 9
         run: ../ch09-bytecode/run.sh
+      # The suite native and under wasmtime; the transcripts must match.
+      - name: Chapter 10
+        run: ../ch10-semantics/run.sh
       - name: Keep the files the wasm build wrote
         uses: actions/upload-artifact@v7
         with:

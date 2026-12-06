@@ -1,0 +1,19 @@
+== truth_table
+(true, true, true, true, false)
+(true, false, false, true, true)
+(true, NULL, NULL, true, true)
+(false, true, false, true, true)
+(false, false, false, false, false)
+(false, NULL, false, NULL, true)
+(NULL, true, NULL, true, true)
+(NULL, false, false, NULL, true)
+(NULL, NULL, NULL, NULL, false)
+9 rows, 0 changes
+== not
+(false, true, NULL)
+1 row, 0 changes
+== where_null
+(false)
+1 row, 0 changes
+== not_a_bool
+error 42804: instruction 1 (and r1, r0, r0): argument of and must be bool, not int

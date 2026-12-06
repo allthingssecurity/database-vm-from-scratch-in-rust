@@ -33,14 +33,23 @@ pub enum Op {
     JumpIfNull,
     Load,
     Move,
+    Cast,
+    And,
+    Or,
+    Not,
     Eq,
     Ne,
     Lt,
     Le,
     Gt,
     Ge,
+    IsDistinct,
     Add,
     Sub,
+    Mul,
+    Div,
+    Rem,
+    Neg,
     MakeKey,
     MakeRow,
     Column,
@@ -63,6 +72,10 @@ pub enum Op {
     Commit,
     Rollback,
     Emit,
+    Length,
+    LowerAscii,
+    Now,
+    Random,
 }
 
 use Arg::*;
@@ -78,9 +91,14 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::JumpIf,     0x03, "jump_if",      &[Reg, Label]),
     (Op::JumpIfNot,  0x04, "jump_if_not",  &[Reg, Label]),
     (Op::JumpIfNull, 0x05, "jump_if_null", &[Reg, Label]),
-    // registers and constants (8.2.2)
+    // registers and constants (8.2.2), casts (chapter 10)
     (Op::Load,       0x10, "load",         &[Reg, Const]),
     (Op::Move,       0x11, "move",         &[Reg, Reg]),
+    (Op::Cast,       0x12, "cast",         &[Reg, Reg]),
+    // three-valued logic (8.2.3, chapter 10)
+    (Op::And,        0x14, "and",          &[Reg, Reg, Reg]),
+    (Op::Or,         0x15, "or",           &[Reg, Reg, Reg]),
+    (Op::Not,        0x16, "not",          &[Reg, Reg]),
     // comparison (8.2.3) and arithmetic (8.2.4)
     (Op::Eq,         0x18, "eq",           &[Reg, Reg, Reg]),
     (Op::Ne,         0x19, "ne",           &[Reg, Reg, Reg]),
@@ -88,8 +106,13 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::Le,         0x1b, "le",           &[Reg, Reg, Reg]),
     (Op::Gt,         0x1c, "gt",           &[Reg, Reg, Reg]),
     (Op::Ge,         0x1d, "ge",           &[Reg, Reg, Reg]),
+    (Op::IsDistinct, 0x1e, "is_distinct",  &[Reg, Reg, Reg]),
     (Op::Add,        0x20, "add",          &[Reg, Reg, Reg]),
     (Op::Sub,        0x21, "sub",          &[Reg, Reg, Reg]),
+    (Op::Mul,        0x22, "mul",          &[Reg, Reg, Reg]),
+    (Op::Div,        0x23, "div",          &[Reg, Reg, Reg]),
+    (Op::Rem,        0x24, "rem",          &[Reg, Reg, Reg]),
+    (Op::Neg,        0x25, "neg",          &[Reg, Reg]),
     // keys and rows (8.2.6)
     (Op::MakeKey,    0x28, "make_key",     &[Reg, Regs]),
     (Op::MakeRow,    0x29, "make_row",     &[Reg, Regs]),
@@ -117,6 +140,12 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::Rollback,   0x4a, "rollback",     &[]),
     // output (8.2.10)
     (Op::Emit,       0x50, "emit",         &[Regs]),
+    // text (8.2.5, chapter 10)
+    (Op::Length,     0x58, "length",       &[Reg, Reg]),
+    (Op::LowerAscii, 0x59, "lower_ascii",  &[Reg, Reg]),
+    // the host (8.2.13, chapter 10): the only way to the clock and chance
+    (Op::Now,        0x60, "now",          &[Reg]),
+    (Op::Random,     0x61, "random",       &[Reg]),
 ];
 
 /// One instruction: an opcode and up to three operand slots, as a Lua 5

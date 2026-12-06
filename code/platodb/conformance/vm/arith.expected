@@ -8,4 +8,4 @@
 == overflow
 error 22003: instruction 2 (add r0, r0, r1): integer out of range
 == not_ints
-error 42883: instruction 2 (add r2, r0, r1): add needs two ints, found int and text
+error 42883: instruction 2 (add r2, r0, r1): operator does not exist: int + text

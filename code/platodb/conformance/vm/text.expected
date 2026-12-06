@@ -1,0 +1,13 @@
+== binary_order
+(true, false, true, true)
+1 row, 0 changes
+== nocase
+('École', 'a', true, false, true, true)
+1 row, 0 changes
+== length
+(1, 2, 2)
+1 row, 0 changes
+== key_too_long
+error 54000: instruction 1 (make_key r1, r0..r0): key of 523 bytes is over the limit of 512
+== not_utf8
+error XX001: instruction 1 (column r1, r0, 0): column: text is not UTF-8 at offset 3
