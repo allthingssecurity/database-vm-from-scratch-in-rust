@@ -7,8 +7,10 @@ key-value store and one file format. The same database file works in a command-l
 server that speaks the Postgres protocol, and in the browser (WebAssembly with OPFS storage), on Linux, macOS and
 Windows.
 
-**Early access:** chapters land here as they are written. Each chapter's code is a git tag `chNN`, and every tag
-is built and tested on Linux, macOS and Windows by the workflow in `.github/workflows/ci.yml`.
+**Early access:** chapters 1 to 8 of 25 are out; the rest land here as they are written. Each chapter's code is a
+git tag `chNN` (`ch02` to `ch08` so far), built and tested on macOS and on a fresh Linux VM; the logs are in
+`results/raw/` and `results/verify/`. Windows results come in a later pass (`.github/workflows/ci.yml` holds the
+cross-OS workflow).
 
 Every program here ran for real; `results/raw/` holds the outputs the book quotes.
 
