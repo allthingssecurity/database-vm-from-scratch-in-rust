@@ -1,0 +1,28 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-06. A one-off run of
+# platodb-vm/tests/roundtrip.rs (damaged_programs) with a temporary patch that compares each damaged
+# program that loads with its original and counts what differs (first difference in the order name,
+# registers, constants, cursors, code length, opcode, operand). The patch is not committed.
+#
+#   Ok(p) => { loaded += 1; let o = Program::decode(orig).unwrap();
+#       let what = if o.name != p.name { "name" } else if o.regs != p.regs { "regs" }
+#           else if o.consts != p.consts { "consts" } else if o.cursors != p.cursors { "cursors" }
+#           else if o.code.len() != p.code.len() { "code len" }
+#           else if o.code.iter().zip(&p.code).any(|(x, y)| x.op != y.op) { "opcode" }
+#           else if o.code != p.code { "operand" } else { "same" };
+#       *why.entry(format!("LOADED {what}")).or_default() += 1; ...
+$ cargo test -q --release --locked --test roundtrip damaged -- --nocapture
+running 1 test
+10000 damaged programs: 10000 rejected by the checksum alone; with the checksum fixed, 9833 rejected, 167 loaded
+      1  LOADED consts
+     58  LOADED name
+     14  LOADED opcode
+     62  LOADED operand
+     19  LOADED regs
+     13  LOADED same
+   1454  a name, register or cursor declaration
+    592  a number or a constant
+    721  magic
+    627  operand out of range
+   4850  section order or length
+   1227  unknown opcode
+    362  version or flags
