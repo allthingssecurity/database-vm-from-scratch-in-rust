@@ -1,0 +1,178 @@
+//! `platodb-conformance [DIR] [--transcript FILE]`: runs the suite in DIR
+//! (default `conformance`) and prints one line per file and a total.
+//! Exit status 1 if any case differs from its expected output.
+//!
+//! `--about` prints what differs from build to build below the spec: the
+//! target, the NaN the CPU makes, and the platform's maths library.
+//! `--libm FILE` writes that library's results for 10,000 inputs, and
+//! `--libm-diff A B` counts the results two builds disagree on.
+#![forbid(unsafe_code)]
+
+use platodb_conformance::run_suite;
+use platodb_format::crc32c;
+use platodb_format::value::canonical_float;
+use std::hint::black_box;
+use std::path::Path;
+use std::process::ExitCode;
+
+/// The CPU and system this build was compiled for: what may differ
+/// between builds, while the transcript may not.
+fn build() -> String {
+    // std names no OS for WASI (consts::OS is empty there).
+    let os = match std::env::consts::OS {
+        "" if cfg!(target_os = "wasi") => "wasi",
+        "" => "none",
+        os => os,
+    };
+    format!("{}-{os}", std::env::consts::ARCH)
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["--about"] => {
+            about();
+            Ok(true)
+        }
+        ["--libm", out] => libm_write(Path::new(out)).map(|()| true),
+        ["--libm-diff", a, b] => {
+            libm_diff(Path::new(a), Path::new(b)).map(|()| true)
+        }
+        _ => suite(&args),
+    };
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("platodb-conformance: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn suite(args: &[String]) -> Result<bool, String> {
+    let (mut dir, mut transcript) = ("conformance".to_string(), None);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--transcript" => transcript = it.next().cloned(),
+            s if !s.starts_with("--") => dir = s.to_string(),
+            s => return Err(format!("unknown option {s}")),
+        }
+    }
+    let r = run_suite(Path::new(&dir))?;
+    println!(
+        "platodb-conformance {}: build {}",
+        env!("CARGO_PKG_VERSION"),
+        build()
+    );
+    for f in &r.files {
+        let verdict = match &f.failure {
+            None => "pass".to_string(),
+            Some(why) => format!("FAIL: {why}"),
+        };
+        println!("  {:<20} {:>3} {:<9} {verdict}", f.name, f.cases, f.unit);
+    }
+    let failed = r.files.iter().filter(|f| f.failure.is_some()).count();
+    println!(
+        "{} files, {} cases: {}",
+        r.files.len(),
+        r.cases(),
+        if failed == 0 {
+            "all pass".to_string()
+        } else {
+            format!("{failed} files FAIL")
+        }
+    );
+    println!(
+        "transcript: {} lines, crc32c {:08x}",
+        r.transcript.lines().count(),
+        crc32c::checksum(r.transcript.as_bytes())
+    );
+    if let Some(path) = transcript {
+        std::fs::write(&path, &r.transcript)
+            .map_err(|e| format!("{path}: {e}"))?;
+    }
+    Ok(r.passed())
+}
+
+/// The inputs of the libm comparison: 10,000 numbers in [-10, 10) from
+/// SplitMix64, the same on every build.
+fn inputs() -> Vec<f64> {
+    let mut s = 1;
+    (0..10_000)
+        .map(|_| {
+            let u = platodb_vm::host::splitmix64(&mut s) >> 11;
+            u as f64 / (1u64 << 53) as f64 * 20.0 - 10.0
+        })
+        .collect()
+}
+
+const FUNCS: [&str; 6] = ["exp", "sin", "ln", "pow", "cbrt", "sqrt"];
+
+/// Each input through the platform's maths library. black_box keeps the
+/// compiler from computing them at build time with its own maths.
+fn libm(x: f64) -> [f64; 6] {
+    let x = black_box(x);
+    let a = x.abs();
+    [x.exp(), x.sin(), a.ln(), a.powf(1.7), x.cbrt(), a.sqrt()]
+}
+
+fn about() {
+    println!("build: {}", build());
+    let (a, b) = black_box((f64::INFINITY, f64::INFINITY));
+    let nan = a - b;
+    println!("inf - inf as the CPU makes it: {:016x}", nan.to_bits());
+    println!(
+        "the same, made canonical:      {:016x}",
+        canonical_float(nan).to_bits()
+    );
+    let mut crc = [0u32; 6];
+    for x in inputs() {
+        for (c, y) in crc.iter_mut().zip(libm(x)) {
+            *c = crc32c::append(*c, &y.to_bits().to_le_bytes());
+        }
+    }
+    print!("libm on 10000 inputs, crc32c of the result bits:");
+    for (name, c) in FUNCS.iter().zip(crc) {
+        print!(" {name} {c:08x}");
+    }
+    println!();
+}
+
+fn libm_write(out: &Path) -> Result<(), String> {
+    let mut s = String::new();
+    for x in inputs() {
+        let bits: Vec<String> = libm(x)
+            .iter()
+            .map(|y| format!("{:016x}", y.to_bits()))
+            .collect();
+        s.push_str(&bits.join(" "));
+        s.push('\n');
+    }
+    std::fs::write(out, s).map_err(|e| format!("{}: {e}", out.display()))
+}
+
+fn libm_diff(a: &Path, b: &Path) -> Result<(), String> {
+    let read = |p: &Path| {
+        std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let (a, b) = (read(a)?, read(b)?);
+    let mut differ = [0usize; 6];
+    let mut n = 0;
+    for (la, lb) in a.lines().zip(b.lines()) {
+        n += 1;
+        for (i, (x, y)) in la.split(' ').zip(lb.split(' ')).enumerate().take(6)
+        {
+            if x != y {
+                differ[i] += 1;
+            }
+        }
+    }
+    print!("of {n} results, different:");
+    for (name, d) in FUNCS.iter().zip(differ) {
+        print!(" {name} {d}");
+    }
+    println!();
+    Ok(())
+}

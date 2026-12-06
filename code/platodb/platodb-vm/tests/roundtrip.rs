@@ -36,11 +36,15 @@ fn round_trip(p: &Program) {
     assert_eq!(disassemble(&again), text);
 }
 
-/// The chapter's programs and every conformance program.
+/// The chapters' programs and every conformance program.
 fn known_sources() -> Vec<String> {
     let base = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut out = Vec::new();
-    for dir in ["../../ch09-bytecode", "../conformance/vm"] {
+    for dir in [
+        "../../ch09-bytecode",
+        "../../ch10-semantics",
+        "../conformance/vm",
+    ] {
         let mut files: Vec<_> = std::fs::read_dir(base.join(dir))
             .unwrap()
             .filter_map(|e| e.ok().map(|e| e.path()))

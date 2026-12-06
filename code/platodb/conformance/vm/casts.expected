@@ -1,0 +1,18 @@
+== int_to_float
+(9007199254740992.0)
+1 row, 0 changes
+== float_to_int
+(4, 2, -2, 2, 0)
+1 row, 0 changes
+== nan_to_int
+error 22003: instruction 1 (cast r1, r0): integer out of range
+== too_big_for_int
+error 22003: instruction 1 (cast r1, r0): integer out of range
+== to_text
+('0.30000000000000004', '0.3333333333333333', '1e300', '100.0', '-0.0', 'nan', '-42', 'true')
+1 row, 0 changes
+== timestamps
+(ts:1796169600000000, 1796169600000000)
+1 row, 0 changes
+== no_such_cast
+error 42846: instruction 1 (cast r1, r0): cannot cast type bool to int

@@ -48,6 +48,8 @@ impl StoreError {
             StoreError::InTransaction => Some("25001"),
             // PostgreSQL's io_error: class 58, "system error".
             StoreError::Sync(..) => Some("58030"),
+            // PostgreSQL's program_limit_exceeded (chapter 10).
+            StoreError::KeyTooLong { .. } => Some("54000"),
             _ => None,
         }
     }

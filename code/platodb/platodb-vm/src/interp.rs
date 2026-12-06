@@ -9,12 +9,18 @@
 //! error and rolls its transaction back; nothing panics.
 
 use crate::disasm::instr_text;
+use crate::eval::{self, Fault, fault};
+use crate::host::{Host, splitmix64};
 use crate::op::{Instr, Op};
 use crate::program::{Mode, Program, Type};
+use platodb_format::key::MAX_KEY_LEN;
+use platodb_format::value::canonical_float;
 use platodb_format::{Value, key, row};
 use platodb_store::{BTree, Cursor, Pager, Seek, StoreError, Txn};
-use std::cmp::Ordering;
 use std::fmt;
+
+/// Spec 3.5: the longest value a register may hold as a row.
+pub const MAX_VALUE_LEN: usize = 1_000_000_000;
 
 /// What a run did, in counts that are the same on every machine.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -51,19 +57,6 @@ impl fmt::Display for VmError {
 
 impl std::error::Error for VmError {}
 
-/// An error before we attach the instruction it happened at.
-struct Fault {
-    code: Option<&'static str>,
-    msg: String,
-}
-
-fn fault(code: &'static str, msg: impl Into<String>) -> Fault {
-    Fault {
-        code: Some(code),
-        msg: msg.into(),
-    }
-}
-
 impl From<StoreError> for Fault {
     fn from(e: StoreError) -> Fault {
         Fault {
@@ -90,26 +83,33 @@ enum Cur<'t> {
     Open(Cursor<'t>),
 }
 
-struct Machine<'p> {
+struct Machine<'p, 'h> {
     p: &'p Program,
     regs: Vec<Value>,
     pc: usize,
     txn: Option<Mode>,
     stats: Stats,
     trace: bool,
+    host: &'h mut dyn Host,
+    /// The run's time, asked of the host once, at the first `now`.
+    now: Option<i64>,
+    /// The random generator's state, seeded by the host once.
+    rng: Option<u64>,
 }
 
 /// Runs `p` on the database behind `pager`. `args` fill the parameter
-/// registers; `out` receives every emitted row. If the program fails,
-/// its open transaction is rolled back and nothing it wrote remains.
+/// registers; `host` answers `now` and `random`; `out` receives every
+/// emitted row. If the program fails, its open transaction is rolled
+/// back and nothing it wrote remains.
 pub fn run(
     p: &Program,
     pager: &mut Pager,
     args: &[Value],
+    host: &mut dyn Host,
     trace: bool,
     out: &mut dyn FnMut(&[Value]),
 ) -> Result<Stats, VmError> {
-    let mut m = Machine::new(p, args, trace)?;
+    let mut m = Machine::new(p, args, host, trace)?;
     let result = m.drive(pager, out);
     if result.is_err() && pager.txn() != Txn::None {
         pager.rollback().map_err(|e| m.error(None, e.into()))?;
@@ -117,10 +117,11 @@ pub fn run(
     result.map(|()| m.stats)
 }
 
-impl<'p> Machine<'p> {
+impl<'p, 'h> Machine<'p, 'h> {
     fn new(
         p: &'p Program,
         args: &[Value],
+        host: &'h mut dyn Host,
         trace: bool,
     ) -> Result<Self, VmError> {
         let mut m = Machine {
@@ -130,6 +131,9 @@ impl<'p> Machine<'p> {
             txn: None,
             stats: Stats::default(),
             trace,
+            host,
+            now: None,
+            rng: None,
         };
         let params: Vec<usize> =
             (0..p.regs.len()).filter(|&r| p.regs[r].param).collect();
@@ -267,20 +271,54 @@ impl<'p> Machine<'p> {
             }
             Op::Load => self.set(a, self.p.consts[b].clone())?,
             Op::Move => self.set(a, self.regs[b].clone())?,
-            Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-                let v = compare(ins.op, &self.regs[b], &self.regs[c]);
+            Op::Cast => {
+                let v = eval::cast(&self.regs[b], self.p.regs[a].ty)?;
                 self.set(a, v)?;
             }
-            Op::Add | Op::Sub => {
-                let v = arith(ins.op, &self.regs[b], &self.regs[c])?;
+            Op::And | Op::Or => {
+                let v = eval::logic(ins.op, &self.regs[b], &self.regs[c])?;
                 self.set(a, v)?;
+            }
+            Op::Not => self.set(a, eval::not(&self.regs[b])?)?,
+            Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                let v = eval::compare(ins.op, &self.regs[b], &self.regs[c]);
+                self.set(a, v)?;
+            }
+            Op::IsDistinct => {
+                let v = eval::is_distinct(&self.regs[b], &self.regs[c]);
+                self.set(a, v)?;
+            }
+            Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => {
+                let v = eval::arith(ins.op, &self.regs[b], &self.regs[c])?;
+                self.set(a, v)?;
+            }
+            Op::Neg => self.set(a, eval::neg(&self.regs[b])?)?,
+            Op::Length => self.set(a, eval::length(&self.regs[b])?)?,
+            Op::LowerAscii => self.set(a, eval::lower_ascii(&self.regs[b])?)?,
+            // The host is asked once per run; every later `now` gives
+            // the same moment, as PostgreSQL's now() does in a
+            // transaction (spec 13.2.1).
+            Op::Now => {
+                let t = *self.now.get_or_insert_with(|| self.host.now());
+                self.set(a, Value::Timestamp(t))?;
+            }
+            Op::Random => {
+                let s = self.rng.get_or_insert_with(|| self.host.seed());
+                let x = splitmix64(s) as i64;
+                self.set(a, Value::Int(x))?;
             }
             Op::MakeKey => {
                 let k = key::encode(&self.regs[b..b + c]);
+                if k.len() > MAX_KEY_LEN {
+                    return Err(too_long("key", k.len(), MAX_KEY_LEN));
+                }
                 self.set(a, Value::Bytes(k))?;
             }
             Op::MakeRow => {
                 let r = row::encode(&self.regs[b..b + c]);
+                if r.len() > MAX_VALUE_LEN {
+                    return Err(too_long("row", r.len(), MAX_VALUE_LEN));
+                }
                 self.set(a, Value::Bytes(r))?;
             }
             Op::Column | Op::KeyColumn => {
@@ -444,7 +482,15 @@ impl<'p> Machine<'p> {
                 format!("r{r} is {}, the value is {}", decl.name(), t.name()),
             )),
             _ => {
-                self.regs[r] = v;
+                // Spec 2.1.4: a register holds only the canonical NaN,
+                // whichever NaN the CPU made (x86-64 makes a negative
+                // one, arm64 a positive one). -0.0 stays -0.0.
+                self.regs[r] = match v {
+                    Value::Float(f) if f.is_nan() => {
+                        Value::Float(canonical_float(f))
+                    }
+                    v => v,
+                };
                 Ok(())
             }
         }
@@ -474,6 +520,11 @@ impl<'p> Machine<'p> {
     }
 }
 
+fn too_long(what: &str, len: usize, max: usize) -> Fault {
+    let msg = format!("{what} of {len} bytes is over the limit of {max}");
+    fault("54000", msg)
+}
+
 fn no_txn() -> Fault {
     fault("25P01", "there is no transaction in progress")
 }
@@ -499,49 +550,6 @@ fn on_key<'a, 't>(
         _ => Err(fault(
             "24000",
             format!("cursor c{c} is not positioned on a key"),
-        )),
-    }
-}
-
-/// NULL compared with anything is NULL; otherwise values compare in the
-/// one order of spec 3.2.1. Chapter 10 writes these rules down in full.
-fn compare(op: Op, a: &Value, b: &Value) -> Value {
-    if matches!(a, Value::Null) || matches!(b, Value::Null) {
-        return Value::Null;
-    }
-    let o = a.key_cmp(b);
-    Value::Bool(match op {
-        Op::Eq => o == Ordering::Equal,
-        Op::Ne => o != Ordering::Equal,
-        Op::Lt => o == Ordering::Less,
-        Op::Le => o != Ordering::Greater,
-        Op::Gt => o == Ordering::Greater,
-        _ => o != Ordering::Less,
-    })
-}
-
-/// Integer arithmetic; an overflow is an error, never a wrapped number
-/// (PostgreSQL's 22003). Chapter 10 adds floats and their rules.
-fn arith(op: Op, a: &Value, b: &Value) -> Result<Value, Fault> {
-    match (a, b) {
-        (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
-        (Value::Int(x), Value::Int(y)) => {
-            let r = if op == Op::Add {
-                x.checked_add(*y)
-            } else {
-                x.checked_sub(*y)
-            };
-            r.map(Value::Int)
-                .ok_or_else(|| fault("22003", "integer out of range"))
-        }
-        _ => Err(fault(
-            "42883",
-            format!(
-                "{} needs two ints, found {} and {}",
-                op.name(),
-                a.type_name(),
-                b.type_name()
-            ),
         )),
     }
 }

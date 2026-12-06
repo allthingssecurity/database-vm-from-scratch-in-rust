@@ -1,0 +1,288 @@
+//! platodb's conformance suite (spec 14): files of cases, each with the
+//! exact output the spec requires. A build conforms when every case
+//! gives exactly the expected bytes. The same code runs natively and as
+//! wasm32-wasip2 under wasmtime, and each run also writes a transcript
+//! of everything the cases produced, so two builds can be compared byte
+//! for byte, not only against the expected outputs.
+//!
+//! Chapter 10 has two kinds of files: vectors (`format/keys.txt`,
+//! `format/rows.txt`: values on the left, the bytes on the right) and VM
+//! programs (`vm/*.pasm`, with the output in `vm/*.expected`). Chapter 13
+//! adds `.sql` cases.
+#![forbid(unsafe_code)]
+
+use platodb_format::key::encode_dir;
+use platodb_format::literal::{parse_hex, parse_key_part, parse_value};
+use platodb_format::{Value, crc32c, row};
+use platodb_store::{MemVfs, Options, Pager, Vfs, wal_path};
+use platodb_vm::{Fixed, assemble, run};
+use std::path::Path;
+
+/// The host every case sees (spec 14.2): 2026-12-02T00:00:00Z, seed 10.
+pub const HOST: Fixed = Fixed {
+    now: 1_796_169_600_000_000,
+    seed: 10,
+};
+
+/// One file of the suite: how many cases it holds, and the first
+/// difference from the expected output if there is one.
+pub struct FileResult {
+    pub name: String,
+    pub cases: usize,
+    pub unit: &'static str,
+    pub failure: Option<String>,
+}
+
+pub struct Report {
+    pub files: Vec<FileResult>,
+    /// What every case produced, file by file: the bytes two builds must
+    /// share.
+    pub transcript: String,
+}
+
+impl Report {
+    pub fn cases(&self) -> usize {
+        self.files.iter().map(|f| f.cases).sum()
+    }
+
+    pub fn passed(&self) -> bool {
+        self.files.iter().all(|f| f.failure.is_none())
+    }
+}
+
+/// Runs every case under `root` (the `conformance` folder), in a fixed
+/// order: the format vectors, then the VM programs by file name.
+pub fn run_suite(root: &Path) -> Result<Report, String> {
+    let mut report = Report {
+        files: Vec::new(),
+        transcript: String::new(),
+    };
+    for (name, enc) in [
+        ("format/keys.txt", Encoding::Key),
+        ("format/rows.txt", Encoding::Row),
+    ] {
+        let src = read(&root.join(name))?;
+        let (got, want, cases) = vectors(&src, enc)?;
+        add(&mut report, name, cases, "vectors", &got, &want);
+    }
+    let mut pasm: Vec<String> = std::fs::read_dir(root.join("vm"))
+        .map_err(|e| format!("{}: {e}", root.join("vm").display()))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".pasm"))
+        .collect();
+    pasm.sort();
+    for file in pasm {
+        let path = root.join("vm").join(&file);
+        let src = read(&path)?;
+        let want = read(&path.with_extension("expected"))?;
+        let (got, files) = run_programs(&src)?;
+        let name = format!("vm/{file}");
+        let cases = programs(&src).len();
+        add(&mut report, &name, cases, "programs", &got, &want);
+        // Not part of the expected output (how a writer splits pages is
+        // its own choice, spec 4.4.5), but part of the transcript: the
+        // files themselves must be the same bytes on every build.
+        report.transcript.push_str(&files);
+    }
+    Ok(report)
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    let s = std::fs::read_to_string(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    // Expected outputs are LF (.gitattributes); a checkout that turned
+    // them into CR LF still compares equal.
+    Ok(s.replace("\r\n", "\n"))
+}
+
+fn add(
+    r: &mut Report,
+    name: &str,
+    cases: usize,
+    unit: &'static str,
+    got: &str,
+    want: &str,
+) {
+    let failure = first_difference(got, want);
+    r.transcript.push_str(&format!("## {name}\n{got}"));
+    r.files.push(FileResult {
+        name: name.to_string(),
+        cases,
+        unit,
+        failure,
+    });
+}
+
+/// The first line where `got` and `want` differ, both shown.
+fn first_difference(got: &str, want: &str) -> Option<String> {
+    if got == want {
+        return None;
+    }
+    let (mut g, mut w) = (got.lines(), want.lines());
+    for n in 1.. {
+        match (g.next(), w.next()) {
+            (Some(a), Some(b)) if a == b => {}
+            (a, b) => {
+                let (a, b) = (a.unwrap_or("(end)"), b.unwrap_or("(end)"));
+                return Some(format!("line {n}: got {a}, want {b}"));
+            }
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy)]
+enum Encoding {
+    Key,
+    Row,
+}
+
+/// A vector file: `literals => hex` per line. The output repeats each
+/// line with the bytes this build encodes, so it equals the file's case
+/// lines exactly when every encoding is right.
+fn vectors(
+    src: &str,
+    enc: Encoding,
+) -> Result<(String, String, usize), String> {
+    let (mut got, mut want, mut n) = (String::new(), String::new(), 0);
+    for line in src.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (lhs, rhs) = line
+            .split_once("=>")
+            .ok_or_else(|| format!("not a vector: {line}"))?;
+        let lhs = lhs.trim();
+        let bytes = match enc {
+            Encoding::Key => {
+                let parts = lhs
+                    .split_whitespace()
+                    .map(parse_key_part)
+                    .collect::<Result<Vec<_>, _>>()?;
+                encode_dir(&parts)
+            }
+            Encoding::Row => {
+                let values = row_values(lhs)?;
+                let bytes = row::encode(&values);
+                // A row must also read back into the bytes it came from.
+                let back = row::decode(&bytes).map_err(|e| e.to_string())?;
+                if row::encode(&back) != bytes {
+                    return Err(format!("row does not read back: {line}"));
+                }
+                bytes
+            }
+        };
+        let want_bytes =
+            parse_hex(rhs).ok_or_else(|| format!("bad hex: {line}"))?;
+        got.push_str(&format!("{lhs} => {}\n", spaced(&bytes)));
+        want.push_str(&format!("{lhs} => {}\n", spaced(&want_bytes)));
+        n += 1;
+    }
+    Ok((got, want, n))
+}
+
+/// A row's values, written as literals between parentheses:
+/// `(1, 'a', NULL)`. Text literals may hold commas, so split with care.
+fn row_values(s: &str) -> Result<Vec<Value>, String> {
+    let body = s
+        .strip_prefix('(')
+        .and_then(|r| r.strip_suffix(')'))
+        .ok_or_else(|| format!("a row is (v, ...): {s}"))?;
+    let mut out = Vec::new();
+    let (mut part, mut quoted) = (String::new(), false);
+    for c in body.chars() {
+        match c {
+            '\'' => {
+                quoted = !quoted;
+                part.push(c);
+            }
+            ',' if !quoted => {
+                out.push(parse_value(part.trim())?);
+                part.clear();
+            }
+            c => part.push(c),
+        }
+    }
+    if !part.trim().is_empty() {
+        out.push(parse_value(part.trim())?);
+    }
+    Ok(out)
+}
+
+fn spaced(b: &[u8]) -> String {
+    let h: Vec<String> = b.iter().map(|x| format!("{x:02x}")).collect();
+    h.join(" ")
+}
+
+fn count(n: u64, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+/// The text of `src` split at each `.program` line.
+pub fn programs(src: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut head = String::new();
+    for line in src.lines() {
+        if line.starts_with(".program") {
+            out.push(String::new());
+        }
+        let part = out.last_mut().unwrap_or(&mut head);
+        part.push_str(line);
+        part.push('\n');
+    }
+    out
+}
+
+/// Runs the programs of one file in order on one new database in memory.
+/// Returns what they printed, and a line about each file they left.
+fn run_programs(src: &str) -> Result<(String, String), String> {
+    let vfs = MemVfs::new();
+    let path = Path::new("case.db");
+    let e = |e: platodb_store::StoreError| e.to_string();
+    Pager::create(&vfs, path, Options::default())
+        .and_then(|p| p.close())
+        .map_err(e)?;
+    let mut out = String::new();
+    for text in programs(src) {
+        let p = assemble(&text).map_err(|e| format!("{e}\n{text}"))?;
+        out.push_str(&format!("== {}\n", p.name));
+        let mut pager =
+            Pager::open(&vfs, path, Options::default()).map_err(e)?;
+        let mut emit = |row: &[Value]| {
+            let s: Vec<String> = row.iter().map(|v| v.to_string()).collect();
+            out.push_str(&format!("({})\n", s.join(", ")));
+        };
+        let mut host = HOST;
+        match run(&p, &mut pager, &[], &mut host, false, &mut emit) {
+            Ok(s) => out.push_str(&format!(
+                "{}, {}\n",
+                count(s.rows, "row"),
+                count(s.changes, "change")
+            )),
+            Err(err) => out.push_str(&format!("{err}\n")),
+        }
+        pager.close().map_err(e)?;
+    }
+    let mut files = String::new();
+    for p in [path.to_path_buf(), wal_path(path)] {
+        let Ok(f) = vfs.open(&p, false) else {
+            files.push_str(&format!("file {}: none\n", p.display()));
+            continue;
+        };
+        let mut b = vec![0u8; f.size().map_err(|e| e.to_string())? as usize];
+        f.read_at(&mut b, 0).map_err(|e| e.to_string())?;
+        files.push_str(&format!(
+            "file {}: {} bytes, crc32c {:08x}\n",
+            p.display(),
+            b.len(),
+            crc32c::checksum(&b)
+        ));
+    }
+    Ok((out, files))
+}

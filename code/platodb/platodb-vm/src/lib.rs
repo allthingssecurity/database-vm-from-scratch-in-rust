@@ -1,17 +1,22 @@
 //! platodb's virtual machine. Chapter 9: the program format (`.pbc`), the
 //! instruction set, platodb assembly with an assembler and a disassembler
-//! that round-trip, and the interpreter. Chapter 10 writes the semantics
-//! down and tests them on every build; chapter 11 adds the verifier.
+//! that round-trip, and the interpreter. Chapter 10: the instructions
+//! that compute values (`eval`), with their semantics written down in the
+//! spec, and the host interface for the clock and random numbers
+//! (`host`). Chapter 11 adds the verifier.
 #![forbid(unsafe_code)]
 
 pub mod asm;
 pub mod disasm;
+mod eval;
+pub mod host;
 pub mod interp;
 pub mod op;
 pub mod program;
 
 pub use asm::{AsmError, assemble};
 pub use disasm::disassemble;
+pub use host::{Fixed, Host};
 pub use interp::{Stats, VmError, run};
 pub use op::{Instr, Op};
 pub use program::{LoadError, Program};

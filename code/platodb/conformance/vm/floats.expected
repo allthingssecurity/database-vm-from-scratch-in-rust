@@ -1,0 +1,25 @@
+== order_matters
+(0.30000000000000004, 0.6000000000000001, 0.6, false)
+1 row, 0 changes
+== special_values
+(nan, nan, inf, -0.0, true, true, true)
+1 row, 0 changes
+== stored
+(x'218000000000000000', x'020404000000000000f87f0000000000000080', 0.0, nan, -0.0)
+1 row, 1 change
+== overflow
+error 22003: instruction 2 (mul r0, r0, r1): value out of range: overflow
+== underflow
+error 22003: instruction 1 (mul r0, r0, r0): value out of range: underflow
+== div_by_zero
+error 22012: instruction 2 (div r0, r0, r1): division by zero
+== nan_div_zero
+(nan)
+1 row, 0 changes
+== int_plus_float
+error 42883: instruction 2 (add r1, r0, r1): operator does not exist: int + float
+== float_rem
+error 42883: instruction 1 (rem r0, r0, r0): operator does not exist: float % float
+== int_below_float
+(true, 1.0, true)
+1 row, 0 changes

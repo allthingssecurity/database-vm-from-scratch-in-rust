@@ -18,6 +18,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "platodb-conformance"
+version = "0.1.0"
+dependencies = [
+ "platodb-format",
+ "platodb-store",
+ "platodb-vm",
+]
+
+[[package]]
 name = "platodb-format"
 version = "0.1.0"
 
@@ -34,6 +43,7 @@ dependencies = [
 name = "platodb-vm"
 version = "0.1.0"
 dependencies = [
+ "platodb-conformance",
  "platodb-format",
  "platodb-store",
 ]

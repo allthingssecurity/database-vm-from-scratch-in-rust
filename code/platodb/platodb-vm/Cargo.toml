@@ -9,3 +9,7 @@ license.workspace = true
 [dependencies]
 platodb-format = { path = "../platodb-format" }
 platodb-store = { path = "../platodb-store" }
+
+[dev-dependencies]
+# Chapter 10's runner; chapter 9's conformance test now calls it.
+platodb-conformance = { path = "../platodb-conformance" }

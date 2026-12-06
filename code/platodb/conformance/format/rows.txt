@@ -1,0 +1,23 @@
+# Row encoding vectors (spec 3.1). A row's values as platodb literals in
+# parentheses, "=>", the row's bytes in hex. Every implementation must
+# write exactly these bytes, and read them back into the same values.
+
+# One users row (id, name, city, joined, score): moved here from
+# platodb-format/tests/rows.rs in chapter 10.
+(-2, 'Ada', NULL, ts:1, 1.5) => 05 03 05 00 07 04 03 03 41 64 61 02 00 00 00 00 00 00 f8 3f
+
+# The empty row, and the three values with no body
+()                      => 00
+(NULL, false, true)     => 03 00 01 02
+
+# Integers are zigzag varints: 0 0, -1 1, 1 2, -2^63 the largest
+(0, -1, 1, 64)          => 04 03 03 03 03 00 01 02 80 01
+(-9223372036854775808)  => 01 03 ff ff ff ff ff ff ff ff ff 01
+
+# Floats keep every bit a key would lose: -0.0 stays -0.0 (spec 3.1);
+# every NaN is the canonical one (spec 2.1.4)
+(0.0, -0.0)             => 02 04 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 80
+(nan, inf, -inf)        => 03 04 04 04 00 00 00 00 00 00 f8 7f 00 00 00 00 00 00 f0 7f 00 00 00 00 00 00 f0 ff
+
+# Text is UTF-8 with its length in bytes: 'é' is two bytes
+('é', x'00ff')          => 02 05 06 02 c3 a9 02 00 ff
