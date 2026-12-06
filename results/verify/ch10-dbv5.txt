@@ -1,0 +1,688 @@
+# Verification of chapter 10 on lab VM dbv5 (fresh e2-standard-4, x86-64, made with code/lab/free-vm.sh dbv5 e2-standard-4 and set up as in chapter 2 with inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f), and copied to the VM first with copy-to.sh). The chapter's first run on real Linux x86-64. Tag ch10 (936b764) checked out in a worktree and pushed fresh with code/lab/push.sh dbv5 platodb ch10-semantics; each pass ran one script under flock on the VM's lock with setsid nohup into a log, saved here with record.sh dbv5 ... 'cat ~/ch10*.log'. Pass 1: fmt and clippy -D warnings clean (native and wasm32-wasip2); ./build.sh failed with "Permission denied": build.sh was committed as mode 100644 (FIXED: fix commit 8d86954 on top of 936b764, tag ch10 moved there, same change on main as 4966f22). run.sh (SQLITE3=/usr/local/bin/sqlite3): native x86_64-linux and wasm32-wasip2 under wasmtime both pass all 102 cases (13 files), transcripts 246 lines, 7319 bytes, crc32c 09918ab9, identical to each other and, compared with cmp on the Mac, to the Mac's arm64, wasm and Rosetta x86-64 transcripts (cksum 908960644); reports differ only in the build line. inf - inf as the CPU makes it: fff8000000000000 natively AND in wasm32 under wasmtime on x86-64 (the Mac's wasmtime on arm64 gave 7ff8...), 7ff8000000000000 once canonical. libm counts (Linux glibc 2.39 differs from the Mac's libraries, as the chapter expects "by platform"): native and wasm differ in exp 8 sin 283 ln 1 pow 8 cbrt 819 sqrt 0 (book, arm64 macOS and wasm: 26 396 6 17 1176 0); the wasm libm bits are identical on both hosts (0 differences against the Mac's libm-wasm.txt); pass 2 compares this VM's native libm with the Mac files. mint.pasm with the fixed host: same three lines as the Mac, native and wasm. sqlite.sql output identical to results/raw/ch10-run-mac.txt; pg.sql on this VM's PostgreSQL 19.0 identical to results/raw/ch10-pg-db10pg.txt. mindiv.c: SIGFPE, exit status 136. glibc 2.39 on the VM sorts "1-1 11" (en_US.UTF-8 and C). Pass 2: ./build.sh failed only in platodb-cli/tests/vm.rs, which reads ../../ch09-bytecode/scan.pasm (also platodb-vm/tests/roundtrip.rs reads ch09-bytecode and ch10-semantics): a reader with the repository has that folder, this push did not. collation.sh (Docker 29.1.3) reproduces 2.27 "11 1-1" and 2.39 "1-1 11". Pass 3, ch09-bytecode pushed too: build.sh 94 tests pass, 0 fail (as the book). check-listings.py on the Mac, ch10-semantics.md against the ch10 tree: 0 problems. Pass 4, the section 10.9 experiment on real x86-64 (canonical-NaN lines disabled in a throwaway copy): native and wasm32 under wasmtime both fail vm/floats.pasm with XX001 non-canonical NaN, transcript 245 lines, crc32c c92f486b, as under Rosetta; native and wasm transcripts identical.
+# VM dbv5, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-06 15:12 UTC
+#### pass 1: ~/ch10.log (tag ch10 = 936b764, pushed with push.sh dbv5 platodb ch10-semantics)
+== machine
+$ nproc; free -g | head -2; lsb_release -ds; uname -m
+4
+               total        used        free      shared  buff/cache   available
+Mem:              15           0          12           0           2          14
+Ubuntu 24.04.5 LTS
+x86_64
+[exit 0]
+== tools
+$ rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr "
+" " "; echo; wasmtime --version; sqlite3 --version | cut -d" " -f1-2; cc --version | head -1; ldd --version | head -1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/home/user/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+3.54.1 2026-10-16
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy (native)
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded libc v0.2.191
+    Checking platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+   Compiling libc v0.2.191
+    Checking platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+    Checking platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.39s
+[exit 0]
+== cargo clippy (wasm32-wasip2)
+$ cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings
+    Checking platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+    Checking platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.66s
+[exit 0]
+== ./build.sh (cargo build + cargo test)
+$ ./build.sh
+sh: 1: ./build.sh: Permission denied
+[exit 126]
+== ./run.sh with the official SQLite 3.54.1 shell
+$ SQLITE3=/usr/local/bin/sqlite3 ./run.sh
+== the suite, native build
+platodb-conformance 0.1.0: build x86_64-linux
+  format/keys.txt       33 vectors   pass
+  format/rows.txt        8 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  pass
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+13 files, 102 cases: all pass
+transcript: 246 lines, crc32c 09918ab9
+build: x86_64-linux
+inf - inf as the CPU makes it: fff8000000000000
+the same, made canonical:      7ff8000000000000
+libm on 10000 inputs, crc32c of the result bits: exp fe124845 sin ce9c8b76 ln 704ca21a pow 9d3f3624 cbrt 2ca16d06 sqrt 8527f1c0
+== the suite, wasm32-wasip2 build under wasmtime
+platodb-conformance 0.1.0: build wasm32-wasi
+  format/keys.txt       33 vectors   pass
+  format/rows.txt        8 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  pass
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+13 files, 102 cases: all pass
+transcript: 246 lines, crc32c 09918ab9
+build: wasm32-wasi
+inf - inf as the CPU makes it: fff8000000000000
+the same, made canonical:      7ff8000000000000
+libm on 10000 inputs, crc32c of the result bits: exp ca671486 sin be5c0a80 ln 415cd222 pow 3e87648c cbrt 124d171a sqrt 8527f1c0
+== compared with the native build
+transcript: native and wasm identical, 246 lines, 7319 bytes
+report lines that differ (native, then wasm):
+< platodb-conformance 0.1.0: build x86_64-linux
+> platodb-conformance 0.1.0: build wasm32-wasi
+libm, native and wasm: of 10000 results, different: exp 8 sin 283 ln 1 pow 8 cbrt 819 sqrt 0
+== the host: the system's clock and randomness, twice
+(-1613292272179351208, ts:1796569579785700)
+(ts:1799161579785700)
+2 rows, 0 changes, 8 instructions
+(-8980505142169801329, ts:1796569579791162)
+(ts:1799161579791162)
+2 rows, 0 changes, 8 instructions
+== a fixed host: PLATODB_NOW=ts:1796169600000000 PLATODB_SEED=10
+(614480483733483466, ts:1796169600000000)
+(ts:1798761600000000)
+2 rows, 0 changes, 8 instructions
+the wasm32-wasip2 build prints the same rows
+== the same rules in SQLite
+SELECT sqlite_version();
+3.54.1
+-- NULL and three-valued logic (spec 11.2)
+SELECT NULL = NULL, NULL AND 0, NULL OR 1, NULL IS NOT NULL;
+NULL|0|1|0
+-- Integers (spec 11.5)
+SELECT 9223372036854775807 + 1;
+9.2233720368547758e+18
+SELECT (-9223372036854775807 - 1) / -1;
+9.2233720368547758e+18
+SELECT 1 / 0, 1 % 0;
+NULL|NULL
+SELECT -7 / 2, -7 % 3;
+-3|-1
+-- Floats (spec 11.5)
+SELECT 0.1 + 0.2, 1.0 / 3, (0.1 + 0.2) + 0.3, 0.1 + (0.2 + 0.3);
+0.30000000000000004|0.33333333333333332|0.60000000000000009|0.6
+SELECT 1e308 * 10, 1e-300 * 1e-300, 1.0 / 0;
+Inf|0.0|NULL
+SELECT 9e999 - 9e999, -0.0;
+NULL|0.0
+-- Casts (spec 11.6)
+SELECT CAST(3.5 AS INTEGER), CAST(2.5 AS INTEGER), CAST(-2.5 AS INTEGER);
+3|2|-2
+SELECT CAST(9007199254740993 AS REAL);
+9007199254740992.0
+-- Comparison and collation (spec 11.3, 11.4)
+SELECT 1 < 0.5, 1 < 'a';
+0|1
+SELECT 'Z' < 'a', 'a' < 'B', '1-1' < '11';
+1|0|1
+SELECT '_' < 'A' COLLATE NOCASE, 'É' = 'é' COLLATE NOCASE;
+1|0
+SELECT length('é'), length(CAST('é' AS BLOB));
+1|2
+[exit 0]
+== transcripts and reports
+$ cd work && wc -lc native.txt wasm.txt && cksum native.txt wasm.txt && cmp native.txt wasm.txt && echo identical
+  246  7319 native.txt
+  246  7319 wasm.txt
+  492 14638 total
+908960644 7319 native.txt
+908960644 7319 wasm.txt
+identical
+[exit 0]
+== mindiv.c (the CPU divide, no check)
+$ cc -O0 mindiv.c -o mindiv && ./mindiv; echo "(exit status $?)"
+Floating point exception (core dumped)
+(exit status 136)
+[exit 0]
+== glibc collation on this VM
+$ ldd --version | head -1; printf "%s
+" 11 1-1 | LC_ALL=en_US.UTF-8 sort | tr "
+" " "; echo "(sort, en_US.UTF-8)"; printf "%s
+" 11 1-1 | LC_ALL=C sort | tr "
+" " "; echo "(sort, C)"
+ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39
+1-1 11 (sort, en_US.UTF-8)
+1-1 11 (sort, C)
+[exit 0]
+== PostgreSQL 19: pg.sql
+$ cp pg.sql /tmp/pg.sql && chmod 644 /tmp/pg.sql && cd /tmp && sudo -u postgres psql -X -f pg.sql 2>&1
+Null display is "NULL".
+Output format is unaligned.
+SELECT version();
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+SELECT NULL = NULL, NULL AND false, NULL OR true, NULL IS DISTINCT FROM NULL;
+NULL|f|t|f
+SELECT 9223372036854775807::bigint + 1;
+psql:pg.sql:12: ERROR:  bigint out of range
+SELECT (-9223372036854775808)::bigint / -1;
+psql:pg.sql:13: ERROR:  bigint out of range
+SELECT (-9223372036854775808)::bigint % -1;
+0
+SELECT 1 / 0;
+psql:pg.sql:15: ERROR:  division by zero
+SELECT -7 / 2, -7 % 3;
+-3|-1
+SELECT 0.1::float8 + 0.2, 1::float8 / 3, (0.1::float8 + 0.2) + 0.3, 0.1::float8 + (0.2::float8 + 0.3);
+0.30000000000000004|0.3333333333333333|0.6000000000000001|0.6
+SELECT 1e308::float8 * 10;
+psql:pg.sql:19: ERROR:  value out of range: overflow
+SELECT 1e-300::float8 * 1e-300::float8;
+psql:pg.sql:20: ERROR:  value out of range: underflow
+SELECT 1::float8 / 0;
+psql:pg.sql:21: ERROR:  division by zero
+SELECT 'Infinity'::float8 - 'Infinity'::float8, '-0'::float8, 'NaN'::float8 > 'Infinity'::float8;
+NaN|-0|t
+SELECT 3.5::float8::bigint, 2.5::float8::bigint, (-2.5)::float8::bigint;
+4|2|-2
+SELECT 'NaN'::float8::bigint;
+psql:pg.sql:25: ERROR:  bigint out of range
+SELECT 9007199254740993::bigint::float8;
+9.007199254740992e+15
+SELECT 1 < 0.5::float8;
+f
+SELECT 1 < 'a';
+psql:pg.sql:29: ERROR:  invalid input syntax for type integer: "a"
+LINE 1: SELECT 1 < 'a';
+                   ^
+SELECT 'Z' < 'a' COLLATE "C", 'a' < 'B' COLLATE "C", '1-1' < '11' COLLATE "C";
+t|f|t
+SELECT 'Z' < 'a' COLLATE "en_US", 'a' < 'B' COLLATE "en_US", '1-1' < '11' COLLATE "en_US";
+f|t|t
+SELECT length('é'), octet_length('é');
+1|2
+[exit 0]
+== done
+#### pass 2: ~/ch10b.log (after the fix commit 8d86954, pushed again)
+== build.sh mode after the fix
+$ ls -l build.sh run.sh collation.sh | cut -c1-10,45-
+-rwxr-xr-x08 build.sh
+-rwxr-xr-x08 collation.sh
+-rwxr-xr-x08 run.sh
+[exit 0]
+== ./build.sh (cargo build + cargo test)
+$ ./build.sh
+   Compiling libc v0.2.191
+   Compiling platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+   Compiling platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+   Compiling platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.49s
+   Compiling platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+   Compiling platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+   Compiling platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+   Compiling platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.45s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/bd31d3e41ddf023c/out/platodb-bd31d3e41ddf023c)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/6ab5f673a1999a3a/out/format-6ab5f673a1999a3a)
+
+running 3 tests
+test key_bytes ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+test init_then_inspect ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/ad18acfaf3b636e7/out/pool-ad18acfaf3b636e7)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/594a334ee5f1316a/out/tree-594a334ee5f1316a)
+
+running 3 tests
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test kv_put_get_scan_delete ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/a7fd56d13e65033d/out/txn-a7fd56d13e65033d)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/cfd54f5a5332cfea/out/version-cfd54f5a5332cfea)
+
+running 2 tests
+test rejects_an_unknown_argument ... ok
+test prints_its_version ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vm.rs (target/debug/build/platodb-cli/3eee1afa4f04b05b/out/vm-3eee1afa4f04b05b)
+
+running 1 test
+test scan_insert_rotate ... FAILED
+
+failures:
+
+---- scan_insert_rotate stdout ----
+
+thread 'scan_insert_rotate' (10950) panicked at platodb-cli/tests/vm.rs:16:5:
+platodb: /home/user/code/platodb/platodb-cli/../../ch09-bytecode/scan.pasm: No such file or directory (os error 2)
+
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    scan_insert_rotate
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+error: test failed, to rerun pass `-p platodb-cli --test vm`
+[exit 101]
+== libm: this VM (x86-64 Linux, glibc) against the Mac files of results/raw/ch10-run-mac.txt
+$ cd work && for m in native x86 wasm; do printf "linux native and mac $m: "; /home/user/code/platodb/target/release/platodb-conformance --libm-diff libm-native.txt ~/mac/libm-$m.txt; done; printf 'linux wasm and mac wasm: '; /home/user/code/platodb/target/release/platodb-conformance --libm-diff libm-wasm.txt ~/mac/libm-wasm.txt
+linux native and mac native: of 10000 results, different: exp 26 sin 363 ln 5 pow 17 cbrt 821 sqrt 0
+linux native and mac x86: of 10000 results, different: exp 24 sin 1669 ln 5 pow 21 cbrt 824 sqrt 0
+linux native and mac wasm: of 10000 results, different: exp 8 sin 283 ln 1 pow 8 cbrt 819 sqrt 0
+linux wasm and mac wasm: of 10000 results, different: exp 0 sin 0 ln 0 pow 0 cbrt 0 sqrt 0
+[exit 0]
+== collation.sh (glibc 2.27 and 2.39 in Docker)
+$ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io >/dev/null 2>&1; docker --version; ./collation.sh
+Docker version 29.1.3, build 29.1.3-0ubuntu3~24.04.2
+Unable to find image 'ubuntu:18.04' locally
+18.04: Pulling from library/ubuntu
+7c457f213c76: Pulling fs layer
+7c457f213c76: Download complete
+7c457f213c76: Pull complete
+Digest: sha256:152dc042452c496007f07ca9127571cb9c29697f42acbfad72324b2bb2e43c98
+Status: Downloaded newer image for ubuntu:18.04
+Ubuntu 18.04.6 LTS, ldd (Ubuntu GLIBC 2.27-3ubuntu1.6) 2.27
+11 1-1 (en_US.UTF-8)
+1-1 11 (C)
+Unable to find image 'ubuntu:24.04' locally
+24.04: Pulling from library/ubuntu
+245c91b0e5fd: Pulling fs layer
+76ff2a55b4b8: Download complete
+245c91b0e5fd: Download complete
+245c91b0e5fd: Pull complete
+Digest: sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+Status: Downloaded newer image for ubuntu:24.04
+Ubuntu 24.04.5 LTS, ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39
+1-1 11 (en_US.UTF-8)
+1-1 11 (C)
+[exit 0]
+== done
+#### pass 3: ~/ch10c.log (code/ch09-bytecode pushed as well)
+== folders under ~/code
+$ ls ~/code
+ch09-bytecode
+ch10-semantics
+lab
+platodb
+[exit 0]
+== ./build.sh (cargo build + cargo test)
+$ ./build.sh
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.01s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/bd31d3e41ddf023c/out/platodb-bd31d3e41ddf023c)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/6ab5f673a1999a3a/out/format-6ab5f673a1999a3a)
+
+running 3 tests
+test key_bytes ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+test init_then_inspect ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/ad18acfaf3b636e7/out/pool-ad18acfaf3b636e7)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/594a334ee5f1316a/out/tree-594a334ee5f1316a)
+
+running 3 tests
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test kv_put_get_scan_delete ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.09s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/a7fd56d13e65033d/out/txn-a7fd56d13e65033d)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/cfd54f5a5332cfea/out/version-cfd54f5a5332cfea)
+
+running 2 tests
+test rejects_an_unknown_argument ... ok
+test prints_its_version ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vm.rs (target/debug/build/platodb-cli/3eee1afa4f04b05b/out/vm-3eee1afa4f04b05b)
+
+running 1 test
+test scan_insert_rotate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-conformance/52b8db0c0a11c554/out/platodb_conformance-52b8db0c0a11c554)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/platodb-conformance/066586e5994d7b11/out/platodb_conformance-066586e5994d7b11)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/suite.rs (target/debug/build/platodb-conformance/bc56b5aff489953d/out/suite-bc56b5aff489953d)
+
+running 1 test
+test every_case_gives_the_expected_bytes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 20 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test literal::tests::key_parts ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test header::tests::versions ... ok
+test page::tests::header_fields_are_checked ... ok
+test value::tests::literals ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test single_terminator_breaks_descending ... ok
+test byte_exact_vectors ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 1 test
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/01b1195d05ecf12a/out/platodb_store-01b1195d05ecf12a)
+
+running 13 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test node::tests::spill_rule ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/39030757a7cef53c/out/crash-39030757a7cef53c)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.34s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/cac08292261d3ad0/out/damaged-cac08292261d3ad0)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.13s
+
+     Running tests/model.rs (target/debug/build/platodb-store/b4e424d6ba626dba/out/model-b4e424d6ba626dba)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.26s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/177ca076de71f69d/out/pool-177ca076de71f69d)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_real_file ... ok
+test page_numbers_are_checked ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test pages_survive_close_and_reopen ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/sync.rs (target/debug/build/platodb-store/012efe7bbd327df3/out/sync-012efe7bbd327df3)
+
+running 4 tests
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.17s
+
+     Running tests/txn.rs (target/debug/build/platodb-store/f22aadebdbf811e3/out/txn-f22aadebdbf811e3)
+
+running 8 tests
+test begin_twice_is_an_error ... ok
+test a_stale_snapshot_cannot_write ... ok
+test one_writer_at_a_time ... ok
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.30s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/41c63607c443a245/out/wal_bytes-41c63607c443a245)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-vm/76b875ca9aa266aa/out/platodb_vm-76b875ca9aa266aa)
+
+running 4 tests
+test host::tests::splitmix64_reference_values ... ok
+test asm::tests::errors_name_the_line ... ok
+test op::tests::table_is_consistent ... ok
+test asm::tests::literals_with_commas_and_semicolons ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/conformance.rs (target/debug/build/platodb-vm/cb64a2070397624e/out/conformance-cb64a2070397624e)
+
+running 1 test
+test conformance_cases ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-vm/1d1da8d10e3647ab/out/roundtrip-1d1da8d10e3647ab)
+
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+   Doc-tests platodb_conformance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests platodb_vm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit 0]
+== done
+# VM dbv5, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-06 15:14 UTC
+#### pass 4: ~/nocanon.log (section 10.9 experiment, not in the snapshot: a throwaway copy of the tree with the two canonical-NaN lines disabled, deleted afterwards)
+== the patch
+53c53
+<                 let bits = if f.is_nan() {
+---
+>                 let bits = if f.is_nan() && false {
+489c489
+<                     Value::Float(f) if f.is_nan() => {
+---
+>                     Value::Float(f) if f.is_nan() && false => {
+== native (x86-64 Linux), without the rule
+platodb-conformance 0.1.0: build x86_64-linux
+  format/keys.txt       33 vectors   pass
+  format/rows.txt        8 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  FAIL: line 8: got error XX001: instruction 12 (column r6, r4, 0): column: non-canonical NaN at offset 3, want (x'218000000000000000', x'020404000000000000f87f0000000000000080', 0.0, nan, -0.0)
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+13 files, 102 cases: 1 files FAIL
+transcript: 245 lines, crc32c c92f486b
+[exit 1]
+== wasm32-wasip2 under wasmtime on x86-64, without the rule
+platodb-conformance 0.1.0: build wasm32-wasi
+  format/keys.txt       33 vectors   pass
+  format/rows.txt        8 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  FAIL: line 8: got error XX001: instruction 12 (column r6, r4, 0): column: non-canonical NaN at offset 3, want (x'218000000000000000', x'020404000000000000f87f0000000000000080', 0.0, nan, -0.0)
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+13 files, 102 cases: 1 files FAIL
+transcript: 245 lines, crc32c c92f486b
+[exit 1]
+  245  7305 /tmp/nc-native.txt
+  245  7305 /tmp/nc-wasm.txt
+  490 14610 total
+native and wasm transcripts identical
+124:error XX001: instruction 12 (column r6, r4, 0): column: non-canonical NaN at offset 3
+208:error XX001: instruction 1 (column r1, r0, 0): column: text is not UTF-8 at offset 3
+243:error XX001: instruction 1 (column r1, r0, 0): column: truncated varint at offset 0
+== done
