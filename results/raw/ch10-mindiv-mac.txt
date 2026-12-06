@@ -1,0 +1,6 @@
+# macOS 27.2.1, Apple M4 Pro, Apple clang version 21.0.0 (clang-2100.4.1.1), 2026-12-06 14:59 UTC. code/ch10-semantics/mindiv.c; x86-64 binary run by Rosetta 2.
+$ ./mindiv-arm
+-9223372036854775808
+(exit status 0)
+$ ./mindiv-x86
+(exit status 136: 128 + 8, SIGFPE)

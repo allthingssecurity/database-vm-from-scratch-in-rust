@@ -1,0 +1,33 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, 2026-12-06 14:44 UTC. An experiment, not in the snapshot: the two lines that make NaN canonical (row::encode in platodb-format, Machine::set in platodb-vm) disabled with '&& false', then the suite built for aarch64-apple-darwin (native) and x86_64-apple-darwin (run by Rosetta 2) and run on both. The lines were restored afterwards.
+== native (arm64)
+13 files, 102 cases: all pass
+transcript: 246 lines, crc32c 09918ab9
+== x86-64 under Rosetta 2
+platodb-conformance 0.1.0: build x86_64-macos
+  format/keys.txt       33 vectors   pass
+  format/rows.txt        8 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  FAIL: line 8: got error XX001: instruction 12 (column r6, r4, 0): column: non-canonical NaN at offset 3, want (x'218000000000000000', x'020404000000000000f87f0000000000000080', 0.0, nan, -0.0)
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+13 files, 102 cases: 1 files FAIL
+transcript: 245 lines, crc32c c92f486b
+== diff of the transcripts (native, then x86-64)
+124,125c124
+< (x'218000000000000000', x'020404000000000000f87f0000000000000080', 0.0, nan, -0.0)
+< 1 row, 1 change
+---
+> error XX001: instruction 12 (column r6, r4, 0): column: non-canonical NaN at offset 3
+142,143c141,142
+< file case.db: 8192 bytes, crc32c f02dfa85
+< file case.db-wal: 32 bytes, crc32c 48674bc7
+---
+> file case.db: 4096 bytes, crc32c 7baa3d34
+> file case.db-wal: 0 bytes, crc32c 00000000

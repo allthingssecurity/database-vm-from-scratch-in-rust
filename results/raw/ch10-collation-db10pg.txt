@@ -1,0 +1,7 @@
+# VM db10pg, e2-small, kernel 7.0.0-1021-gcp, 2026-12-06 14:44 UTC
+Ubuntu 18.04.6 LTS, ldd (Ubuntu GLIBC 2.27-3ubuntu1.6) 2.27
+11 1-1 (en_US.UTF-8)
+1-1 11 (C)
+Ubuntu 24.04.5 LTS, ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39
+1-1 11 (en_US.UTF-8)
+1-1 11 (C)

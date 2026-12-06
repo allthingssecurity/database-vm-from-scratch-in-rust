@@ -1,0 +1,125 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), SQLite 3.54.1 shell built from the amalgamation, 2026-12-06 14:54 UTC. x86-64 build run by Rosetta 2.
+$ SQLITE3=.../sqlite3 code/ch10-semantics/run.sh
+== the suite, native build
+platodb-conformance 0.1.0: build aarch64-macos
+  format/keys.txt       33 vectors   pass
+  format/rows.txt        8 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  pass
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+13 files, 102 cases: all pass
+transcript: 246 lines, crc32c 09918ab9
+build: aarch64-macos
+inf - inf as the CPU makes it: 7ff8000000000000
+the same, made canonical:      7ff8000000000000
+libm on 10000 inputs, crc32c of the result bits: exp f556da54 sin 5944b242 ln 3aecd769 pow 17bea4b2 cbrt 097748b7 sqrt 8527f1c0
+== the suite, wasm32-wasip2 build under wasmtime
+platodb-conformance 0.1.0: build wasm32-wasi
+  format/keys.txt       33 vectors   pass
+  format/rows.txt        8 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  pass
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+13 files, 102 cases: all pass
+transcript: 246 lines, crc32c 09918ab9
+build: wasm32-wasi
+inf - inf as the CPU makes it: 7ff8000000000000
+the same, made canonical:      7ff8000000000000
+libm on 10000 inputs, crc32c of the result bits: exp ca671486 sin be5c0a80 ln 415cd222 pow 3e87648c cbrt 124d171a sqrt 8527f1c0
+== the suite, x86-64 build under Rosetta 2
+platodb-conformance 0.1.0: build x86_64-macos
+  format/keys.txt       33 vectors   pass
+  format/rows.txt        8 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  pass
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+13 files, 102 cases: all pass
+transcript: 246 lines, crc32c 09918ab9
+build: x86_64-macos
+inf - inf as the CPU makes it: fff8000000000000
+the same, made canonical:      7ff8000000000000
+libm on 10000 inputs, crc32c of the result bits: exp 7720035e sin 5c5da3c0 ln 3aecd769 pow 69ff39f2 cbrt a4b87195 sqrt 8527f1c0
+== compared with the native build
+transcript: native and wasm identical, 246 lines, 7319 bytes
+report lines that differ (native, then wasm):
+< platodb-conformance 0.1.0: build aarch64-macos
+> platodb-conformance 0.1.0: build wasm32-wasi
+libm, native and wasm: of 10000 results, different: exp 26 sin 396 ln 6 pow 17 cbrt 1176 sqrt 0
+transcript: native and x86 identical, 246 lines, 7319 bytes
+report lines that differ (native, then x86):
+< platodb-conformance 0.1.0: build aarch64-macos
+> platodb-conformance 0.1.0: build x86_64-macos
+libm, native and x86: of 10000 results, different: exp 30 sin 1826 ln 0 pow 8 cbrt 7 sqrt 0
+== the host: the system's clock and randomness, twice
+(-6899368135382076873, ts:1796568891320755)
+(ts:1799160891320755)
+2 rows, 0 changes, 8 instructions
+(1101521434910380695, ts:1796568891338980)
+(ts:1799160891338980)
+2 rows, 0 changes, 8 instructions
+== a fixed host: PLATODB_NOW=ts:1796169600000000 PLATODB_SEED=10
+(614480483733483466, ts:1796169600000000)
+(ts:1798761600000000)
+2 rows, 0 changes, 8 instructions
+the wasm32-wasip2 build prints the same rows
+== the same rules in SQLite
+SELECT sqlite_version();
+3.54.1
+-- NULL and three-valued logic (spec 11.2)
+SELECT NULL = NULL, NULL AND 0, NULL OR 1, NULL IS NOT NULL;
+NULL|0|1|0
+-- Integers (spec 11.5)
+SELECT 9223372036854775807 + 1;
+9.2233720368547758e+18
+SELECT (-9223372036854775807 - 1) / -1;
+9.2233720368547758e+18
+SELECT 1 / 0, 1 % 0;
+NULL|NULL
+SELECT -7 / 2, -7 % 3;
+-3|-1
+-- Floats (spec 11.5)
+SELECT 0.1 + 0.2, 1.0 / 3, (0.1 + 0.2) + 0.3, 0.1 + (0.2 + 0.3);
+0.30000000000000004|0.33333333333333332|0.60000000000000009|0.6
+SELECT 1e308 * 10, 1e-300 * 1e-300, 1.0 / 0;
+Inf|0.0|NULL
+SELECT 9e999 - 9e999, -0.0;
+NULL|0.0
+-- Casts (spec 11.6)
+SELECT CAST(3.5 AS INTEGER), CAST(2.5 AS INTEGER), CAST(-2.5 AS INTEGER);
+3|2|-2
+SELECT CAST(9007199254740993 AS REAL);
+9007199254740992.0
+-- Comparison and collation (spec 11.3, 11.4)
+SELECT 1 < 0.5, 1 < 'a';
+0|1
+SELECT 'Z' < 'a', 'a' < 'B', '1-1' < '11';
+1|0|1
+SELECT '_' < 'A' COLLATE NOCASE, 'É' = 'é' COLLATE NOCASE;
+1|0
+SELECT length('é'), length(CAST('é' AS BLOB));
+1|2
+(exit status 0)
