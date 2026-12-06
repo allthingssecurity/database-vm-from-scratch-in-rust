@@ -4,7 +4,8 @@
 //! adds `kv` and the B+tree tools; chapter 6 adds `check`, `wal`,
 //! `checkpoint` and the crash loop; chapter 7 adds `session` and the
 //! Hermitage tests; chapter 8 adds `debug verify` and the sync modes
-//! (PLATODB_SYNC). Later chapters add `asm`, `run`, `sql` and `serve`.
+//! (PLATODB_SYNC); chapter 9 adds `asm`, `disasm` and `run`, the virtual
+//! machine. Later chapters add `sql` and `serve`.
 #![forbid(unsafe_code)]
 
 mod crash;
@@ -15,6 +16,7 @@ mod kv;
 mod pool;
 mod session;
 mod tree;
+mod vm;
 mod wal;
 
 use std::process::ExitCode;
@@ -32,6 +34,9 @@ usage: platodb [--version | --help]
        platodb kv del FILE KEY
        platodb kv scan FILE [from=KEY to=KEY reverse=yes limit=N]
        platodb session FILE [busy=MS]  transactions, one command a line
+       platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
+       platodb disasm PROGRAM.pbc      a program as assembly
+       platodb run FILE PROGRAM [ARG...]  run a program (.pasm or .pbc)
        platodb debug key VALUE...      encode a key, part by part
        platodb debug decode HEX        decode a key
        platodb debug sort VALUE...     sort values by their key bytes
@@ -72,6 +77,8 @@ enum Command {
     Debug(String, Vec<String>),
     Kv(Vec<String>),
     Session(Vec<String>),
+    /// `asm`, `disasm`, `run`: the virtual machine (chapter 9).
+    Vm(String, Vec<String>),
     /// `check`, `wal`, `checkpoint`: one file each.
     File(String, Vec<String>),
     Unknown(String),
@@ -89,6 +96,9 @@ fn parse(args: &[String]) -> Command {
         }
         Some("kv") if args.len() >= 3 => Command::Kv(rest()),
         Some("session") if args.len() >= 2 => Command::Session(rest()),
+        Some(c @ ("asm" | "disasm" | "run")) => {
+            Command::Vm(c.to_string(), rest())
+        }
         Some(c @ ("check" | "wal" | "checkpoint")) if args.len() == 2 => {
             Command::File(c.to_string(), rest())
         }
@@ -121,6 +131,11 @@ fn main() -> ExitCode {
         Command::Debug(tool, values) => debug::run(&tool, &values),
         Command::Kv(args) => kv::run(&args),
         Command::Session(args) => session::run(&args),
+        Command::Vm(cmd, args) => match cmd.as_str() {
+            "asm" => vm::asm(&args),
+            "disasm" => vm::disasm(&args),
+            _ => vm::run(&args),
+        },
         Command::File(cmd, args) => match cmd.as_str() {
             "check" => tree::check_file(&args),
             "wal" => wal::list(&args),

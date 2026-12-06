@@ -1,0 +1,592 @@
+//! The interpreter (spec 11.1): a program counter, the registers, the
+//! cursors, and a loop that fetches the instruction the counter names,
+//! moves the counter on and does what the instruction says.
+//!
+//! Chapter 9 checks at run time what chapter 11's verifier will prove
+//! before a program runs: a register only takes values of its declared
+//! type, a cursor is open and on a key before it is read, writes happen
+//! only in a write transaction. A failed check stops the program with an
+//! error and rolls its transaction back; nothing panics.
+
+use crate::disasm::instr_text;
+use crate::op::{Instr, Op};
+use crate::program::{Mode, Program, Type};
+use platodb_format::{Value, key, row};
+use platodb_store::{BTree, Cursor, Pager, Seek, StoreError, Txn};
+use std::cmp::Ordering;
+use std::fmt;
+
+/// What a run did, in counts that are the same on every machine.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Instructions executed.
+    pub steps: u64,
+    /// Rows emitted.
+    pub rows: u64,
+    /// Keys put, inserted or deleted.
+    pub changes: u64,
+}
+
+/// An error a program can see: a SQLSTATE where one fits, the message,
+/// and the instruction that raised it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VmError {
+    pub code: Option<&'static str>,
+    pub msg: String,
+    /// Index and text of the failing instruction; None before the first.
+    pub at: Option<(usize, String)>,
+}
+
+impl fmt::Display for VmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(code) = self.code {
+            write!(f, "error {code}: ")?;
+        }
+        if let Some((i, text)) = &self.at {
+            write!(f, "instruction {i} ({text}): ")?;
+        }
+        write!(f, "{}", self.msg)
+    }
+}
+
+impl std::error::Error for VmError {}
+
+/// An error before we attach the instruction it happened at.
+struct Fault {
+    code: Option<&'static str>,
+    msg: String,
+}
+
+fn fault(code: &'static str, msg: impl Into<String>) -> Fault {
+    Fault {
+        code: Some(code),
+        msg: msg.into(),
+    }
+}
+
+impl From<StoreError> for Fault {
+    fn from(e: StoreError) -> Fault {
+        Fault {
+            code: e.sqlstate(),
+            msg: e.to_string(),
+        }
+    }
+}
+
+/// Why `exec` handed control back to `run`: the instructions that need
+/// the pager for themselves, beyond the cursors.
+enum Stop {
+    Halt,
+    Begin(Mode),
+    Commit,
+    Rollback,
+}
+
+/// A cursor as the interpreter keeps it (spec 2.3).
+enum Cur<'t> {
+    Closed,
+    /// Open in a file that has no key-value tree yet: no keys at all.
+    Empty,
+    Open(Cursor<'t>),
+}
+
+struct Machine<'p> {
+    p: &'p Program,
+    regs: Vec<Value>,
+    pc: usize,
+    txn: Option<Mode>,
+    stats: Stats,
+    trace: bool,
+}
+
+/// Runs `p` on the database behind `pager`. `args` fill the parameter
+/// registers; `out` receives every emitted row. If the program fails,
+/// its open transaction is rolled back and nothing it wrote remains.
+pub fn run(
+    p: &Program,
+    pager: &mut Pager,
+    args: &[Value],
+    trace: bool,
+    out: &mut dyn FnMut(&[Value]),
+) -> Result<Stats, VmError> {
+    let mut m = Machine::new(p, args, trace)?;
+    let result = m.drive(pager, out);
+    if result.is_err() && pager.txn() != Txn::None {
+        pager.rollback().map_err(|e| m.error(None, e.into()))?;
+    }
+    result.map(|()| m.stats)
+}
+
+impl<'p> Machine<'p> {
+    fn new(
+        p: &'p Program,
+        args: &[Value],
+        trace: bool,
+    ) -> Result<Self, VmError> {
+        let mut m = Machine {
+            p,
+            regs: vec![Value::Null; p.regs.len()],
+            pc: 0,
+            txn: None,
+            stats: Stats::default(),
+            trace,
+        };
+        let params: Vec<usize> =
+            (0..p.regs.len()).filter(|&r| p.regs[r].param).collect();
+        if args.len() != params.len() {
+            let msg = format!(
+                "the program takes {} arguments, found {}",
+                params.len(),
+                args.len()
+            );
+            return Err(m.error(None, Fault { code: None, msg }));
+        }
+        for (r, v) in params.into_iter().zip(args) {
+            m.set(r, v.clone()).map_err(|f| m.error(None, f))?;
+        }
+        Ok(m)
+    }
+
+    fn error(&self, at: Option<usize>, f: Fault) -> VmError {
+        VmError {
+            code: f.code,
+            msg: f.msg,
+            at: at.map(|i| (i, instr_text(&self.p.code[i]))),
+        }
+    }
+
+    /// One transaction at a time: its cursors live in this loop body
+    /// and are gone when it ends, so no cursor outlives its transaction
+    /// (spec 2.3), and the pager is free again for commit and rollback.
+    fn drive(
+        &mut self,
+        pager: &mut Pager,
+        out: &mut dyn FnMut(&[Value]),
+    ) -> Result<(), VmError> {
+        loop {
+            let stop = {
+                let root = pager.header().kv_root;
+                let tree = match self.txn {
+                    Some(_) if root != 0 => Some(BTree::open(pager, root)),
+                    _ => None,
+                };
+                let mut cursors: Vec<Cur> =
+                    self.p.cursors.iter().map(|_| Cur::Closed).collect();
+                self.exec(tree.as_ref(), &mut cursors, out)?
+            };
+            let at = Some(self.pc - 1);
+            let done = match stop {
+                Stop::Begin(mode) => self.begin(pager, mode),
+                Stop::Commit => pager.commit().map(|_| ()),
+                Stop::Rollback => pager.rollback(),
+                Stop::Halt if self.txn.is_some() => pager.commit().map(|_| ()),
+                Stop::Halt => Ok(()),
+            };
+            done.map_err(|e| self.error(at, e.into()))?;
+            match stop {
+                Stop::Begin(_) => {}
+                Stop::Halt => return Ok(()),
+                Stop::Commit | Stop::Rollback => self.txn = None,
+            }
+        }
+    }
+
+    fn begin(&mut self, pager: &Pager, mode: Mode) -> Result<(), StoreError> {
+        match mode {
+            Mode::Read => pager.begin()?,
+            Mode::Write => {
+                pager.begin_write()?;
+                // Until chapter 12's catalog a file has one tree; the
+                // first write transaction creates it, as `kv put` does.
+                if pager.header().kv_root == 0 {
+                    let t = BTree::create(pager)?;
+                    pager.update_header(|h| h.kv_root = t.root());
+                }
+            }
+        }
+        self.txn = Some(mode);
+        Ok(())
+    }
+
+    /// The fetch-execute loop, until an instruction needs the pager.
+    fn exec<'t>(
+        &mut self,
+        tree: Option<&'t BTree<'t>>,
+        cur: &mut [Cur<'t>],
+        out: &mut dyn FnMut(&[Value]),
+    ) -> Result<Stop, VmError> {
+        loop {
+            // Past the last instruction is the same as halt (spec 11.1).
+            let Some(&ins) = self.p.code.get(self.pc) else {
+                return Ok(Stop::Halt);
+            };
+            let at = self.pc;
+            self.pc += 1;
+            self.stats.steps += 1;
+            let r = self.step(ins, tree, cur, out);
+            if self.trace {
+                self.trace_line(at, &ins);
+            }
+            match r {
+                Ok(None) => {}
+                Ok(Some(stop)) => return Ok(stop),
+                Err(f) => return Err(self.error(Some(at), f)),
+            }
+        }
+    }
+
+    /// One instruction (spec 8). Returns a `Stop` for the four that
+    /// `drive` finishes.
+    fn step<'t>(
+        &mut self,
+        ins: Instr,
+        tree: Option<&'t BTree<'t>>,
+        cur: &mut [Cur<'t>],
+        out: &mut dyn FnMut(&[Value]),
+    ) -> Result<Option<Stop>, Fault> {
+        let [a, b, c] = ins.a.map(|x| x as usize);
+        match ins.op {
+            Op::Nop => {}
+            Op::Halt => return Ok(Some(Stop::Halt)),
+            Op::Jump => self.pc = a,
+            Op::JumpIf => {
+                if matches!(self.regs[a], Value::Bool(true)) {
+                    self.pc = b;
+                }
+            }
+            // NULL is not true: a filter skips the row (spec 8.2.1).
+            Op::JumpIfNot => {
+                if !matches!(self.regs[a], Value::Bool(true)) {
+                    self.pc = b;
+                }
+            }
+            Op::JumpIfNull => {
+                if matches!(self.regs[a], Value::Null) {
+                    self.pc = b;
+                }
+            }
+            Op::Load => self.set(a, self.p.consts[b].clone())?,
+            Op::Move => self.set(a, self.regs[b].clone())?,
+            Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge => {
+                let v = compare(ins.op, &self.regs[b], &self.regs[c]);
+                self.set(a, v)?;
+            }
+            Op::Add | Op::Sub => {
+                let v = arith(ins.op, &self.regs[b], &self.regs[c])?;
+                self.set(a, v)?;
+            }
+            Op::MakeKey => {
+                let k = key::encode(&self.regs[b..b + c]);
+                self.set(a, Value::Bytes(k))?;
+            }
+            Op::MakeRow => {
+                let r = row::encode(&self.regs[b..b + c]);
+                self.set(a, Value::Bytes(r))?;
+            }
+            Op::Column | Op::KeyColumn => {
+                let v = column(ins.op, &self.regs[b], c)?;
+                self.set(a, v)?;
+            }
+            Op::Open => {
+                let Some(txn) = self.txn else {
+                    return Err(no_txn());
+                };
+                if self.p.cursors[a].mode == Mode::Write && txn == Mode::Read {
+                    return Err(fault(
+                        "25006",
+                        "cannot open a write cursor in a read-only \
+                         transaction",
+                    ));
+                }
+                cur[a] = match tree {
+                    Some(t) => Cur::Open(Cursor::new(t)),
+                    None => Cur::Empty,
+                };
+            }
+            Op::Close => cur[a] = Cur::Closed,
+            Op::First | Op::Last => {
+                let on = match open(cur, a)? {
+                    Cur::Open(cs) if ins.op == Op::First => {
+                        cs.first()?;
+                        cs.valid()
+                    }
+                    Cur::Open(cs) => {
+                        cs.last()?;
+                        cs.valid()
+                    }
+                    _ => false,
+                };
+                if !on {
+                    self.pc = b;
+                }
+            }
+            Op::SeekGe | Op::SeekLe | Op::SeekEq => {
+                let k = self.bytes(b, "a key")?;
+                let on = match (open(cur, a)?, tree) {
+                    (Cur::Open(cs), Some(t)) => {
+                        let how = match ins.op {
+                            Op::SeekLe => Seek::Le,
+                            _ => Seek::Ge,
+                        };
+                        cs.seek(k, how)?;
+                        let on = cs.valid()
+                            && (ins.op != Op::SeekEq || cs.key() == k);
+                        if !on {
+                            // A failed seek leaves the cursor on no key.
+                            *cs = Cursor::new(t);
+                        }
+                        on
+                    }
+                    _ => false,
+                };
+                if !on {
+                    self.pc = c;
+                }
+            }
+            Op::Next | Op::Prev => {
+                let cs = on_key(cur, a)?;
+                if ins.op == Op::Next {
+                    cs.next()?;
+                } else {
+                    cs.prev()?;
+                }
+                if cs.valid() {
+                    self.pc = b;
+                }
+            }
+            Op::Key => {
+                let k = on_key(cur, b)?.key().to_vec();
+                self.set(a, Value::Bytes(k))?;
+            }
+            Op::Value => {
+                let v = on_key(cur, b)?.value()?;
+                self.set(a, Value::Bytes(v))?;
+            }
+            Op::Put | Op::Insert | Op::Delete => {
+                if self.p.cursors[a].mode != Mode::Write {
+                    return Err(fault(
+                        "25006",
+                        format!("cannot write through read cursor c{a}"),
+                    ));
+                }
+                open(cur, a)?;
+                // An open write cursor means a write transaction, and
+                // `begin write` made sure the tree exists.
+                let t = tree.expect("write transactions have a tree");
+                self.write(ins.op, t, b, c)?;
+            }
+            Op::Begin => {
+                if self.txn.is_some() {
+                    return Err(fault(
+                        "25001",
+                        "there is already a transaction in progress",
+                    ));
+                }
+                let mode = if a == 1 { Mode::Write } else { Mode::Read };
+                return Ok(Some(Stop::Begin(mode)));
+            }
+            Op::Commit | Op::Rollback => {
+                if self.txn.is_none() {
+                    return Err(no_txn());
+                }
+                return Ok(Some(if ins.op == Op::Commit {
+                    Stop::Commit
+                } else {
+                    Stop::Rollback
+                }));
+            }
+            Op::Emit => {
+                out(&self.regs[a..a + b]);
+                self.stats.rows += 1;
+            }
+        }
+        Ok(None)
+    }
+
+    fn write(
+        &mut self,
+        op: Op,
+        t: &BTree<'_>,
+        k: usize,
+        v: usize,
+    ) -> Result<(), Fault> {
+        let key = self.bytes(k, "a key")?;
+        let changed = match op {
+            Op::Delete => t.delete(key)?,
+            _ => {
+                let value = self.bytes(v, "a row")?;
+                if op == Op::Insert && t.get(key)?.is_some() {
+                    return Err(fault(
+                        "23505",
+                        format!(
+                            "duplicate key value violates unique \
+                             constraint \"kv\": key {} already exists",
+                            show_key(key)
+                        ),
+                    ));
+                }
+                t.put(key, value)?;
+                true
+            }
+        };
+        if changed {
+            self.stats.changes += 1;
+        }
+        Ok(())
+    }
+
+    /// Writes register `r`, if the value has the register's type.
+    fn set(&mut self, r: usize, v: Value) -> Result<(), Fault> {
+        let decl = self.p.regs[r].ty;
+        match Type::of(&v) {
+            Some(t) if t != decl => Err(fault(
+                "42804",
+                format!("r{r} is {}, the value is {}", decl.name(), t.name()),
+            )),
+            _ => {
+                self.regs[r] = v;
+                Ok(())
+            }
+        }
+    }
+
+    /// The bytes in register `r`, which must hold a key or a row.
+    fn bytes(&self, r: usize, what: &str) -> Result<&[u8], Fault> {
+        match &self.regs[r] {
+            Value::Bytes(b) => Ok(b),
+            v => Err(fault(
+                "42804",
+                format!("r{r} should hold {what}, it holds {v}"),
+            )),
+        }
+    }
+
+    fn trace_line(&self, at: usize, ins: &Instr) {
+        let mut effect = String::new();
+        if ins.op.writes_reg() && self.pc == at + 1 {
+            let r = ins.a[0] as usize;
+            effect = format!("r{r} = {}", self.regs[r]);
+        } else if self.pc != at + 1 {
+            effect = format!("jump to {}", self.pc);
+        }
+        let line = format!("vm: {at:>4}  {:<28}{effect}", instr_text(ins));
+        eprintln!("{}", line.trim_end());
+    }
+}
+
+fn no_txn() -> Fault {
+    fault("25P01", "there is no transaction in progress")
+}
+
+/// Cursor `c`, which must be open.
+fn open<'a, 't>(
+    cur: &'a mut [Cur<'t>],
+    c: usize,
+) -> Result<&'a mut Cur<'t>, Fault> {
+    match &mut cur[c] {
+        Cur::Closed => Err(fault("24000", format!("cursor c{c} is not open"))),
+        open => Ok(open),
+    }
+}
+
+/// Cursor `c`, which must be open and on a key.
+fn on_key<'a, 't>(
+    cur: &'a mut [Cur<'t>],
+    c: usize,
+) -> Result<&'a mut Cursor<'t>, Fault> {
+    match open(cur, c)? {
+        Cur::Open(cs) if cs.valid() => Ok(cs),
+        _ => Err(fault(
+            "24000",
+            format!("cursor c{c} is not positioned on a key"),
+        )),
+    }
+}
+
+/// NULL compared with anything is NULL; otherwise values compare in the
+/// one order of spec 3.2.1. Chapter 10 writes these rules down in full.
+fn compare(op: Op, a: &Value, b: &Value) -> Value {
+    if matches!(a, Value::Null) || matches!(b, Value::Null) {
+        return Value::Null;
+    }
+    let o = a.key_cmp(b);
+    Value::Bool(match op {
+        Op::Eq => o == Ordering::Equal,
+        Op::Ne => o != Ordering::Equal,
+        Op::Lt => o == Ordering::Less,
+        Op::Le => o != Ordering::Greater,
+        Op::Gt => o == Ordering::Greater,
+        _ => o != Ordering::Less,
+    })
+}
+
+/// Integer arithmetic; an overflow is an error, never a wrapped number
+/// (PostgreSQL's 22003). Chapter 10 adds floats and their rules.
+fn arith(op: Op, a: &Value, b: &Value) -> Result<Value, Fault> {
+    match (a, b) {
+        (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Int(x), Value::Int(y)) => {
+            let r = if op == Op::Add {
+                x.checked_add(*y)
+            } else {
+                x.checked_sub(*y)
+            };
+            r.map(Value::Int)
+                .ok_or_else(|| fault("22003", "integer out of range"))
+        }
+        _ => Err(fault(
+            "42883",
+            format!(
+                "{} needs two ints, found {} and {}",
+                op.name(),
+                a.type_name(),
+                b.type_name()
+            ),
+        )),
+    }
+}
+
+/// Column `i` of the row (or, for `key_column`, component `i` of the key)
+/// in `src`. A row with fewer columns gives NULL, as in SQLite, where a
+/// row written before `ALTER TABLE ADD COLUMN` lacks the new column.
+fn column(op: Op, src: &Value, i: usize) -> Result<Value, Fault> {
+    let bytes = match src {
+        Value::Null => return Ok(Value::Null),
+        Value::Bytes(b) => b,
+        v => {
+            return Err(fault(
+                "42804",
+                format!("{} reads bytes, not {}", op.name(), v.type_name()),
+            ));
+        }
+    };
+    let bad = |e: platodb_format::FormatError| {
+        fault("XX001", format!("{}: {e}", op.name()))
+    };
+    let mut values = if op == Op::Column {
+        row::decode(bytes).map_err(bad)?
+    } else {
+        key::decode(bytes)
+            .map_err(bad)?
+            .into_iter()
+            .map(|(v, _)| v)
+            .collect()
+    };
+    Ok(if i < values.len() {
+        values.swap_remove(i)
+    } else {
+        Value::Null
+    })
+}
+
+/// A key for an error message: its values if it decodes, else its hex.
+fn show_key(k: &[u8]) -> String {
+    match key::decode(k) {
+        Ok(parts) => {
+            let s: Vec<String> =
+                parts.iter().map(|(v, _)| v.to_string()).collect();
+            format!("({})", s.join(", "))
+        }
+        Err(_) => format!("x'{}'", key::hex(k)),
+    }
+}

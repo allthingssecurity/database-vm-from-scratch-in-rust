@@ -1,0 +1,11 @@
+[package]
+name = "platodb-vm"
+description = "platodb's virtual machine: program format, assembly, interpreter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+platodb-format = { path = "../platodb-format" }
+platodb-store = { path = "../platodb-store" }

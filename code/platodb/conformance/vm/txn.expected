@@ -1,0 +1,19 @@
+== insert_one
+0 rows, 1 change
+== two_writes_one_fails
+error 23505: instruction 7 (insert c0, r3, r2): duplicate key value violates unique constraint "kv": key (NULL) already exists
+== what_remains
+(NULL)
+1 row, 0 changes
+== halt_commits
+0 rows, 1 change
+== read_only
+error 25006: instruction 1 (open c0): cannot open a write cursor in a read-only transaction
+== read_cursor_writes
+error 25006: instruction 2 (delete c0, r0): cannot write through read cursor c0
+== no_transaction
+error 25P01: instruction 0 (open c0): there is no transaction in progress
+== begin_twice
+error 25001: instruction 1 (begin read): there is already a transaction in progress
+== commit_without_begin
+error 25P01: instruction 0 (commit): there is no transaction in progress
