@@ -1,0 +1,1220 @@
+# Verification of chapter 14 on lab VM dbv9 (fresh n2-standard-2 + one Local SSD, x86-64, made with code/lab/ssd-vm.sh dbv9 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f), and copied to the VM first with copy-to.sh; setup ran clean). ~/code is a link to /mnt/ssd/code (Local SSD). Tag ch14 (cebc8de) checked out in a worktree and pushed fresh with code/lab/push.sh dbv9 platodb ch14-indexes (push.sh added ch02-lab..ch13-sql itself). Pass 1 ran under flock on the VM's lock (setsid nohup into ~/ch14.log), pass 2 under locked.sh, pass 3 (timings) under flock with setsid nohup; all saved with record.sh. Result: fmt and clippy -D warnings clean (native and wasm32-wasip2); build.sh 128 tests pass, 0 fail; round trip 10000 statements (1673917 bytes) parse back, 20000 damaged: 2575 parsed, 17425 refused, 638 compiled, all verified, SQLSTATE counts as on the Mac; intrinsic equivalence 10 files, 225 statements: the same; suite 28 files, 429 cases all pass. SQLITE3=sqlite3 run.sh: its 303 output lines identical to results/raw/ch14-run-mac.txt except the 6 lines of the kill -9 loop, whose tallies depend on timing (here 100 kills, 38648 statements, 26 on disk not yet reported, at most 129 rows, crash.db 84 rows, both indexes ok; Mac 4272/79/126/112): 0 inconsistencies. Matched exactly: Pune 5245/3033 -> 970/981 (users_city), 1330/981 (reference program), 730/264 (covering); author 42 10085/6054 -> 210/187; SQLite VM-steps 3247 -> 608, 487, 6067 -> 128; write keys 2, 3, 1, 3 (EXPLAIN UPDATE likes: one delete, one put, one insert, no posts_author cursor); constraints 23505, NULL emails accepted, 23502 name, 23502 id, 23505 on id+1, id+10 3 rows (SQLite: UNIQUE/NOT NULL failed, 14|x@example.org|X); sort 1000 pairs, 16 KiB 4 runs/11 written/4 read, titles 7 runs/14/14; GROUP BY Cork 134 .. Austin 126, 1008 pairs; (42, 20, 41, 2.05); key update 720 changes, 120 pairs sorted, (120, 1006); platodb check five indexes ok; sqllogictest delete_1 7146/7146 + 3761/3761, orderby_10 33/33 + 9660/10020 (360 0A000), between_1 22/22 + 8400/10000 (1600 0A000), wasm the same counts; native and wasm32-wasip2 story both 162 lines (cksum 1303578091), transcript 1917 lines crc32c 3717b98d, native = wasm. Chapter 11 verdicts on this build: 195 damaged load, 45 rejected, 150 verified, 10494 lines crc32c c8f1e53a, native = wasm byte-identical (only the build line differs from results/raw/ch14-verdicts-mac.txt). Pass 2: pg.sql on PostgreSQL 19.0: identical to results/raw/ch14-pg-db14pg.txt apart from its header and two Planning: Buffers lines (shared hit=9 vs 10 after the covering index, hit=14 read=1 vs 15 read=1 after posts_author; catalog-cache counts at planning, not quoted in the chapter). Pass 3: timings in results/raw/ch14-timing-dbv9.txt (summary at the end of this file). check-listings.py on the Mac, ch14-indexes.md against the ch14 tree: 1 chapter, 0 listing problems. Every What we learned bullet backed by this run. No code fix needed.
+#### pass 1: ~/ch14.log (tag ch14 = cebc8de, the script ~/v14.sh)
+# VM dbv9, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 05:11 UTC
+== machine
+$ nproc; free -g | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           4           0           2           7
+Ubuntu 24.04.5 LTS
+x86_64
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+== tools
+$ cd ~/code/platodb && rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr "\n" " "; echo; wasmtime --version; sqlite3 --version | cut -d" " -f1-2; psql --version
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy (native)
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded libc v0.2.191
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling libc v0.2.191
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.61s
+[exit 0]
+== cargo clippy (wasm32-wasip2)
+$ cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.09s
+[exit 0]
+== ./build.sh (cargo build + cargo test)
+$ cd ../ch14-indexes && ./build.sh
+   Compiling libc v0.2.191
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+   Compiling platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+   Compiling platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+   Compiling platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.92s
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+   Compiling platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+   Compiling platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+   Compiling platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 12.36s
+     Running unittests src/lib.rs (target/debug/build/platodb/c0bf4d7aa442e0dc/out/platodb-c0bf4d7aa442e0dc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/api.rs (target/debug/build/platodb/fb5e0e53afbed747/out/api-fb5e0e53afbed747)
+
+running 8 tests
+test a_limited_scan_has_a_static_bound ... ok
+test errors_name_the_keyspace ... ok
+test every_program_the_front_end_makes_is_verified ... ok
+test prepare_bind_step_column ... ok
+test put_get_delete_through_the_api ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test the_text_form_runs_commands ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/sql.rs (target/debug/build/platodb/748549032c0bafc4/out/sql-748549032c0bafc4)
+
+running 7 tests
+test a_failed_insert_changes_nothing ... ok
+test a_statement_in_its_run_holds_the_database ... ok
+test errors_point_into_the_text ... ok
+test parameters_take_their_types_from_where_they_stand ... ok
+test prepared_statements_see_a_new_index_and_indexes_stay_in_step ... ok
+test step_stops_at_each_row ... ok
+test a_spilled_sort_gives_the_same_rows ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.42s
+
+     Running unittests src/main.rs (target/debug/build/platodb-cli/410e88bc5b71fe11/out/platodb-410e88bc5b71fe11)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/316a9b66264f7b90/out/format-316a9b66264f7b90)
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/front.rs (target/debug/build/platodb-cli/642e5f939b4be511/out/front-642e5f939b4be511)
+
+running 1 test
+test keyspaces_requests_and_check ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/ac870dc4c8000573/out/pool-ac870dc4c8000573)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running tests/stored.rs (target/debug/build/platodb-cli/dd17811bf6e5e049/out/stored-dd17811bf6e5e049)
+
+running 2 tests
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/2a9cc77b7a7fab54/out/tree-2a9cc77b7a7fab54)
+
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/f1204e8ac7a5eb47/out/txn-f1204e8ac7a5eb47)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/22ab46f336526944/out/version-22ab46f336526944)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vm.rs (target/debug/build/platodb-cli/f562099107a93404/out/vm-f562099107a93404)
+
+running 1 test
+test scan_insert_rotate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-conformance/c93cbd684c8a4632/out/platodb_conformance-c93cbd684c8a4632)
+
+running 1 test
+test slt::tests::md5_of_rfc_1321_examples ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/platodb-conformance/98ea3e239b0bf7d2/out/platodb_conformance-98ea3e239b0bf7d2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/suite.rs (target/debug/build/platodb-conformance/c97ab35c858746cf/out/suite-c97ab35c858746cf)
+
+running 2 tests
+test intrinsics_agree_with_their_reference_programs ... ok
+test every_case_gives_the_expected_bytes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 20 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 1 test
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-sql/ee7ebc275db40d8a/out/platodb_sql-ee7ebc275db40d8a)
+
+running 7 tests
+test lexer::tests::errors_point_at_the_token ... ok
+test lexer::tests::a_select_in_tokens ... ok
+test lexer::tests::longest_symbol_quotes_and_comments ... ok
+test parser::tests::a_bare_alias_moves_the_error ... ok
+test parser::tests::comparisons_do_not_chain ... ok
+test parser::tests::statements_split_at_semicolons_outside_strings ... ok
+test parser::tests::precedence_and_associativity ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-sql/831a21cc8d89f7cd/out/roundtrip-831a21cc8d89f7cd)
+
+running 2 tests
+test printed_statements_parse_back_to_the_same_tree ... ok
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/01b1195d05ecf12a/out/platodb_store-01b1195d05ecf12a)
+
+running 13 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test node::tests::spill_rule ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/39030757a7cef53c/out/crash-39030757a7cef53c)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.21s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/cac08292261d3ad0/out/damaged-cac08292261d3ad0)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.95s
+
+     Running tests/model.rs (target/debug/build/platodb-store/b4e424d6ba626dba/out/model-b4e424d6ba626dba)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.88s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/177ca076de71f69d/out/pool-177ca076de71f69d)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_real_file ... ok
+test a_failed_write_is_an_error ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/sync.rs (target/debug/build/platodb-store/012efe7bbd327df3/out/sync-012efe7bbd327df3)
+
+running 4 tests
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.79s
+
+     Running tests/txn.rs (target/debug/build/platodb-store/f22aadebdbf811e3/out/txn-f22aadebdbf811e3)
+
+running 8 tests
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_stale_snapshot_cannot_write ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test begin_twice_is_an_error ... ok
+test one_writer_at_a_time ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/41c63607c443a245/out/wal_bytes-41c63607c443a245)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-vm/360c1e77df33c041/out/platodb_vm-360c1e77df33c041)
+
+running 7 tests
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test asm::tests::errors_name_the_line ... ok
+test host::tests::splitmix64_reference_values ... ok
+test input::tests::timestamps_from_text ... ok
+test op::tests::table_is_consistent ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+test sort::tests::spilling_changes_nothing_but_the_counts ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/conformance.rs (target/debug/build/platodb-vm/f37dca0598215648/out/conformance-f37dca0598215648)
+
+running 1 test
+test conformance_cases ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-vm/9a6ec368bfb5c8d3/out/roundtrip-9a6ec368bfb5c8d3)
+
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+     Running tests/verifier.rs (target/debug/build/platodb-vm/55276386606cb821/out/verifier-55276386606cb821)
+
+running 2 tests
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+
+   Doc-tests platodb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_conformance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_sql
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests platodb_vm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit 0]
+== tests passed, summed
+$ cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6} END {print p\" passed, \"f\" failed\"}"
+128 passed, 0 failed
+[exit 0]
+== the parser round trip and the suite (intrinsic equivalence) tests
+$ cargo test --locked -p platodb-sql --test roundtrip -- --nocapture 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+10000 statements, 1673917 bytes, all parsed back the same
+test printed_statements_parse_back_to_the_same_tree ... ok
+20000 damaged statements: 2575 parsed, 17425 refused; 638 compiled, all verified
+errors by SQLSTATE: {"22007": 212, "22008": 11, "22P02": 175, "42601": 17248, "42703": 845, "42704": 102, "42804": 30, "42883": 79, "42P01": 481, "42P02": 7, "42P10": 1, "42P18": 11}
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.17s
+[exit 0]
+$ cargo test --locked -p platodb-conformance --test suite -- --nocapture 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+10 files, 225 statements: the same
+test intrinsics_agree_with_their_reference_programs ... ok
+28 files, 429 cases: all pass
+test every_case_gives_the_expected_bytes ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.64s
+[exit 0]
+== ./run.sh
+$ cd ../ch14-indexes && SQLITE3=sqlite3 ./run.sh
+== native build
+-- 1,000 users (chapter 13's users app)
+1000 rows, 4004 instructions
+-- the Pune query without an index, then with one
+120 rows, 0 changes, 5245 instructions, 3033 page fetches
+created index users_city on users, 1000 entries
+.program select.users
+.reg r0 text
+.reg r1 text
+.reg r2 bytes
+.reg r3 bytes
+.reg r4 bool
+.reg r5 bytes
+.const k0 'Pune'
+.cursor c0 users read
+.cursor c1 users_city read
+.result name text
+
+        load r1, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        make_key r2, r1..r1          ; 4
+        seek_ge c1, r2, L14          ; 5
+L6:     key r3, c1                   ; 6
+        starts_with r4, r3, r2       ; 7
+        jump_if_not r4, L14          ; 8
+        index_seek c0, c1, L13       ; 9
+        value r5, c0                 ; 10
+        column r0, r5, 0             ; 11
+        emit r0..r0                  ; 12
+L13:    next c1, L6                  ; 13
+L14:    halt                         ; 14
+120 rows, 0 changes, 970 instructions, 981 page fetches
+-- index_seek as its reference program
+        jump_if_not r4, L17          ; 8
+        value r6, c1                 ; 9
+        column r7, r6, 0             ; 10
+        jump_if_null r7, L16         ; 11
+        seek_eq c0, r7, L16          ; 12
+        value r5, c0                 ; 13
+        column r0, r5, 0             ; 14
+        emit r0..r0                  ; 15
+L16:    next c1, L6                  ; 16
+L17:    halt                         ; 17
+120 rows, 0 changes, 1330 instructions, 981 page fetches
+-- a covering index
+created index users_city_name on users, 1000 entries
+        make_key r2, r1..r1          ; 4
+        seek_ge c1, r2, L12          ; 5
+L6:     key r3, c1                   ; 6
+        starts_with r4, r3, r2       ; 7
+        jump_if_not r4, L12          ; 8
+        key_column r0, r3, 1         ; 9
+        emit r0..r0                  ; 10
+        next c1, L6                  ; 11
+L12:    halt                         ; 12
+120 rows, 0 changes, 730 instructions, 264 page fetches
+-- 2,000 posts, and the posts of author 42
+created table posts (int) -> (int, text, int)
+0 rows, 1000 changes, 17009 instructions
+0 rows, 1000 changes, 18010 instructions
+20 rows, 0 changes, 10085 instructions, 6054 page fetches
+created index posts_author on posts, 2000 entries
+(1741, 'reply 741')
+(1841, 'reply 841')
+(1941, 'reply 941')
+20 rows, 0 changes, 210 instructions, 187 page fetches
+-- what each index costs a write
+0 rows, 2 changes, 16 instructions
+created index posts_likes on posts, 2001 entries
+0 rows, 3 changes, 22 instructions
+0 rows, 1 change, 19 instructions
+0 rows, 3 changes, 29 instructions
+.program update.posts
+.const k0 2002
+.const k1 1
+.cursor c0 posts write
+.cursor c1 posts_likes write
+
+        load r4, k0                  ; 0
+        load r5, k1                  ; 1
+        begin write                  ; 2
+        open c0                      ; 3
+        open c1                      ; 4
+        make_key r10, r4..r4         ; 5
+        seek_eq c0, r10, L28         ; 6
+        key r11, c0                  ; 7
+        key_column r0, r11, 0        ; 8
+        value r12, c0                ; 9
+        column r1, r12, 0            ; 10
+        column r2, r12, 1            ; 11
+        column r3, r12, 2            ; 12
+        add r9, r3, r5               ; 13
+        move r6, r0                  ; 14
+        move r7, r1                  ; 15
+        move r8, r2                  ; 16
+        move r14, r3                 ; 17
+        move r15, r0                 ; 18
+        make_key r13, r14..r15       ; 19
+        delete c1, r13               ; 20
+        make_row r16, r7..r9         ; 21
+        put c0, r11, r16             ; 22
+        move r18, r9                 ; 23
+        move r19, r6                 ; 24
+        make_key r17, r18..r19       ; 25
+        make_row r20, r11..r11       ; 26
+        insert c1, r17, r20          ; 27
+L28:    halt                         ; 28
+0 rows, 6 changes, 10041 instructions
+-- constraints
+created table accounts (int) -> (text, text)
+created index accounts_email on accounts, 0 entries
+0 rows, 2 changes, 15 instructions
+error 23505: instruction 16 (insert c1, r5, r8): duplicate key value violates unique constraint "accounts_email": key ('ada@example.org') already exists
+0 rows, 4 changes, 28 instructions
+error 23502: instruction 19 (fail k3, k4): null value in column "name" of relation "accounts" violates not-null constraint
+error 23502: instruction 19 (fail k3, k4): null value in column "id" of relation "accounts" violates not-null constraint
+error 23505: instruction 31 (insert c0, r18, r17): duplicate key value violates unique constraint "accounts": key (2) already exists
+0 rows, 12 changes, 96 instructions, 3 pairs sorted
+columns: id int, email text, name text
+(11, 'ada@example.org', 'Ada')
+(12, NULL, 'Nobody')
+(13, NULL, 'Nemo')
+3 rows, 0 changes, 25 instructions
+platodb: 4 statements failed
+-- ORDER BY and LIMIT: the sorter in memory, then spilled
+columns: name text, city text
+('Andi', 'Tartu')
+('Anis', 'Tartu')
+('Anka', 'Tartu')
+('Anra', 'Tartu')
+4 rows, 0 changes, 20045 instructions, 1000 pairs sorted
+columns: name text, city text
+('Andi', 'Tartu')
+('Anis', 'Tartu')
+('Anka', 'Tartu')
+('Anra', 'Tartu')
+4 rows, 0 changes, 20045 instructions, 1000 pairs sorted in 4 runs (11 pages written, 4 pages read)
+2000 rows, 0 changes, 26006 instructions, 2000 pairs sorted in 7 runs (14 pages written, 14 pages read)
+-- GROUP BY and aggregates
+columns: city text, count int, min text, max text
+('Cork', 134, 'Anan', 'Zuzu')
+('Lisbon', 132, 'Anis', 'Zuva')
+('Recife', 129, 'Anan', 'Zuva')
+('Nairobi', 128, 'Andi', 'Zuzu')
+('Austin', 126, 'Anis', 'Zuzu')
+5 rows, 0 changes, 26338 instructions, 1008 pairs sorted
+columns: author int, count int, sum int, avg float
+(42, 20, 41, 2.05)
+1 row, 0 changes, 667 instructions, 20 pairs sorted
+-- an UPDATE of the key, through the index it changes
+0 rows, 720 changes, 5415 instructions, 120 pairs sorted
+columns: count int, min int
+(120, 1006)
+1 row, 0 changes, 1216 instructions
+-- every index against its table
+app.db: index accounts_email on accounts: ok, 3 entries for 3 rows
+app.db: index posts_author on posts: ok, 2000 entries for 2000 rows
+app.db: index posts_likes on posts: ok, 2000 entries for 2000 rows
+app.db: index users_city on users: ok, 1000 entries for 1000 rows
+app.db: index users_city_name on users: ok, 1000 entries for 1000 rows
+app.db: ok, 9014 keys, height 2; pages: 66 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 162 lines
+== kill -9 during SQL writes to a table with two indexes (native)
+100 kills, 38648 statements, every reported statement present, the table equal to the model and 2 indexes in step with it after each kill
+statements on disk but not yet reported: 26
+most rows in the table at a kill: 129
+crash.db: index t_a on t: ok, 84 entries for 84 rows
+crash.db: index t_b on t: ok, 84 entries for 84 rows
+crash.db: ok, 255 keys, height 2; pages: 15 tree, 0 overflow, 1 free
+== sqllogictest: three files of the index/ suite
+delete_1.test: statements 7146/7146 ok, queries 3761/3761 ok, 0 skipped
+orderby_10.test: statements 33/33 ok, queries 9660/10020 ok, 0 skipped
+     360 0A000    first: SELECT pk FROM tab0 WHERE (col1 >= 70.99) AND (col4 = 12....
+between_1.test: statements 22/22 ok, queries 8400/10000 ok, 0 skipped
+    1600 0A000    first: SELECT pk FROM tab0 WHERE ((((((col0 >= 3 OR ((col4 > 5.3...
+the wasm32-wasip2 build gave the same counts
+== the conformance suite
+28 files, 429 cases: all pass
+transcript: 1917 lines, crc32c 3717b98d
+== the same, wasm32-wasip2 build
+28 files, 429 cases: all pass
+transcript: 1917 lines, crc32c 3717b98d
+suite: native and wasm identical, 1917 lines
+== the same statements in SQLite
+3.54.1 2026-10-16 14
+-- the Pune query without an index, then with one
+VM-steps: 3247
+QUERY PLAN
+`--SEARCH users USING INDEX users_city (city=?)
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     11    0                    0   Start at 11
+1     OpenRead       0     2     0     3              0   root=2 iDb=0; users
+2     OpenRead       1     10    0     k(2,,)         2   root=10 iDb=0; users_city
+3     String8        0     1     0     Pune           0   r[1]='Pune'
+4     SeekGE         1     10    1     1              0   key=r[1]
+5       IdxGT          1     10    1     1              0   key=r[1]
+6       DeferredSeek   1     0     0                    0   Move 0 to 1.rowid if needed
+7       Column         0     1     2                    0   r[2]= cursor 0 column 1
+8       ResultRow      2     1     0                    0   output=r[2]
+9     Next           1     5     1                    0   
+10    Halt           0     0     0                    0   
+11    Transaction    0     0     2     0              1   usesStmtJournal=0
+12    Goto           0     1     0                    0   
+VM-steps: 608
+-- a covering index
+QUERY PLAN
+`--SEARCH users USING COVERING INDEX users_city_name (city=?)
+VM-steps: 487
+-- posts, and the posts of author 42
+VM-steps: 6067
+QUERY PLAN
+`--SEARCH posts USING INDEX posts_author (author=?)
+VM-steps: 128
+-- an INSERT with two indexes
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     30    0                    0   Start at 30
+1     OpenWrite      0     21    0     4              0   root=21 iDb=0; posts
+2     OpenWrite      1     39    0     k(2,,)         0   root=39 iDb=0; posts_likes
+3     OpenWrite      2     33    0     k(2,,)         0   root=33 iDb=0; posts_author
+4     SoftNull       2     0     0                    0   r[2]=NULL
+5     Integer        42    3     0                    0   r[3]=42
+6     String8        0     4     0     and another    0   r[4]='and another'
+7     Integer        0     5     0                    0   r[5]=0
+8     Integer        2002  1     0                    0   r[1]=2002
+9     NotNull        1     11    0                    0   if r[1]!=NULL goto 11
+10    NewRowid       0     1     0                    0   r[1]=rowid
+11    MustBeInt      1     0     0                    0   
+12    HaltIfNull     1299  2     3     posts.author   1   if r[3]=null halt
+13    Noop           0     0     0                    0   uniqueness check for ROWID
+14    NotExists      0     16    1                    0   intkey=r[1]
+15    Halt           1555  2     0     posts.id       2   
+16    Affinity       2     4     0     DDBD           0   affinity(r[2..5])
+17    Noop           0     0     0                    0   prep index posts_likes
+18    SCopy          5     7     0                    0   r[7]=r[5]; likes
+19    IntCopy        1     8     0                    0   r[8]=r[1]; rowid
+20    MakeRecord     7     2     6                    0   r[6]=mkrec(r[7..8]); for posts_likes
+21    Noop           0     0     0                    0   prep index posts_author
+22    SCopy          3     10    0                    0   r[10]=r[3]; author
+23    IntCopy        1     11    0                    0   r[11]=r[1]; rowid
+24    MakeRecord     10    2     9                    0   r[9]=mkrec(r[10..11]); for posts_author
+25    MakeRecord     2     4     12                   0   r[12]=mkrec(r[2..5])
+26    IdxInsert      1     6     7     2              16  key=r[6]
+27    IdxInsert      2     9     10    2              16  key=r[9]
+28    Insert         0     12    1     posts          49  intkey=r[1] data=r[12]
+29    Halt           0     0     0                    0   
+30    Transaction    0     1     6     0              1   usesStmtJournal=0
+31    Goto           0     1     0                    0   
+-- ORDER BY with LIMIT, GROUP BY
+QUERY PLAN
+|--SCAN users USING COVERING INDEX users_city_name
+`--USE TEMP B-TREE FOR LAST TERM OF ORDER BY
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     32    0                    0   Start at 32
+1     OpenEphemeral  1     3     0     k(1,B)         0   nColumn=3
+2     Integer        4     1     0                    0   r[1]=4; LIMIT counter
+3     OpenRead       2     15    0     k(3,,,)        0   root=15 iDb=0; users_city_name
+4     Last           2     23    2     0              0   
+5       Column         2     0     2                    0   r[2]= cursor 2 column 0
+6       Column         2     1     3                    0   r[3]= cursor 2 column 1
+7       Sequence       1     4     0                    0   r[4]=cursor[1].ctr++
+8       Column         2     0     5                    0   r[5]= cursor 2 column 0
+9       MakeRecord     3     3     7                    0   r[7]=mkrec(r[3..5])
+10      IfNot          4     16    0                    0   
+11      Compare        8     2     1     k(2,B,B)       0   r[8] <-> r[2]
+12      Jump           13    17    13                   0   
+13      Gosub          9     25    0                    0   
+14      ResetSorter    1     0     0                    0   
+15      IfNot          1     31    0                    0   
+16      Move           2     8     1                    0   r[8]=r[2]
+17      IfNotZero      1     21    0                    0   if r[1]!=0 then r[1]--, goto 21
+18      Last           1     0     0                    0   
+19      IdxLE          1     22    3     1              0   key=r[3]
+20      Delete         1     0     0                    0   
+21      IdxInsert      1     7     3     3              0   key=r[7]
+22    Prev           2     5     0                    1   
+23    Gosub          9     25    0                    0   
+24    Goto           0     31    0                    0   
+25    Sort           1     31    0                    0   
+26      Column         1     2     6                    0   r[6]=city
+27      Column         1     0     5                    0   r[5]=name
+28      ResultRow      5     2     0                    0   output=r[5..6]
+29    Next           1     26    0                    0   
+30    Return         9     0     0                    0   
+31    Halt           0     0     0                    0   
+32    Transaction    0     0     6     0              1   usesStmtJournal=0
+33    Goto           0     1     0                    0   
+QUERY PLAN
+|--SCAN users USING COVERING INDEX users_city_name
+`--USE TEMP B-TREE FOR ORDER BY
+-- constraints
+Error near line 5: UNIQUE constraint failed: accounts.email
+Error near line 7: NOT NULL constraint failed: accounts.name
+Error near line 9: UNIQUE constraint failed: accounts.id
+11|ada@example.org|Ada
+12||Nobody
+13||Nemo
+14|x@example.org|X
+[exit 0]
+== story and suite files
+$ wc -l /home/user/code/ch14-indexes/work/story-native.txt /home/user/code/ch14-indexes/work/story-wasm.txt /home/user/code/ch14-indexes/work/suite-native.txt /home/user/code/ch14-indexes/work/suite-wasm.txt /home/user/code/ch14-indexes/work/slt-native.txt /home/user/code/ch14-indexes/work/slt-wasm.txt; cksum /home/user/code/ch14-indexes/work/story-native.txt /home/user/code/ch14-indexes/work/story-wasm.txt /home/user/code/ch14-indexes/work/suite-native.txt /home/user/code/ch14-indexes/work/suite-wasm.txt /home/user/code/ch14-indexes/work/slt-native.txt /home/user/code/ch14-indexes/work/slt-wasm.txt /home/user/code/ch14-indexes/work/native/users.sql /home/user/code/ch14-indexes/work/wasm/users.sql
+   162 /home/user/code/ch14-indexes/work/story-native.txt
+   162 /home/user/code/ch14-indexes/work/story-wasm.txt
+  1917 /home/user/code/ch14-indexes/work/suite-native.txt
+  1917 /home/user/code/ch14-indexes/work/suite-wasm.txt
+     5 /home/user/code/ch14-indexes/work/slt-native.txt
+     5 /home/user/code/ch14-indexes/work/slt-wasm.txt
+  4168 total
+1303578091 6570 /home/user/code/ch14-indexes/work/story-native.txt
+1303578091 6570 /home/user/code/ch14-indexes/work/story-wasm.txt
+3675943049 63253 /home/user/code/ch14-indexes/work/suite-native.txt
+3675943049 63253 /home/user/code/ch14-indexes/work/suite-wasm.txt
+3484583941 385 /home/user/code/ch14-indexes/work/slt-native.txt
+3484583941 385 /home/user/code/ch14-indexes/work/slt-wasm.txt
+2352952426 67380 /home/user/code/ch14-indexes/work/native/users.sql
+2352952426 67380 /home/user/code/ch14-indexes/work/wasm/users.sql
+[exit 0]
+== chapter 11 verdicts on this build (native)
+$ rm -rf ~/vd && mkdir -p ~/vd && cd ~/code/ch09-bytecode && /home/user/code/platodb/target/release/platodb-conformance --verdicts ~/vd/verdicts.txt insert.pasm rotate.pasm scan.pasm
+build x86_64-linux
+damaged: 10000 programs, 195 load; the verifier rejects 45, verifies 150
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 31, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       21  failed with the code the verifier named
+        2  ran out of fuel
+       22  ran without an error
+  verified ones run both ways: 150 of 150 the same, 105 with a static bound, all within it
+  their 855 steps made 2155 checks unverified, 617 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9948, verifies 52
+  2 of them contain a loop instruction
+  rejected, by code: 24000 731, 25001 23, 25006 25, 25P01 590, 42804 5772, 42846 94, 42883 2570, 42P13 143
+  verified ones run both ways: 52 of 52 the same, 52 with a static bound, all within it
+  their 60 steps made 216 checks unverified, 123 verified (0 of the fuel)
+verdicts: 10494 lines, crc32c c8f1e53a
+[exit 0]
+== the same, wasm32-wasip2
+$ cd ~/code/ch09-bytecode && wasmtime run --dir . --dir ~/vd::out /home/user/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm --verdicts out/verdicts-wasm.txt insert.pasm rotate.pasm scan.pasm
+build wasm32-wasi
+damaged: 10000 programs, 195 load; the verifier rejects 45, verifies 150
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 31, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       21  failed with the code the verifier named
+        2  ran out of fuel
+       22  ran without an error
+  verified ones run both ways: 150 of 150 the same, 105 with a static bound, all within it
+  their 855 steps made 2155 checks unverified, 617 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9948, verifies 52
+  2 of them contain a loop instruction
+  rejected, by code: 24000 731, 25001 23, 25006 25, 25P01 590, 42804 5772, 42846 94, 42883 2570, 42P13 143
+  verified ones run both ways: 52 of 52 the same, 52 with a static bound, all within it
+  their 60 steps made 216 checks unverified, 123 verified (0 of the fuel)
+verdicts: 10494 lines, crc32c c8f1e53a
+[exit 0]
+== verdict files
+$ cmp ~/vd/verdicts.txt ~/vd/verdicts-wasm.txt && echo identical; wc -l ~/vd/verdicts.txt; cksum ~/vd/verdicts.txt
+identical
+10494 /home/user/vd/verdicts.txt
+789659556 985710 /home/user/vd/verdicts.txt
+[exit 0]
+== platodb check on the story database
+$ cd /home/user/code/ch14-indexes/work/native && /home/user/code/platodb/target/release/platodb check app.db
+app.db: wal empty (seq 26, scan stopped: end of file)
+app.db: index accounts_email on accounts: ok, 3 entries for 3 rows
+app.db: index posts_author on posts: ok, 2000 entries for 2000 rows
+app.db: index posts_likes on posts: ok, 2000 entries for 2000 rows
+app.db: index users_city on users: ok, 1000 entries for 1000 rows
+app.db: index users_city_name on users: ok, 1000 entries for 1000 rows
+app.db: ok, 9014 keys, height 2; pages: 66 tree, 0 overflow, 0 free
+[exit 0]
+== done
+#### pass 2: ~/pg.log (code/ch14-indexes/pg.sql on this VM's PostgreSQL 19, scratch database ch14, users.sql from run.sh's work/native)
+# VM dbv9, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 05:11 UTC
+NOTICE:  database "ch14" does not exist, skipping
+$ sed "s/INTEGER/bigint/g" work/native/users.sql | psql -X -q -d ch14 && psql -X -a -d ch14 -f pg.sql   (in code/ch14-indexes)
+-- Chapter 14's statements in PostgreSQL 19: the plans its cost-based
+-- planner picks for the same queries, what an index costs a write (and
+-- HOT updates, which skip it), a sort that spills ("external merge"), and
+-- the constraint errors. Load the users app's users first, with bigint
+-- for its INTEGER (code/ch14-indexes/README.md):
+--   sed 's/INTEGER/bigint/g' users.sql | psql -X -q
+--   psql -X -a -f pg.sql
+-- EXPLAIN runs with ANALYZE and BUFFERS (pages: "shared hit" from
+-- memory, "read" from the file) and without costs and timings, so the
+-- output is counts.
+\set VERBOSITY verbose
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+DROP TABLE IF EXISTS posts, accounts;
+psql:pg.sql:13: NOTICE:  00000: table "posts" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:pg.sql:13: NOTICE:  00000: table "accounts" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+DROP TABLE
+DROP INDEX IF EXISTS users_city, users_city_name;
+psql:pg.sql:14: NOTICE:  00000: index "users_city" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:pg.sql:14: NOTICE:  00000: index "users_city_name" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+DROP INDEX
+VACUUM ANALYZE users;
+VACUUM
+-- the Pune query without an index, then with one
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name FROM users WHERE city = 'Pune';
+                   QUERY PLAN                   
+------------------------------------------------
+ Seq Scan on users (actual rows=120.00 loops=1)
+   Filter: (city = 'Pune'::text)
+   Rows Removed by Filter: 880
+   Buffers: shared hit=8
+ Planning:
+   Buffers: shared hit=23
+(6 rows)
+
+CREATE INDEX users_city ON users (city);
+CREATE INDEX
+ANALYZE users;
+ANALYZE
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name FROM users WHERE city = 'Pune';
+                             QUERY PLAN                             
+--------------------------------------------------------------------
+ Bitmap Heap Scan on users (actual rows=120.00 loops=1)
+   Recheck Cond: (city = 'Pune'::text)
+   Heap Blocks: exact=8
+   Buffers: shared hit=8 read=1
+   ->  Bitmap Index Scan on users_city (actual rows=120.00 loops=1)
+         Index Cond: (city = 'Pune'::text)
+         Index Searches: 1
+         Buffers: shared read=1
+ Planning:
+   Buffers: shared hit=9 read=1
+(10 rows)
+
+-- the plan platodb's fixed rule makes, by forbidding the others
+SET enable_seqscan = off;
+SET
+SET enable_bitmapscan = off;
+SET
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name FROM users WHERE city = 'Pune';
+                            QUERY PLAN                             
+-------------------------------------------------------------------
+ Index Scan using users_city on users (actual rows=120.00 loops=1)
+   Index Cond: (city = 'Pune'::text)
+   Index Searches: 1
+   Buffers: shared hit=9
+(4 rows)
+
+RESET enable_seqscan;
+RESET
+RESET enable_bitmapscan;
+RESET
+EXPLAIN (COSTS ON) SELECT name FROM users WHERE city = 'Pune';
+                                QUERY PLAN                                 
+---------------------------------------------------------------------------
+ Bitmap Heap Scan on users  (cost=5.08..14.58 rows=120 width=5)
+   Recheck Cond: (city = 'Pune'::text)
+   ->  Bitmap Index Scan on users_city  (cost=0.00..5.05 rows=120 width=0)
+         Index Cond: (city = 'Pune'::text)
+(4 rows)
+
+-- a covering index (an index-only scan needs the visibility map: VACUUM)
+CREATE INDEX users_city_name ON users (city, name);
+CREATE INDEX
+VACUUM ANALYZE users;
+VACUUM
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name FROM users WHERE city = 'Pune';
+                                 QUERY PLAN                                  
+-----------------------------------------------------------------------------
+ Index Only Scan using users_city_name on users (actual rows=120.00 loops=1)
+   Index Cond: (city = 'Pune'::text)
+   Heap Fetches: 0
+   Index Searches: 1
+   Buffers: shared hit=1 read=2
+ Planning:
+   Buffers: shared hit=9
+(7 rows)
+
+-- 2,000 posts, and the posts of author 42
+\i posts.sql
+-- 2,000 posts for the users app's 1,000 users: each user's id gives one
+-- post and one reply, so authors 1 to 100 have 20 posts each.
+CREATE TABLE posts (id int PRIMARY KEY, author int NOT NULL, title text, likes int);
+CREATE TABLE
+INSERT INTO posts SELECT id, id % 100 + 1, 'post ' || id, id % 7 FROM users;
+INSERT 0 1000
+INSERT INTO posts SELECT id + 1000, id % 100 + 1, 'reply ' || id, id % 5 FROM users;
+INSERT 0 1000
+VACUUM ANALYZE posts;
+VACUUM
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT id, title FROM posts WHERE author = 42;
+                  QUERY PLAN                   
+-----------------------------------------------
+ Seq Scan on posts (actual rows=20.00 loops=1)
+   Filter: (author = 42)
+   Rows Removed by Filter: 1980
+   Buffers: shared hit=13
+ Planning:
+   Buffers: shared hit=23
+(6 rows)
+
+CREATE INDEX posts_author ON posts (author);
+CREATE INDEX
+ANALYZE posts;
+ANALYZE
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT id, title FROM posts WHERE author = 42;
+                             QUERY PLAN                              
+---------------------------------------------------------------------
+ Bitmap Heap Scan on posts (actual rows=20.00 loops=1)
+   Recheck Cond: (author = 42)
+   Heap Blocks: exact=13
+   Buffers: shared hit=13 read=2
+   ->  Bitmap Index Scan on posts_author (actual rows=20.00 loops=1)
+         Index Cond: (author = 42)
+         Index Searches: 1
+         Buffers: shared read=2
+ Planning:
+   Buffers: shared hit=14 read=1
+(10 rows)
+
+-- what each index costs a write; an update of a column no index holds
+-- is HOT (heap-only tuple) and touches no index
+CREATE INDEX posts_likes ON posts (likes);
+CREATE INDEX
+INSERT INTO posts VALUES (2002, 42, 'and another', 0);
+INSERT 0 1
+SELECT pg_stat_force_next_flush();
+ pg_stat_force_next_flush 
+--------------------------
+ 
+(1 row)
+
+SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_user_tables
+  WHERE relname = 'posts';
+ n_tup_upd | n_tup_hot_upd 
+-----------+---------------
+         0 |             0
+(1 row)
+
+UPDATE posts SET title = 'edited' WHERE id = 2002;
+UPDATE 1
+SELECT pg_stat_force_next_flush();
+ pg_stat_force_next_flush 
+--------------------------
+ 
+(1 row)
+
+SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_user_tables
+  WHERE relname = 'posts';
+ n_tup_upd | n_tup_hot_upd 
+-----------+---------------
+         1 |             1
+(1 row)
+
+UPDATE posts SET likes = likes + 1 WHERE id = 2002;
+UPDATE 1
+SELECT pg_stat_force_next_flush();
+ pg_stat_force_next_flush 
+--------------------------
+ 
+(1 row)
+
+SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_user_tables
+  WHERE relname = 'posts';
+ n_tup_upd | n_tup_hot_upd 
+-----------+---------------
+         2 |             1
+(1 row)
+
+DELETE FROM posts WHERE id > 2000;
+DELETE 1
+-- ORDER BY and LIMIT, in work_mem (4MB), then with 64kB
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name, city FROM users ORDER BY city DESC, name LIMIT 4;
+                                             QUERY PLAN                                             
+----------------------------------------------------------------------------------------------------
+ Limit (actual rows=4.00 loops=1)
+   Buffers: shared hit=2 read=1
+   ->  Incremental Sort (actual rows=4.00 loops=1)
+         Sort Key: city DESC, name
+         Presorted Key: city
+         Full-sort Groups: 1  Sort Method: top-N heapsort  Average Memory: 25kB  Peak Memory: 25kB
+         Pre-sorted Groups: 1  Sort Method: top-N heapsort  Average Memory: 25kB  Peak Memory: 25kB
+         Buffers: shared hit=2 read=1
+         ->  Index Only Scan Backward using users_city_name on users (actual rows=106.00 loops=1)
+               Heap Fetches: 0
+               Index Searches: 1
+               Buffers: shared hit=2 read=1
+ Planning:
+   Buffers: shared hit=12
+(14 rows)
+
+SHOW work_mem;
+ work_mem 
+----------
+ 4MB
+(1 row)
+
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT title FROM posts ORDER BY title;
+                      QUERY PLAN                       
+-------------------------------------------------------
+ Sort (actual rows=2000.00 loops=1)
+   Sort Key: title
+   Sort Method: quicksort  Memory: 79kB
+   Buffers: shared hit=13
+   ->  Seq Scan on posts (actual rows=2000.00 loops=1)
+         Buffers: shared hit=13
+(6 rows)
+
+SET work_mem = '64kB';
+SET
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT title FROM posts ORDER BY title;
+                      QUERY PLAN                       
+-------------------------------------------------------
+ Sort (actual rows=2000.00 loops=1)
+   Sort Key: title
+   Sort Method: external merge  Disk: 32kB
+   Buffers: shared hit=13, temp read=4 written=4
+   ->  Seq Scan on posts (actual rows=2000.00 loops=1)
+         Buffers: shared hit=13
+(6 rows)
+
+RESET work_mem;
+RESET
+-- GROUP BY and aggregates
+EXPLAIN (COSTS OFF)
+  SELECT city, count(*), min(name), max(name) FROM users
+  GROUP BY city ORDER BY 2 DESC, city LIMIT 5;
+               QUERY PLAN                
+-----------------------------------------
+ Limit
+   ->  Sort
+         Sort Key: (count(*)) DESC, city
+         ->  HashAggregate
+               Group Key: city
+               ->  Seq Scan on users
+(6 rows)
+
+SELECT city, count(*), min(name), max(name) FROM users
+  GROUP BY city ORDER BY 2 DESC, city LIMIT 5;
+  city   | count | min  | max  
+---------+-------+------+------
+ Cork    |   134 | Anan | Zuzu
+ Lisbon  |   132 | Anis | Zuva
+ Recife  |   129 | Anan | Zuva
+ Nairobi |   128 | Andi | Zuzu
+ Austin  |   126 | Anis | Zuzu
+(5 rows)
+
+SELECT author, count(*), sum(likes), avg(likes) FROM posts
+  WHERE author = 42 GROUP BY author;
+ author | count | sum |        avg         
+--------+-------+-----+--------------------
+     42 |    20 |  41 | 2.0500000000000000
+(1 row)
+
+-- constraints
+\i constraints.sql
+-- NOT NULL, the primary key and a UNIQUE index with NULLs.
+CREATE TABLE accounts (id int PRIMARY KEY, email text, name text NOT NULL);
+CREATE TABLE
+CREATE UNIQUE INDEX accounts_email ON accounts (email);
+CREATE INDEX
+INSERT INTO accounts VALUES (1, 'ada@example.org', 'Ada');
+INSERT 0 1
+INSERT INTO accounts VALUES (2, 'ada@example.org', 'Twin');
+psql:constraints.sql:5: ERROR:  23505: duplicate key value violates unique constraint "accounts_email"
+DETAIL:  Key (email)=(ada@example.org) already exists.
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+CONSTRAINT NAME:  accounts_email
+LOCATION:  _bt_check_unique, nbtinsert.c:669
+INSERT INTO accounts VALUES (2, NULL, 'Nobody'), (3, NULL, 'Nemo');
+INSERT 0 2
+INSERT INTO accounts VALUES (4, 'kay@example.org', NULL);
+psql:constraints.sql:7: ERROR:  23502: null value in column "name" of relation "accounts" violates not-null constraint
+DETAIL:  Failing row contains (4, kay@example.org, null).
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+COLUMN NAME:  name
+LOCATION:  ReportNotNullViolationError, execMain.c:2240
+INSERT INTO accounts VALUES (NULL, 'x@example.org', 'X');
+psql:constraints.sql:8: ERROR:  23502: null value in column "id" of relation "accounts" violates not-null constraint
+DETAIL:  Failing row contains (null, x@example.org, X).
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+COLUMN NAME:  id
+LOCATION:  ReportNotNullViolationError, execMain.c:2240
+UPDATE accounts SET id = id + 1;
+psql:constraints.sql:9: ERROR:  23505: duplicate key value violates unique constraint "accounts_pkey"
+DETAIL:  Key (id)=(2) already exists.
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+CONSTRAINT NAME:  accounts_pkey
+LOCATION:  _bt_check_unique, nbtinsert.c:669
+UPDATE accounts SET id = id + 10;
+UPDATE 3
+SELECT * FROM accounts;
+ id |      email      |  name  
+----+-----------------+--------
+ 11 | ada@example.org | Ada
+ 12 |                 | Nobody
+ 13 |                 | Nemo
+(3 rows)
+
+-- NULLs that do clash: PostgreSQL 15's NULLS NOT DISTINCT
+CREATE UNIQUE INDEX accounts_email_nnd ON accounts (email) NULLS NOT DISTINCT;
+psql:pg.sql:82: ERROR:  23505: could not create unique index "accounts_email_nnd"
+DETAIL:  Key (email)=(null) is duplicated.
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+CONSTRAINT NAME:  accounts_email_nnd
+LOCATION:  comparetup_index_btree_tiebreak, tuplesortvariants.c:1706
+[exit 0]
+#### pass 3: timings (full output, the script and the hyperfine runs in results/raw/ch14-timing-dbv9.txt); medians of 30 runs, warm cache, release build, one platodb sql process per run
+SELECT 1, 1,000 users: n=30 median 1.767 ms, min 1.709, max 1.946, mean 1.772
+Pune, 1,000 users, no index: n=30 median 2.463 ms, min 2.413, max 2.719, mean 2.480
+Pune, 1,000 users, users_city: n=30 median 2.221 ms, min 2.189, max 2.631, mean 2.251
+Pune, 128,000 users, no index: n=30 median 77.297 ms, min 76.755, max 78.971, mean 77.419
+Pune, 128,000 users, users_city: n=30 median 45.447 ms, min 44.808, max 47.654, mean 45.694
+author 42, no index: n=30 median 2.718 ms, min 2.657, max 2.990, mean 2.760
+author 42, posts_author: n=30 median 2.010 ms, min 1.959, max 2.507, mean 2.067
+ORDER BY title, 4 MiB: n=30 median 6.114 ms, min 6.055, max 6.294, mean 6.138
+ORDER BY title, PLATODB_SORT_MEM=16384: n=30 median 7.302 ms, min 7.251, max 7.446, mean 7.314
+$ /home/user/code/platodb/target/release/platodb sql u0/app.db SELECT 1
+1 row, 0 changes, 3 instructions, 0 page fetches
+$ /home/user/code/platodb/target/release/platodb sql u0/app.db SELECT name FROM users WHERE city = 'Pune'
+120 rows, 0 changes, 5245 instructions, 3033 page fetches
+$ /home/user/code/platodb/target/release/platodb sql u1/app.db SELECT name FROM users WHERE city = 'Pune'
+120 rows, 0 changes, 970 instructions, 981 page fetches
+$ /home/user/code/platodb/target/release/platodb sql b0/app.db SELECT name FROM users WHERE city = 'Pune'
+15360 rows, 0 changes, 670725 instructions, 386934 page fetches
+$ /home/user/code/platodb/target/release/platodb sql b1/app.db SELECT name FROM users WHERE city = 'Pune'
+15360 rows, 0 changes, 122890 instructions, 138735 page fetches
+$ /home/user/code/platodb/target/release/platodb sql p0/app.db SELECT id, title FROM posts WHERE author = 42
+20 rows, 0 changes, 10085 instructions, 6048 page fetches
+$ /home/user/code/platodb/target/release/platodb sql p1/app.db SELECT id, title FROM posts WHERE author = 42
+20 rows, 0 changes, 210 instructions, 181 page fetches
+$ /home/user/code/platodb/target/release/platodb sql p0/app.db SELECT title FROM posts ORDER BY title
+2000 rows, 0 changes, 26006 instructions, 6048 page fetches, 2000 pairs sorted
+$ env PLATODB_SORT_MEM=16384 /home/user/code/platodb/target/release/platodb sql p0/app.db SELECT title FROM posts ORDER BY title
+2000 rows, 0 changes, 26006 instructions, 6048 page fetches, 2000 pairs sorted in 7 runs (14 pages written, 14 pages read)
+$ PLATODB_PAGES=1 platodb sql app.db "SELECT id, title FROM posts WHERE author = 42"   (users + users_city + users_city_name + posts, as in run.sh)
+20 rows, 0 changes, 10085 instructions, 6054 page fetches
+#### check-listings (Mac, worktree of tag ch14)
+$ python3 code/tools/check-listings.py ch14-indexes.md
+1 chapter(s), 0 listing problem(s)
