@@ -1,0 +1,306 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 04:50 UTC. Builds niced (-j4). Counts, no timings.
+$ SQLITE3=sqlite3 code/ch14-indexes/run.sh   (sqlite3 3.54.1, Homebrew; KILLS=100, the default)
+== native build
+-- 1,000 users (chapter 13's users app)
+1000 rows, 4004 instructions
+-- the Pune query without an index, then with one
+120 rows, 0 changes, 5245 instructions, 3033 page fetches
+created index users_city on users, 1000 entries
+.program select.users
+.reg r0 text
+.reg r1 text
+.reg r2 bytes
+.reg r3 bytes
+.reg r4 bool
+.reg r5 bytes
+.const k0 'Pune'
+.cursor c0 users read
+.cursor c1 users_city read
+.result name text
+
+        load r1, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        make_key r2, r1..r1          ; 4
+        seek_ge c1, r2, L14          ; 5
+L6:     key r3, c1                   ; 6
+        starts_with r4, r3, r2       ; 7
+        jump_if_not r4, L14          ; 8
+        index_seek c0, c1, L13       ; 9
+        value r5, c0                 ; 10
+        column r0, r5, 0             ; 11
+        emit r0..r0                  ; 12
+L13:    next c1, L6                  ; 13
+L14:    halt                         ; 14
+120 rows, 0 changes, 970 instructions, 981 page fetches
+-- index_seek as its reference program
+        jump_if_not r4, L17          ; 8
+        value r6, c1                 ; 9
+        column r7, r6, 0             ; 10
+        jump_if_null r7, L16         ; 11
+        seek_eq c0, r7, L16          ; 12
+        value r5, c0                 ; 13
+        column r0, r5, 0             ; 14
+        emit r0..r0                  ; 15
+L16:    next c1, L6                  ; 16
+L17:    halt                         ; 17
+120 rows, 0 changes, 1330 instructions, 981 page fetches
+-- a covering index
+created index users_city_name on users, 1000 entries
+        make_key r2, r1..r1          ; 4
+        seek_ge c1, r2, L12          ; 5
+L6:     key r3, c1                   ; 6
+        starts_with r4, r3, r2       ; 7
+        jump_if_not r4, L12          ; 8
+        key_column r0, r3, 1         ; 9
+        emit r0..r0                  ; 10
+        next c1, L6                  ; 11
+L12:    halt                         ; 12
+120 rows, 0 changes, 730 instructions, 264 page fetches
+-- 2,000 posts, and the posts of author 42
+created table posts (int) -> (int, text, int)
+0 rows, 1000 changes, 17009 instructions
+0 rows, 1000 changes, 18010 instructions
+20 rows, 0 changes, 10085 instructions, 6054 page fetches
+created index posts_author on posts, 2000 entries
+(1741, 'reply 741')
+(1841, 'reply 841')
+(1941, 'reply 941')
+20 rows, 0 changes, 210 instructions, 187 page fetches
+-- what each index costs a write
+0 rows, 2 changes, 16 instructions
+created index posts_likes on posts, 2001 entries
+0 rows, 3 changes, 22 instructions
+0 rows, 1 change, 19 instructions
+0 rows, 3 changes, 29 instructions
+.program update.posts
+.const k0 2002
+.const k1 1
+.cursor c0 posts write
+.cursor c1 posts_likes write
+
+        load r4, k0                  ; 0
+        load r5, k1                  ; 1
+        begin write                  ; 2
+        open c0                      ; 3
+        open c1                      ; 4
+        make_key r10, r4..r4         ; 5
+        seek_eq c0, r10, L28         ; 6
+        key r11, c0                  ; 7
+        key_column r0, r11, 0        ; 8
+        value r12, c0                ; 9
+        column r1, r12, 0            ; 10
+        column r2, r12, 1            ; 11
+        column r3, r12, 2            ; 12
+        add r9, r3, r5               ; 13
+        move r6, r0                  ; 14
+        move r7, r1                  ; 15
+        move r8, r2                  ; 16
+        move r14, r3                 ; 17
+        move r15, r0                 ; 18
+        make_key r13, r14..r15       ; 19
+        delete c1, r13               ; 20
+        make_row r16, r7..r9         ; 21
+        put c0, r11, r16             ; 22
+        move r18, r9                 ; 23
+        move r19, r6                 ; 24
+        make_key r17, r18..r19       ; 25
+        make_row r20, r11..r11       ; 26
+        insert c1, r17, r20          ; 27
+L28:    halt                         ; 28
+0 rows, 6 changes, 10041 instructions
+-- constraints
+created table accounts (int) -> (text, text)
+created index accounts_email on accounts, 0 entries
+0 rows, 2 changes, 15 instructions
+error 23505: instruction 16 (insert c1, r5, r8): duplicate key value violates unique constraint "accounts_email": key ('ada@example.org') already exists
+0 rows, 4 changes, 28 instructions
+error 23502: instruction 19 (fail k3, k4): null value in column "name" of relation "accounts" violates not-null constraint
+error 23502: instruction 19 (fail k3, k4): null value in column "id" of relation "accounts" violates not-null constraint
+error 23505: instruction 31 (insert c0, r18, r17): duplicate key value violates unique constraint "accounts": key (2) already exists
+0 rows, 12 changes, 96 instructions, 3 pairs sorted
+columns: id int, email text, name text
+(11, 'ada@example.org', 'Ada')
+(12, NULL, 'Nobody')
+(13, NULL, 'Nemo')
+3 rows, 0 changes, 25 instructions
+platodb: 4 statements failed
+-- ORDER BY and LIMIT: the sorter in memory, then spilled
+columns: name text, city text
+('Andi', 'Tartu')
+('Anis', 'Tartu')
+('Anka', 'Tartu')
+('Anra', 'Tartu')
+4 rows, 0 changes, 20045 instructions, 1000 pairs sorted
+columns: name text, city text
+('Andi', 'Tartu')
+('Anis', 'Tartu')
+('Anka', 'Tartu')
+('Anra', 'Tartu')
+4 rows, 0 changes, 20045 instructions, 1000 pairs sorted in 4 runs (11 pages written, 4 pages read)
+2000 rows, 0 changes, 26006 instructions, 2000 pairs sorted in 7 runs (14 pages written, 14 pages read)
+-- GROUP BY and aggregates
+columns: city text, count int, min text, max text
+('Cork', 134, 'Anan', 'Zuzu')
+('Lisbon', 132, 'Anis', 'Zuva')
+('Recife', 129, 'Anan', 'Zuva')
+('Nairobi', 128, 'Andi', 'Zuzu')
+('Austin', 126, 'Anis', 'Zuzu')
+5 rows, 0 changes, 26338 instructions, 1008 pairs sorted
+columns: author int, count int, sum int, avg float
+(42, 20, 41, 2.05)
+1 row, 0 changes, 667 instructions, 20 pairs sorted
+-- an UPDATE of the key, through the index it changes
+0 rows, 720 changes, 5415 instructions, 120 pairs sorted
+columns: count int, min int
+(120, 1006)
+1 row, 0 changes, 1216 instructions
+-- every index against its table
+app.db: index accounts_email on accounts: ok, 3 entries for 3 rows
+app.db: index posts_author on posts: ok, 2000 entries for 2000 rows
+app.db: index posts_likes on posts: ok, 2000 entries for 2000 rows
+app.db: index users_city on users: ok, 1000 entries for 1000 rows
+app.db: index users_city_name on users: ok, 1000 entries for 1000 rows
+app.db: ok, 9014 keys, height 2; pages: 66 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 162 lines
+== kill -9 during SQL writes to a table with two indexes (native)
+100 kills, 4272 statements, every reported statement present, the table equal to the model and 2 indexes in step with it after each kill
+statements on disk but not yet reported: 79
+most rows in the table at a kill: 126
+crash.db: index t_a on t: ok, 112 entries for 112 rows
+crash.db: index t_b on t: ok, 112 entries for 112 rows
+crash.db: ok, 339 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+== sqllogictest: three files of the index/ suite
+delete_1.test: statements 7146/7146 ok, queries 3761/3761 ok, 0 skipped
+orderby_10.test: statements 33/33 ok, queries 9660/10020 ok, 0 skipped
+     360 0A000    first: SELECT pk FROM tab0 WHERE (col1 >= 70.99) AND (col4 = 12....
+between_1.test: statements 22/22 ok, queries 8400/10000 ok, 0 skipped
+    1600 0A000    first: SELECT pk FROM tab0 WHERE ((((((col0 >= 3 OR ((col4 > 5.3...
+the wasm32-wasip2 build gave the same counts
+== the conformance suite
+28 files, 429 cases: all pass
+transcript: 1917 lines, crc32c 3717b98d
+== the same, wasm32-wasip2 build
+28 files, 429 cases: all pass
+transcript: 1917 lines, crc32c 3717b98d
+suite: native and wasm identical, 1917 lines
+== the same statements in SQLite
+3.54.1 2026-10-16 14
+-- the Pune query without an index, then with one
+VM-steps: 3247
+QUERY PLAN
+`--SEARCH users USING INDEX users_city (city=?)
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     11    0                    0   Start at 11
+1     OpenRead       0     2     0     3              0   root=2 iDb=0; users
+2     OpenRead       1     10    0     k(2,,)         2   root=10 iDb=0; users_city
+3     String8        0     1     0     Pune           0   r[1]='Pune'
+4     SeekGE         1     10    1     1              0   key=r[1]
+5       IdxGT          1     10    1     1              0   key=r[1]
+6       DeferredSeek   1     0     0                    0   Move 0 to 1.rowid if needed
+7       Column         0     1     2                    0   r[2]= cursor 0 column 1
+8       ResultRow      2     1     0                    0   output=r[2]
+9     Next           1     5     1                    0   
+10    Halt           0     0     0                    0   
+11    Transaction    0     0     2     0              1   usesStmtJournal=0
+12    Goto           0     1     0                    0   
+VM-steps: 608
+-- a covering index
+QUERY PLAN
+`--SEARCH users USING COVERING INDEX users_city_name (city=?)
+VM-steps: 487
+-- posts, and the posts of author 42
+VM-steps: 6067
+QUERY PLAN
+`--SEARCH posts USING INDEX posts_author (author=?)
+VM-steps: 128
+-- an INSERT with two indexes
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     30    0                    0   Start at 30
+1     OpenWrite      0     21    0     4              0   root=21 iDb=0; posts
+2     OpenWrite      1     39    0     k(2,,)         0   root=39 iDb=0; posts_likes
+3     OpenWrite      2     33    0     k(2,,)         0   root=33 iDb=0; posts_author
+4     SoftNull       2     0     0                    0   r[2]=NULL
+5     Integer        42    3     0                    0   r[3]=42
+6     String8        0     4     0     and another    0   r[4]='and another'
+7     Integer        0     5     0                    0   r[5]=0
+8     Integer        2002  1     0                    0   r[1]=2002
+9     NotNull        1     11    0                    0   if r[1]!=NULL goto 11
+10    NewRowid       0     1     0                    0   r[1]=rowid
+11    MustBeInt      1     0     0                    0   
+12    HaltIfNull     1299  2     3     posts.author   1   if r[3]=null halt
+13    Noop           0     0     0                    0   uniqueness check for ROWID
+14    NotExists      0     16    1                    0   intkey=r[1]
+15    Halt           1555  2     0     posts.id       2   
+16    Affinity       2     4     0     DDBD           0   affinity(r[2..5])
+17    Noop           0     0     0                    0   prep index posts_likes
+18    SCopy          5     7     0                    0   r[7]=r[5]; likes
+19    IntCopy        1     8     0                    0   r[8]=r[1]; rowid
+20    MakeRecord     7     2     6                    0   r[6]=mkrec(r[7..8]); for posts_likes
+21    Noop           0     0     0                    0   prep index posts_author
+22    SCopy          3     10    0                    0   r[10]=r[3]; author
+23    IntCopy        1     11    0                    0   r[11]=r[1]; rowid
+24    MakeRecord     10    2     9                    0   r[9]=mkrec(r[10..11]); for posts_author
+25    MakeRecord     2     4     12                   0   r[12]=mkrec(r[2..5])
+26    IdxInsert      1     6     7     2              16  key=r[6]
+27    IdxInsert      2     9     10    2              16  key=r[9]
+28    Insert         0     12    1     posts          49  intkey=r[1] data=r[12]
+29    Halt           0     0     0                    0   
+30    Transaction    0     1     6     0              1   usesStmtJournal=0
+31    Goto           0     1     0                    0   
+-- ORDER BY with LIMIT, GROUP BY
+QUERY PLAN
+|--SCAN users USING COVERING INDEX users_city_name
+`--USE TEMP B-TREE FOR LAST TERM OF ORDER BY
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     32    0                    0   Start at 32
+1     OpenEphemeral  1     3     0     k(1,B)         0   nColumn=3
+2     Integer        4     1     0                    0   r[1]=4; LIMIT counter
+3     OpenRead       2     15    0     k(3,,,)        0   root=15 iDb=0; users_city_name
+4     Last           2     23    2     0              0   
+5       Column         2     0     2                    0   r[2]= cursor 2 column 0
+6       Column         2     1     3                    0   r[3]= cursor 2 column 1
+7       Sequence       1     4     0                    0   r[4]=cursor[1].ctr++
+8       Column         2     0     5                    0   r[5]= cursor 2 column 0
+9       MakeRecord     3     3     7                    0   r[7]=mkrec(r[3..5])
+10      IfNot          4     16    0                    0   
+11      Compare        8     2     1     k(2,B,B)       0   r[8] <-> r[2]
+12      Jump           13    17    13                   0   
+13      Gosub          9     25    0                    0   
+14      ResetSorter    1     0     0                    0   
+15      IfNot          1     31    0                    0   
+16      Move           2     8     1                    0   r[8]=r[2]
+17      IfNotZero      1     21    0                    0   if r[1]!=0 then r[1]--, goto 21
+18      Last           1     0     0                    0   
+19      IdxLE          1     22    3     1              0   key=r[3]
+20      Delete         1     0     0                    0   
+21      IdxInsert      1     7     3     3              0   key=r[7]
+22    Prev           2     5     0                    1   
+23    Gosub          9     25    0                    0   
+24    Goto           0     31    0                    0   
+25    Sort           1     31    0                    0   
+26      Column         1     2     6                    0   r[6]=city
+27      Column         1     0     5                    0   r[5]=name
+28      ResultRow      5     2     0                    0   output=r[5..6]
+29    Next           1     26    0                    0   
+30    Return         9     0     0                    0   
+31    Halt           0     0     0                    0   
+32    Transaction    0     0     6     0              1   usesStmtJournal=0
+33    Goto           0     1     0                    0   
+QUERY PLAN
+|--SCAN users USING COVERING INDEX users_city_name
+`--USE TEMP B-TREE FOR ORDER BY
+-- constraints
+Error near line 5: UNIQUE constraint failed: accounts.email
+Error near line 7: NOT NULL constraint failed: accounts.name
+Error near line 9: UNIQUE constraint failed: accounts.id
+11|ada@example.org|Ada
+12||Nobody
+13||Nemo
+14|x@example.org|X
+(exit 0)
