@@ -31,12 +31,56 @@ pub struct Ident {
     pub pos: Pos,
 }
 
+// A SELECT is the biggest statement by far; one statement is parsed at
+// a time, so its size costs nothing worth a box.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     CreateTable(CreateTable),
     Insert(Insert),
     Select(Select),
     Explain(Box<Stmt>),
+    /// Chapter 14.
+    CreateIndex(CreateIndex),
+    Update(Update),
+    Delete(Delete),
+    /// `DROP TABLE name` (false) or `DROP INDEX name` (true).
+    Drop(Ident, bool),
+}
+
+/// `CREATE [UNIQUE] INDEX name ON table (col [ASC|DESC], ...)`
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreateIndex {
+    pub name: Ident,
+    pub table: Ident,
+    pub unique: bool,
+    /// Each column, and true if it is descending.
+    pub columns: Vec<(Ident, bool)>,
+}
+
+/// `UPDATE t SET col = e, ... [WHERE e]`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Update {
+    pub table: Ident,
+    pub set: Vec<(Ident, Expr)>,
+    pub filter: Option<Expr>,
+}
+
+/// `DELETE FROM t [WHERE e]`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Delete {
+    pub table: Ident,
+    pub filter: Option<Expr>,
+}
+
+/// One term of ORDER BY: an expression (an output column's number or
+/// name, or any expression), its direction, and where NULLs go: None
+/// for the default, PostgreSQL's (last when ascending).
+#[derive(Debug, Clone, PartialEq)]
+pub struct OrderTerm {
+    pub expr: Expr,
+    pub desc: bool,
+    pub nulls_first: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +98,8 @@ pub struct ColumnDef {
     pub ty: TypeName,
     /// `PRIMARY KEY` written after this column's type.
     pub primary_key: bool,
+    /// `NOT NULL` (chapter 14).
+    pub not_null: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +114,8 @@ pub struct Insert {
     /// The columns named after the table; empty means all, in order.
     pub columns: Vec<Ident>,
     pub rows: Vec<Vec<Expr>>,
+    /// `INSERT ... SELECT` (chapter 14): the query, in place of rows.
+    pub query: Option<Box<Select>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +123,12 @@ pub struct Select {
     pub items: Vec<Item>,
     pub from: Option<TableRef>,
     pub filter: Option<Expr>,
+    /// Chapter 14: GROUP BY, HAVING, ORDER BY, LIMIT and OFFSET.
+    pub group: Vec<Expr>,
+    pub having: Option<Expr>,
+    pub order: Vec<OrderTerm>,
+    pub limit: Option<Expr>,
+    pub offset: Option<Expr>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,6 +186,8 @@ pub enum BinOp {
     Mul,
     Div,
     Rem,
+    /// `||` (chapter 14).
+    Concat,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -156,6 +212,14 @@ pub enum Kind {
     /// `CAST(e AS t)`, or `e::t` when the flag is true.
     Cast(Box<Expr>, TypeName, bool),
     Call(Ident, Vec<Expr>),
+    /// Chapter 14. `count(*)`.
+    CountStar,
+    /// `e [NOT] BETWEEN a AND b`, with `true` for NOT.
+    Between(Box<Expr>, Box<Expr>, Box<Expr>, bool),
+    /// `e [NOT] IN (a, b, ...)`.
+    In(Box<Expr>, Vec<Expr>, bool),
+    /// `e [NOT] LIKE p`.
+    Like(Box<Expr>, Box<Expr>, bool),
 }
 
 impl BinOp {
@@ -174,6 +238,7 @@ impl BinOp {
             BinOp::Mul => "*",
             BinOp::Div => "/",
             BinOp::Rem => "%",
+            BinOp::Concat => "||",
         }
     }
 
@@ -201,6 +266,11 @@ pub mod bp {
     pub const NOT: u8 = 5;
     pub const IS: (u8, u8) = (7, 8);
     pub const CMP: (u8, u8) = (9, 10);
+    /// BETWEEN, IN, LIKE: PostgreSQL puts them between IS and the
+    /// comparisons; here they bind as a comparison does.
+    pub const RANGE: (u8, u8) = (9, 10);
+    /// `||`, PostgreSQL's "any other operator", above comparison.
+    pub const CONCAT: (u8, u8) = (10, 11);
     pub const ADD: (u8, u8) = (11, 12);
     pub const MUL: (u8, u8) = (13, 14);
     pub const NEG: u8 = 15;
@@ -215,15 +285,20 @@ pub fn binding(op: BinOp) -> (u8, u8) {
         BinOp::And => bp::AND,
         BinOp::Add | BinOp::Sub => bp::ADD,
         BinOp::Mul | BinOp::Div | BinOp::Rem => bp::MUL,
+        BinOp::Concat => bp::CONCAT,
         _ => bp::CMP,
     }
 }
 
 /// SQL's reserved words that a name must not be without quotes.
-pub const RESERVED: [&str; 20] = [
+pub const RESERVED: [&str; 32] = [
     "and", "as", "cast", "create", "distinct", "explain", "false", "from",
     "insert", "into", "is", "not", "null", "or", "primary", "select", "table",
     "true", "values", "where",
+    // Chapter 14: words that may follow an item or a table name, and so
+    // must not be taken for an alias.
+    "asc", "between", "desc", "group", "having", "in", "like", "limit",
+    "offset", "on", "order", "unique",
 ];
 
 impl fmt::Display for Ident {
@@ -257,6 +332,7 @@ impl Expr {
             Kind::Unary(UnOp::Not, _) => bp::NOT,
             Kind::Unary(..) => bp::NEG,
             Kind::IsNull(..) | Kind::IsDistinct(..) => bp::IS.0,
+            Kind::Between(..) | Kind::In(..) | Kind::Like(..) => bp::RANGE.0,
             Kind::Cast(_, _, true) => bp::CAST,
             // A negative number prints with its minus, like a unary minus.
             Kind::Int(i) if *i < 0 => bp::NEG,
@@ -349,6 +425,29 @@ impl fmt::Display for Expr {
                     args.iter().map(|e| e.to_string()).collect();
                 write!(f, "{name}({})", a.join(", "))
             }
+            Kind::CountStar => write!(f, "count(*)"),
+            Kind::Between(e, lo, hi, not) => {
+                let n = if *not { "NOT " } else { "" };
+                let (p, q) = (bp::RANGE.1, bp::ADD.0);
+                write!(
+                    f,
+                    "{} {n}BETWEEN {} AND {}",
+                    At(e, p),
+                    At(lo, q),
+                    At(hi, q)
+                )
+            }
+            Kind::In(e, list, not) => {
+                let n = if *not { "NOT " } else { "" };
+                let l: Vec<String> =
+                    list.iter().map(|e| e.to_string()).collect();
+                write!(f, "{} {n}IN ({})", At(e, bp::RANGE.1), l.join(", "))
+            }
+            Kind::Like(e, p, not) => {
+                let n = if *not { "NOT " } else { "" };
+                let r = bp::RANGE.1;
+                write!(f, "{} {n}LIKE {}", At(e, r), At(p, r))
+            }
         }
     }
 }
@@ -364,7 +463,8 @@ impl fmt::Display for Stmt {
                     .map(|d| {
                         let pk =
                             if d.primary_key { " PRIMARY KEY" } else { "" };
-                        format!("{} {}{pk}", d.name, d.ty.name)
+                        let nn = if d.not_null { " NOT NULL" } else { "" };
+                        format!("{} {}{nn}{pk}", d.name, d.ty.name)
                     })
                     .collect();
                 if let Some(k) = &c.key {
@@ -390,7 +490,47 @@ impl fmt::Display for Stmt {
                         format!("({})", v.join(", "))
                     })
                     .collect();
-                write!(f, " VALUES {}", rows.join(", "))
+                match &i.query {
+                    Some(q) => write!(f, " {}", Stmt::Select((**q).clone())),
+                    None => write!(f, " VALUES {}", rows.join(", ")),
+                }
+            }
+            Stmt::CreateIndex(c) => {
+                let u = if c.unique { "UNIQUE " } else { "" };
+                let cols: Vec<String> = c
+                    .columns
+                    .iter()
+                    .map(|(n, d)| {
+                        format!("{n}{}", if *d { " DESC" } else { "" })
+                    })
+                    .collect();
+                write!(
+                    f,
+                    "CREATE {u}INDEX {} ON {} ({})",
+                    c.name,
+                    c.table,
+                    cols.join(", ")
+                )
+            }
+            Stmt::Update(u) => {
+                let set: Vec<String> =
+                    u.set.iter().map(|(c, e)| format!("{c} = {e}")).collect();
+                write!(f, "UPDATE {} SET {}", u.table, set.join(", "))?;
+                if let Some(w) = &u.filter {
+                    write!(f, " WHERE {w}")?;
+                }
+                Ok(())
+            }
+            Stmt::Delete(d) => {
+                write!(f, "DELETE FROM {}", d.table)?;
+                if let Some(w) = &d.filter {
+                    write!(f, " WHERE {w}")?;
+                }
+                Ok(())
+            }
+            Stmt::Drop(n, index) => {
+                let what = if *index { "INDEX" } else { "TABLE" };
+                write!(f, "DROP {what} {n}")
             }
             Stmt::Select(s) => {
                 let items: Vec<String> = s
@@ -414,6 +554,37 @@ impl fmt::Display for Stmt {
                 }
                 if let Some(w) = &s.filter {
                     write!(f, " WHERE {w}")?;
+                }
+                let list = |es: &[Expr]| {
+                    es.iter().map(|e| e.to_string()).collect::<Vec<_>>()
+                };
+                if !s.group.is_empty() {
+                    write!(f, " GROUP BY {}", list(&s.group).join(", "))?;
+                }
+                if let Some(h) = &s.having {
+                    write!(f, " HAVING {h}")?;
+                }
+                if !s.order.is_empty() {
+                    let o: Vec<String> = s
+                        .order
+                        .iter()
+                        .map(|t| {
+                            let d = if t.desc { " DESC" } else { "" };
+                            let n = match t.nulls_first {
+                                Some(true) => " NULLS FIRST",
+                                Some(false) => " NULLS LAST",
+                                None => "",
+                            };
+                            format!("{}{d}{n}", t.expr)
+                        })
+                        .collect();
+                    write!(f, " ORDER BY {}", o.join(", "))?;
+                }
+                if let Some(l) = &s.limit {
+                    write!(f, " LIMIT {l}")?;
+                }
+                if let Some(o) = &s.offset {
+                    write!(f, " OFFSET {o}")?;
                 }
                 Ok(())
             }

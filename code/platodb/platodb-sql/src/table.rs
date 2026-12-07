@@ -12,6 +12,9 @@ use platodb_vm::program::Type;
 pub struct Column {
     pub name: String,
     pub ty: Type,
+    /// NOT NULL, written or implied: every primary key column is NOT
+    /// NULL (chapter 14), as in PostgreSQL.
+    pub not_null: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +89,7 @@ impl Table {
             columns.push(Column {
                 name: d.name.name.clone(),
                 ty: sql_type(&d.ty)?,
+                not_null: d.not_null,
             });
         }
         if let Some(k) = &c.key {
@@ -132,6 +136,9 @@ impl Table {
                 c.name.pos.0,
             )
         })?;
+        for &k in &key {
+            columns[k].not_null = true;
+        }
         Ok(Table { name, columns, key })
     }
 
@@ -160,13 +167,17 @@ impl Table {
             columns: self
                 .columns
                 .iter()
-                .map(|c| ColumnDef {
+                .enumerate()
+                .map(|(i, c)| ColumnDef {
                     name: id(&c.name),
                     ty: TypeName {
                         name: c.ty.name().to_string(),
                         pos: Pos(0),
                     },
                     primary_key: false,
+                    // Implied for key columns, so not written: the
+                    // definitions of chapter 13 read back the same.
+                    not_null: c.not_null && !self.key.contains(&i),
                 })
                 .collect(),
             key: Some(

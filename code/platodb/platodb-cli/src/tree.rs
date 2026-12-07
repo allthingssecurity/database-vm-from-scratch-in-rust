@@ -357,6 +357,27 @@ pub fn check_file(args: &[String]) -> Result<(), String> {
         platodb_store::catalog::roots(&pager).map_err(|e| e.to_string())?;
     let r = check(&pager, &roots);
     if r.problems.is_empty() {
+        // Chapter 14: every index holds exactly the entries its table's
+        // rows call for, checked through the library.
+        pager.close().map_err(|e| e.to_string())?;
+        let db = platodb::Database::open_with(
+            &platodb_store::OsVfs,
+            std::path::Path::new(path),
+            crate::inspect::options(),
+            Box::new(crate::vm::System::from_env()?),
+        )
+        .map_err(|e| format!("{path}: {e}"))?;
+        let lines = db.check_indexes().map_err(|e| e.to_string());
+        db.close().map_err(|e| e.to_string())?;
+        let lines = lines?;
+        let bad = lines.iter().filter(|l| !l.1).count();
+        for (l, _) in &lines {
+            println!("{path}: {l}");
+        }
+        if bad > 0 {
+            let what = if bad == 1 { "index" } else { "indexes" };
+            return Err(format!("{path}: {bad} {what} wrong"));
+        }
         let tree: u64 = r.levels.iter().map(|l| l.pages).sum();
         println!(
             "{path}: ok, {}, height {}; pages: {tree} tree, {} overflow, \

@@ -231,7 +231,7 @@ struct Verifier<'p> {
 /// state; `n` (past the end) means the run ends.
 fn targets(i: usize, ins: &Instr) -> Vec<usize> {
     match ins.op {
-        Op::Halt => vec![],
+        Op::Halt | Op::Fail => vec![],
         Op::Jump => vec![ins.a[0] as usize],
         _ => match label_of(ins) {
             Some(t) => vec![i + 1, t],
@@ -254,7 +254,7 @@ impl<'p> Verifier<'p> {
         let mut slot = vec![None; p.regs.len()];
         let mut tracked = 0;
         for ins in &p.code {
-            for r in key_operands(ins) {
+            for r in key_operands(ins).into_iter().chain(key_makers(p, ins)) {
                 if slot[r].is_none() {
                     slot[r] = Some(tracked);
                     tracked += 1;
@@ -520,8 +520,18 @@ impl<'p> Verifier<'p> {
             s
         };
         match ins.op {
-            Op::Halt => return vec![],
+            Op::Halt | Op::Fail => return vec![],
             Op::Jump => return vec![(a, s)],
+            // Found: the table cursor is on the row. Not found: on no
+            // key; or, if the index entry named no row, where it was.
+            Op::IndexSeek => {
+                let c = ins.a[2] as usize;
+                let missed = s.cur[a] | NO_KEY;
+                return vec![
+                    (i + 1, with(&s, a, ON_KEY)),
+                    (c, with(&s, a, missed)),
+                ];
+            }
             Op::JumpIfNull => {
                 // Past the jump the register is not NULL.
                 let mut past = s.clone();
@@ -563,10 +573,14 @@ impl<'p> Verifier<'p> {
             }
             Op::Open => s.cur[a] = NO_KEY,
             Op::Close => s.cur[a] = CLOSED,
-            // Any cursor may stand on the key a delete removes.
+            // Any cursor may stand on the key a delete removes; but not
+            // a sorter, whose pairs no delete touches.
             Op::Delete => {
-                for c in s.cur.iter_mut().filter(|c| **c & ON_KEY != 0) {
-                    *c |= HOLE;
+                for (i, c) in s.cur.iter_mut().enumerate() {
+                    if *c & ON_KEY != 0 && self.p.cursors[i].mode != Mode::Sort
+                    {
+                        *c |= HOLE;
+                    }
                 }
             }
             _ => {}
@@ -576,10 +590,20 @@ impl<'p> Verifier<'p> {
         {
             s.null[k] = match ins.op {
                 Op::Value => s.cur[ins.a[1] as usize] & HOLE != 0,
+                // Not NULL when what they are made from is not.
+                Op::DescKey => self.may_be_null(&s, b),
+                Op::Concat => {
+                    self.may_be_null(&s, b)
+                        || self.may_be_null(&s, ins.a[2] as usize)
+                }
                 _ => !self.never_null(ins),
             };
         }
         vec![(i + 1, s)]
+    }
+
+    fn may_be_null(&self, s: &State, r: usize) -> bool {
+        self.slot[r].is_none_or(|k| s.null[k])
     }
 
     /// Does this instruction always write a value, never NULL, into its
@@ -631,6 +655,11 @@ impl<'p> Verifier<'p> {
                         ),
                     ));
                 }
+            }
+            Op::IndexSeek => {
+                open(a, s.cur[a])?;
+                let c = ins.a[1] as usize;
+                on_key(c, s.cur[c])?;
             }
             Op::First
             | Op::Last
@@ -693,6 +722,19 @@ fn key_operands(ins: &Instr) -> Vec<usize> {
     }
 }
 
+/// Registers that make keys from other keys (`desc_key`, `concat` of
+/// bytes): tracked too, so that a key made from keys that are not NULL
+/// is known not to be NULL either.
+fn key_makers(p: &Program, ins: &Instr) -> Vec<usize> {
+    let [a, b, c] = ins.a.map(|x| x as usize);
+    let bytes = |r: usize| p.regs.get(r).is_some_and(|d| d.ty == Type::Bytes);
+    match ins.op {
+        Op::DescKey => vec![a, b],
+        Op::Concat if bytes(a) => vec![a, b, c],
+        _ => vec![],
+    }
+}
+
 /// One value of each type: what the verifier hands to the interpreter's
 /// `eval` functions to learn what an instruction does with the types its
 /// registers are declared with. Whether those functions accept a type is
@@ -734,8 +776,44 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
             format!("r{r} should hold {what}, it is {t}"),
         ))
     };
+    // Spec 2.3.1 (chapter 14): what a sorter does not do.
+    if let Some(c) = crate::interp::sorter_misuse(p, ins) {
+        return Err(crate::interp::not_for_sorter(ins, c));
+    }
     // The value the instruction writes into r`a`, as one of its type.
     let made: Option<Value> = match ins.op {
+        // Text to any type: whether it converts is the text's business,
+        // which only the run knows (22P02); the type is never wrong.
+        Op::Cast if ty(b) == Type::Text => None,
+        Op::StartsWith => {
+            Some(eval::starts_with(&w(b), &w(c)).map_err(type_error)?)
+        }
+        Op::Concat => Some(eval::concat(&w(b), &w(c)).map_err(type_error)?),
+        Op::Like => Some(eval::like(&w(b), &w(c)).map_err(type_error)?),
+        Op::DescKey => Some(eval::desc_key(&w(b)).map_err(type_error)?),
+        Op::Fail => {
+            let (x, y) = (&p.consts[a], &p.consts[b]);
+            match (x, y) {
+                (Value::Text(code), Value::Text(_)) => {
+                    if crate::interp::fail_code(code).is_none() {
+                        return Err(fault(
+                            "42P13",
+                            format!(
+                                "fail raises one of {}, not '{code}'",
+                                crate::interp::FAIL_CODES.join(", ")
+                            ),
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(fault(
+                        "42804",
+                        "fail takes a SQLSTATE and a message, both text",
+                    ));
+                }
+            }
+            None
+        }
         Op::Load => Some(p.consts[b].clone()),
         Op::Move => Some(w(b)),
         Op::Cast => Some(eval::cast(&w(b), ty(a)).map_err(type_error)?),
@@ -818,8 +896,10 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
             if ins.op != Op::Delete {
                 bytes(c, "a row")?;
             }
-            // Spec 10.5: only a write cursor writes.
-            if p.cursors[a].mode != Mode::Write {
+            // Spec 10.5: only a write cursor writes; a sorter takes
+            // pairs with `put` in any transaction (chapter 14).
+            let sorter = p.cursors[a].mode == Mode::Sort;
+            if p.cursors[a].mode != Mode::Write && !sorter {
                 return Err(fault(
                     "25006",
                     format!("cannot write through read cursor c{a}"),
@@ -870,11 +950,17 @@ mod tests {
                         _ => {}
                     }
                 }
-                assert!(ok(eval::cast(&a, y)), "{x:?} to {y:?}");
+                // From text, the value decides (22P02): not a type rule.
+                if x != Type::Text {
+                    assert!(ok(eval::cast(&a, y)), "{x:?} to {y:?}");
+                }
+                assert!(ok(eval::concat(&a, &b)) && ok(eval::like(&a, &b)));
+                assert!(ok(eval::starts_with(&a, &b)));
             }
             let a = witness(x);
             assert!(ok(eval::not(&a)) && ok(eval::neg(&a)));
             assert!(ok(eval::length(&a)) && ok(eval::lower_ascii(&a)));
+            assert!(ok(eval::desc_key(&a)));
         }
     }
 }

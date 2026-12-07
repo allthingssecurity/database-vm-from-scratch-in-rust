@@ -142,3 +142,70 @@ fn errors_point_into_the_text() {
         "LINE 1: SELECT nmae FROM users\n               ^"
     );
 }
+
+fn rows(d: &Database, sql: &str) -> Vec<Vec<Value>> {
+    let mut st = d.prepare(Source::sql(sql)).unwrap();
+    let mut out = Vec::new();
+    while st.step().unwrap() {
+        out.push(st.row().to_vec());
+    }
+    out
+}
+
+/// Chapter 14: a statement prepared before CREATE INDEX compiles again
+/// when it next runs, and then reads through the index; the index stays
+/// in step with its table through updates and deletes.
+#[test]
+fn prepared_statements_see_a_new_index_and_indexes_stay_in_step() {
+    let vfs = MemVfs::new();
+    let d = db(&vfs);
+    users(&d, 300);
+    let q = "SELECT id FROM users WHERE city = 'Pune'";
+    let mut st = d.prepare(Source::sql(q)).unwrap();
+    assert_eq!(st.program().cursors.len(), 1);
+    exec(&d, "CREATE INDEX users_city ON users (city)");
+    let mut n = 0;
+    while st.step().unwrap() {
+        n += 1;
+    }
+    assert_eq!(n, 100);
+    assert_eq!(st.program().cursors.len(), 2);
+    st.finalize();
+    exec(&d, "UPDATE users SET city = 'Pune' WHERE id % 10 = 1");
+    exec(&d, "DELETE FROM users WHERE city = 'Lisbon' AND id > 200");
+    exec(&d, "UPDATE users SET id = id + 1000 WHERE city = 'Pune'");
+    let lines = d.check_indexes().unwrap();
+    assert!(lines.iter().all(|l| l.1), "{lines:?}");
+    let all = rows(&d, "SELECT id FROM users WHERE city = 'Pune'");
+    let scan = rows(&d, "SELECT id FROM users WHERE city || '' = 'Pune'");
+    assert_eq!(all, scan);
+}
+
+/// Chapter 14: a sort that spills to many runs gives the rows a sort in
+/// memory gives, in the same order, ties in the order of the scan.
+#[test]
+fn a_spilled_sort_gives_the_same_rows() {
+    let vfs = MemVfs::new();
+    let d = db(&vfs);
+    users(&d, 2000);
+    let q = "SELECT city, name FROM users ORDER BY city DESC, length(name)";
+    let mut st = d.prepare(Source::sql(q)).unwrap();
+    let mut memory = Vec::new();
+    while st.step().unwrap() {
+        memory.push(st.row().to_vec());
+    }
+    assert_eq!(st.stats().unwrap().sort_runs, 0);
+    st.finalize();
+    d.set_sort_memory(Some(4096));
+    let mut st = d.prepare(Source::sql(q)).unwrap();
+    let mut spilled = Vec::new();
+    while st.step().unwrap() {
+        spilled.push(st.row().to_vec());
+    }
+    let s = st.stats().unwrap();
+    assert!(s.sort_runs > 10, "{} runs", s.sort_runs);
+    assert_eq!(s.sort_pages_written, s.sort_pages_read);
+    assert_eq!(memory, spilled);
+    assert_eq!(memory.len(), 2000);
+    assert_eq!(memory[0][1], Value::Text("user3".into()));
+}

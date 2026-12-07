@@ -42,9 +42,9 @@ pub struct Token {
 }
 
 /// Longest first, so `<=` is one token and not `<` then `=`.
-const SYMBOLS: [&str; 18] = [
-    "::", "<=", ">=", "<>", "!=", "(", ")", ",", ";", ".", "*", "+", "-", "/",
-    "%", "=", "<", ">",
+const SYMBOLS: [&str; 19] = [
+    "::", "<=", ">=", "<>", "!=", "||", "(", ")", ",", ";", ".", "*", "+", "-",
+    "/", "%", "=", "<", ">",
 ];
 
 /// PostgreSQL's error for a token that never ends: the code is 42601

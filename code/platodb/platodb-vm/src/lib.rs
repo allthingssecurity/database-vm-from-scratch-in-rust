@@ -14,9 +14,12 @@ pub mod asm;
 pub mod disasm;
 mod eval;
 pub mod host;
+pub mod input;
 pub mod interp;
+pub mod intrinsic;
 pub mod op;
 pub mod program;
+mod sort;
 pub mod stored;
 pub mod verify;
 
@@ -54,5 +57,8 @@ pub fn cast(
 /// Whether `cast` converts values of type `from` to `to` at all (spec
 /// 11.6): what the verifier asks of a `cast` instruction.
 pub fn can_cast(from: program::Type, to: program::Type) -> bool {
-    eval::cast(&verify::witness(from), to).is_ok()
+    // From text, any type: whether a value converts is the value's
+    // business (22P02 at run time), as in PostgreSQL (chapter 14).
+    from == program::Type::Text
+        || eval::cast(&verify::witness(from), to).is_ok()
 }

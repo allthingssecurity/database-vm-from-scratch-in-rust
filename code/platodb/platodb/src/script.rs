@@ -34,15 +34,9 @@ pub struct Out {
 /// the program's lines. Lines printed before an error stay in `out`.
 pub fn sql(db: &Database, text: &str, out: &mut Out) -> Result<()> {
     let mut st = db.prepare(Source::sql(text))?;
-    if let Some(t) = st.creates().cloned() {
+    if st.is_host() {
         st.step()?;
-        let list = |s: &str| s.replace(' ', ", ");
-        out.lines.push(format!(
-            "created table {} ({}) -> ({})",
-            t.name,
-            list(&t.key_types),
-            list(&t.value_types)
-        ));
+        out.lines.extend(st.message().map(str::to_string));
         return Ok(());
     }
     if st.is_explain() {

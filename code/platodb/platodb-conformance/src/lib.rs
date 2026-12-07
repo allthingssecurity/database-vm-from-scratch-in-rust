@@ -19,6 +19,8 @@
 pub mod corpus;
 pub mod verdicts;
 
+pub mod slt;
+
 use platodb_format::key::encode_dir;
 use platodb_format::literal::{parse_hex, parse_key_part, parse_value};
 use platodb_format::{Value, crc32c, row};
@@ -33,6 +35,30 @@ pub const HOST: Fixed = Fixed {
     seed: 10,
     fuel: 100_000,
 };
+
+/// The host of the suite's runs: `HOST`, and (chapter 14) a sort memory
+/// of 4,096 bytes, so that a sorter of a few hundred pairs spills to
+/// scratch files (in memory) and the merge is tested on every build.
+#[derive(Clone, Copy)]
+pub struct SuiteHost(pub Fixed);
+
+/// Sort memory in the suite (spec 14.2).
+pub const SORT_MEMORY: u64 = 4096;
+
+impl platodb_vm::Host for SuiteHost {
+    fn now(&mut self) -> i64 {
+        self.0.now
+    }
+    fn seed(&mut self) -> u64 {
+        self.0.seed
+    }
+    fn fuel(&mut self) -> u64 {
+        self.0.fuel
+    }
+    fn sort_memory(&mut self) -> u64 {
+        SORT_MEMORY
+    }
+}
 
 /// One file of the suite: how many cases it holds, and the first
 /// difference from the expected output if there is one.
@@ -143,15 +169,26 @@ pub fn run_suite(root: &Path) -> Result<Report, String> {
 /// an EXPLAIN's lines), then, for a program, its counts, or its error
 /// with psql's caret lines.
 pub fn run_sql(src: &str) -> Result<(String, usize, String), String> {
+    run_sql_with(src, false)
+}
+
+/// `run_sql`, with every intrinsic run as its reference program in core
+/// instructions when `reference` is set (spec 9.1): the rows, changes
+/// and errors must not change, only the instructions that raise them.
+pub fn run_sql_with(
+    src: &str,
+    reference: bool,
+) -> Result<(String, usize, String), String> {
     let vfs = MemVfs::new();
     let path = Path::new("case.db");
     let db = platodb::Database::open_with(
         &vfs,
         path,
         Options::default(),
-        Box::new(HOST),
+        Box::new(SuiteHost(HOST)),
     )
     .map_err(|e| e.to_string())?;
+    db.set_reference_intrinsics(reference);
     // One statement per line, so that a statement the lexer rejects (an
     // unterminated string) is a case like any other.
     let stmts: Vec<&str> = src
@@ -208,7 +245,7 @@ fn run_script(src: &str, asm: &str) -> Result<(String, usize, String), String> {
         &vfs,
         path,
         Options::default(),
-        Box::new(HOST),
+        Box::new(SuiteHost(HOST)),
     )
     .map_err(|e| e.to_string())?;
     let progs = programs(asm);
@@ -415,7 +452,7 @@ pub fn programs(src: &str) -> Vec<String> {
 
 /// Runs the programs of one file in order on one new database in memory.
 /// Returns what they printed, and a line about each file they left.
-fn run_programs(src: &str) -> Result<(String, String), String> {
+pub fn run_programs(src: &str) -> Result<(String, String), String> {
     let vfs = MemVfs::new();
     let path = Path::new("case.db");
     let e = |e: platodb_store::StoreError| e.to_string();
@@ -432,18 +469,29 @@ fn run_programs(src: &str) -> Result<(String, String), String> {
             let s: Vec<String> = row.iter().map(|v| v.to_string()).collect();
             out.push_str(&format!("({})\n", s.join(", ")));
         };
-        let mut host = HOST;
+        let mut host = SuiteHost(HOST);
         // Every program is verified before it runs (spec 10.1); one the
         // verifier rejects prints why, and does not run.
         match verify(&p) {
             Err(rejected) => out.push_str(&format!("{rejected}\n")),
             Ok(v) => {
                 match run(&v, &mut pager, &[], &mut host, false, &mut emit) {
-                    Ok(s) => out.push_str(&format!(
-                        "{}, {}\n",
-                        count(s.rows, "row"),
-                        count(s.changes, "change")
-                    )),
+                    Ok(s) => {
+                        out.push_str(&format!(
+                            "{}, {}",
+                            count(s.rows, "row"),
+                            count(s.changes, "change")
+                        ));
+                        // Chapter 14: a sort that spilled says so.
+                        if s.sort_runs > 0 {
+                            out.push_str(&format!(
+                                ", {} sorted in {}",
+                                count(s.sorted, "pair"),
+                                count(s.sort_runs, "run")
+                            ));
+                        }
+                        out.push('\n');
+                    }
                     Err(err) => out.push_str(&format!("{err}\n")),
                 }
             }

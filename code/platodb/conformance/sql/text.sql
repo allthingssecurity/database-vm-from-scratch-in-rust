@@ -1,0 +1,22 @@
+-- Chapter 14: text casts at run time, ||, LIKE, BETWEEN and IN.
+CREATE TABLE notes (id int PRIMARY KEY, body text, n text);
+INSERT INTO notes VALUES (1, 'alpha', '42'), (2, 'beta', ' -7 '), (3, '100%', 'x'), (4, 'a_b', NULL), (5, 'Alpha', '2026-12-02');
+SELECT id, body || '!' FROM notes;
+SELECT id, body || id, id || body FROM notes WHERE id < 3;
+SELECT X'00' || X'ff';
+SELECT body FROM notes WHERE body LIKE 'a%';
+SELECT body FROM notes WHERE body LIKE '%\%';
+SELECT body FROM notes WHERE body LIKE 'a\_b';
+SELECT body FROM notes WHERE body LIKE '_lpha' AND body NOT LIKE 'A%';
+SELECT id FROM notes WHERE id BETWEEN 2 AND 4;
+SELECT id FROM notes WHERE id NOT BETWEEN 2 AND 4;
+SELECT id FROM notes WHERE id IN (1, 3, 5, NULL);
+SELECT id FROM notes WHERE id NOT IN (1, 3);
+SELECT id FROM notes WHERE id NOT IN (1, NULL);
+SELECT CAST(n AS int) FROM notes WHERE id < 3;
+SELECT CAST(n AS int) FROM notes WHERE id = 3;
+SELECT CAST(n AS timestamp) FROM notes WHERE id = 5;
+SELECT CAST(n AS timestamp) FROM notes WHERE id = 1;
+SELECT CAST(n AS float), CAST(n AS bool) FROM notes WHERE id = 1;
+SELECT 1 LIKE 'a';
+SELECT body FROM notes WHERE id IN (SELECT id FROM notes);

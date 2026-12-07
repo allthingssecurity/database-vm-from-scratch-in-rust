@@ -32,6 +32,7 @@ pub enum Op {
     JumpIfNot,
     JumpIfNull,
     Loop,
+    Fail,
     Load,
     Move,
     Cast,
@@ -45,6 +46,7 @@ pub enum Op {
     Gt,
     Ge,
     IsDistinct,
+    StartsWith,
     Add,
     Sub,
     Mul,
@@ -55,6 +57,7 @@ pub enum Op {
     MakeRow,
     Column,
     KeyColumn,
+    DescKey,
     Open,
     Close,
     First,
@@ -75,8 +78,11 @@ pub enum Op {
     Emit,
     Length,
     LowerAscii,
+    Concat,
+    Like,
     Now,
     Random,
+    IndexSeek,
 }
 
 use Arg::*;
@@ -94,6 +100,8 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::JumpIfNull, 0x05, "jump_if_null", &[Reg, Label]),
     // a counted loop (chapter 11): the one plain backward jump allowed
     (Op::Loop,       0x06, "loop",         &[Reg, Label]),
+    // a constraint that fails (chapter 14): a SQLSTATE and a message
+    (Op::Fail,       0x07, "fail",         &[Const, Const]),
     // registers and constants (8.2.2), casts (chapter 10)
     (Op::Load,       0x10, "load",         &[Reg, Const]),
     (Op::Move,       0x11, "move",         &[Reg, Reg]),
@@ -110,6 +118,7 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::Gt,         0x1c, "gt",           &[Reg, Reg, Reg]),
     (Op::Ge,         0x1d, "ge",           &[Reg, Reg, Reg]),
     (Op::IsDistinct, 0x1e, "is_distinct",  &[Reg, Reg, Reg]),
+    (Op::StartsWith, 0x1f, "starts_with",  &[Reg, Reg, Reg]),
     (Op::Add,        0x20, "add",          &[Reg, Reg, Reg]),
     (Op::Sub,        0x21, "sub",          &[Reg, Reg, Reg]),
     (Op::Mul,        0x22, "mul",          &[Reg, Reg, Reg]),
@@ -121,6 +130,7 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::MakeRow,    0x29, "make_row",     &[Reg, Regs]),
     (Op::Column,     0x2a, "column",       &[Reg, Reg, Num]),
     (Op::KeyColumn,  0x2b, "key_column",   &[Reg, Reg, Num]),
+    (Op::DescKey,    0x2c, "desc_key",     &[Reg, Reg]),
     // cursors (8.2.7)
     (Op::Open,       0x30, "open",         &[Cur]),
     (Op::Close,      0x31, "close",        &[Cur]),
@@ -146,9 +156,14 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     // text (8.2.5, chapter 10)
     (Op::Length,     0x58, "length",       &[Reg, Reg]),
     (Op::LowerAscii, 0x59, "lower_ascii",  &[Reg, Reg]),
+    (Op::Concat,     0x5a, "concat",       &[Reg, Reg, Reg]),
+    (Op::Like,       0x5b, "like",         &[Reg, Reg, Reg]),
     // the host (8.2.13, chapter 10): the only way to the clock and chance
     (Op::Now,        0x60, "now",          &[Reg]),
     (Op::Random,     0x61, "random",       &[Reg]),
+    // intrinsics (spec 9, chapter 14): one instruction with a reference
+    // program in the instructions above (`intrinsic.rs`)
+    (Op::IndexSeek,  0x70, "index_seek",   &[Cur, Cur, Label]),
 ];
 
 /// One instruction: an opcode and up to three operand slots, as a Lua 5

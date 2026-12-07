@@ -1,0 +1,221 @@
+> CREATE TABLE posts (id int PRIMARY KEY, author int NOT NULL, title text, likes int)
+created table posts (int) -> (int, text, int)
+> INSERT INTO posts VALUES (1, 1, 'Hello', 3), (2, 2, 'Notes', 0), (3, 1, 'Again', 7), (4, 3, 'Draft', NULL), (5, 1, 'Third', 1)
+0 rows, 5 changes
+> CREATE INDEX posts_author ON posts (author)
+created index posts_author on posts, 5 entries
+> EXPLAIN UPDATE posts SET likes = likes + 1 WHERE id = 2
+.program update.posts
+.reg r0 int
+.reg r1 int
+.reg r2 text
+.reg r3 int
+.reg r4 int
+.reg r5 int
+.reg r6 int
+.reg r7 int
+.reg r8 text
+.reg r9 int
+.reg r10 bytes
+.reg r11 bytes
+.reg r12 bytes
+.reg r13 bytes
+.const k0 2
+.const k1 1
+.cursor c0 posts write
+
+        load r4, k0                  ; 0
+        load r5, k1                  ; 1
+        begin write                  ; 2
+        open c0                      ; 3
+        make_key r10, r4..r4         ; 4
+        seek_eq c0, r10, L18         ; 5
+        key r11, c0                  ; 6
+        key_column r0, r11, 0        ; 7
+        value r12, c0                ; 8
+        column r1, r12, 0            ; 9
+        column r2, r12, 1            ; 10
+        column r3, r12, 2            ; 11
+        add r9, r3, r5               ; 12
+        move r6, r0                  ; 13
+        move r7, r1                  ; 14
+        move r8, r2                  ; 15
+        make_row r13, r7..r9         ; 16
+        put c0, r11, r13             ; 17
+L18:    halt                         ; 18
+> UPDATE posts SET likes = likes + 1 WHERE id = 2
+0 rows, 1 change
+> UPDATE posts SET likes = likes * 2 WHERE author = 1
+0 rows, 3 changes
+> SELECT id, likes FROM posts
+columns: id int, likes int
+(1, 6)
+(2, 1)
+(3, 14)
+(4, NULL)
+(5, 2)
+5 rows, 0 changes
+> UPDATE posts SET likes = author, author = likes WHERE id = 3
+0 rows, 3 changes
+> SELECT * FROM posts WHERE id = 3
+columns: id int, author int, title text, likes int
+(3, 14, 'Again', 1)
+1 row, 0 changes
+> EXPLAIN UPDATE posts SET author = author + 1 WHERE author = 1
+.program update.posts
+.reg r0 int
+.reg r1 int
+.reg r2 text
+.reg r3 int
+.reg r4 int
+.reg r5 int
+.reg r6 int
+.reg r7 text
+.reg r8 int
+.reg r9 bytes
+.reg r10 bytes
+.reg r11 bool
+.reg r12 bytes
+.reg r13 bytes
+.reg r14 bytes
+.reg r15 int
+.reg r16 int
+.reg r17 text
+.reg r18 int
+.reg r19 bytes
+.reg r20 bytes
+.reg r21 int
+.reg r22 int
+.reg r23 bytes
+.reg r24 bytes
+.reg r25 int
+.reg r26 int
+.reg r27 bytes
+.const k0 1
+.const k1 x'00'
+.const k2 '23502'
+.const k3 'null value in column "author" of relation "posts" violates not-null constraint'
+.cursor c0 posts write
+.cursor c1 posts_author read
+.cursor c2 posts_author write
+.sorter c3
+
+        load r4, k0                  ; 0
+        begin write                  ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        open c2                      ; 4
+        open c3                      ; 5
+        make_key r9, r4..r4          ; 6
+        seek_ge c1, r9, L16          ; 7
+L8:     key r10, c1                  ; 8
+        starts_with r11, r10, r9     ; 9
+        jump_if_not r11, L16         ; 10
+        index_seek c0, c1, L15       ; 11
+        key r12, c0                  ; 12
+        load r13, k1                 ; 13
+        put c3, r12, r13             ; 14
+L15:    next c1, L8                  ; 15
+L16:    first c3, L41                ; 16
+L17:    key r14, c3                  ; 17
+        seek_eq c0, r14, L40         ; 18
+        key_column r15, r14, 0       ; 19
+        value r19, c0                ; 20
+        column r16, r19, 0           ; 21
+        column r17, r19, 1           ; 22
+        column r18, r19, 2           ; 23
+        add r6, r16, r4              ; 24
+        jump_if_null r6, L42         ; 25
+        move r5, r15                 ; 26
+        move r7, r17                 ; 27
+        move r8, r18                 ; 28
+        move r21, r16                ; 29
+        move r22, r15                ; 30
+        make_key r20, r21..r22       ; 31
+        delete c2, r20               ; 32
+        make_row r23, r6..r8         ; 33
+        put c0, r14, r23             ; 34
+        move r25, r6                 ; 35
+        move r26, r5                 ; 36
+        make_key r24, r25..r26       ; 37
+        make_row r27, r14..r14       ; 38
+        insert c2, r24, r27          ; 39
+L40:    next c3, L17                 ; 40
+L41:    halt                         ; 41
+L42:    fail k2, k3                  ; 42
+> UPDATE posts SET author = author + 1 WHERE author = 1
+0 rows, 6 changes
+> SELECT id, author FROM posts WHERE author = 2
+columns: id int, author int
+(1, 2)
+(2, 2)
+(5, 2)
+3 rows, 0 changes
+> UPDATE posts SET id = id * 10 WHERE likes > 2
+0 rows, 4 changes
+> SELECT id, title FROM posts
+columns: id int, title text
+(2, 'Notes')
+(3, 'Again')
+(4, 'Draft')
+(5, 'Third')
+(10, 'Hello')
+5 rows, 0 changes
+> UPDATE posts SET nope = 1
+error 42703: column "nope" of relation "posts" does not exist
+LINE 1: UPDATE posts SET nope = 1
+                         ^
+> UPDATE posts SET likes = 'many'
+error 22P02: invalid input syntax for type int: "many"
+LINE 1: UPDATE posts SET likes = 'many'
+                                 ^
+> UPDATE posts SET likes = 1, likes = 2
+error 42601: multiple assignments to same column "likes"
+LINE 1: UPDATE posts SET likes = 1, likes = 2
+                                    ^
+> EXPLAIN DELETE FROM posts WHERE author = 2
+.program delete.posts
+.reg r0 int
+.reg r1 int
+.reg r2 int
+.reg r3 bytes
+.reg r4 bytes
+.reg r5 bool
+.reg r6 bytes
+.reg r7 bytes
+.const k0 2
+.cursor c0 posts write
+.cursor c1 posts_author write
+
+        load r2, k0                  ; 0
+        begin write                  ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        make_key r3, r2..r2          ; 4
+        seek_ge c1, r3, L16          ; 5
+L6:     key r4, c1                   ; 6
+        starts_with r5, r4, r3       ; 7
+        jump_if_not r5, L16          ; 8
+        key_column r0, r4, 0         ; 9
+        key_column r1, r4, 1         ; 10
+        make_key r6, r1..r1          ; 11
+        make_key r7, r0..r1          ; 12
+        delete c1, r7                ; 13
+        delete c0, r6                ; 14
+        next c1, L6                  ; 15
+L16:    halt                         ; 16
+> DELETE FROM posts WHERE author = 2
+0 rows, 6 changes
+> SELECT id, author FROM posts
+columns: id int, author int
+(3, 14)
+(4, 3)
+2 rows, 0 changes
+> DELETE FROM posts WHERE likes IS NULL OR likes > 100
+0 rows, 2 changes
+> DELETE FROM posts
+0 rows, 2 changes
+> SELECT count(*) FROM posts
+columns: count int
+(0)
+1 row, 0 changes

@@ -67,7 +67,7 @@ fn ty(r: &mut Rng) -> TypeName {
 
 fn expr(r: &mut Rng, depth: u32) -> Expr {
     let leaf = depth == 0 || r.below(3) == 0;
-    let k = if leaf { r.below(9) } else { 9 + r.below(6) };
+    let k = if leaf { r.below(10) } else { 10 + r.below(8) };
     let sub = |r: &mut Rng| Box::new(expr(r, depth - 1));
     let kind = match k {
         0 => Kind::Null,
@@ -97,21 +97,33 @@ fn expr(r: &mut Rng, depth: u32) -> Expr {
             let q = (r.below(3) == 0).then(|| ident(r));
             Kind::Column(q, ident(r))
         }
-        9 => {
+        9 => Kind::CountStar,
+        10 => {
             let op = *r.pick(&[UnOp::Neg, UnOp::Plus, UnOp::Not]);
             Kind::Unary(op, sub(r))
         }
-        10 | 11 => {
+        11 | 12 => {
             use BinOp::*;
-            let ops =
-                [Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem];
+            let ops = [
+                Or, And, Eq, Ne, Lt, Le, Gt, Ge, Add, Sub, Mul, Div, Rem,
+                Concat,
+            ];
             Kind::Binary(*r.pick(&ops), sub(r), sub(r))
         }
-        12 => match r.below(2) {
+        13 => match r.below(2) {
             0 => Kind::IsNull(sub(r), r.below(2) == 0),
             _ => Kind::IsDistinct(sub(r), sub(r), r.below(2) == 0),
         },
-        13 => Kind::Cast(sub(r), ty(r), r.below(2) == 0),
+        14 => Kind::Cast(sub(r), ty(r), r.below(2) == 0),
+        15 => Kind::Between(sub(r), sub(r), sub(r), r.below(2) == 0),
+        16 => match r.below(2) {
+            0 => {
+                let n = 1 + r.below(3);
+                let list = (0..n).map(|_| *sub(r)).collect();
+                Kind::In(sub(r), list, r.below(2) == 0)
+            }
+            _ => Kind::Like(sub(r), sub(r), r.below(2) == 0),
+        },
         _ => {
             let n = r.below(3);
             Kind::Call(ident(r), (0..n).map(|_| *sub(r)).collect())
@@ -143,6 +155,7 @@ fn statement(r: &mut Rng) -> Stmt {
                     name: ident(r),
                     ty: ty(r),
                     primary_key: r.below(4) == 0,
+                    not_null: r.below(4) == 0,
                 })
                 .collect();
             let key = (r.below(2) == 0)
@@ -166,6 +179,7 @@ fn statement(r: &mut Rng) -> Stmt {
                 table: ident(r),
                 columns,
                 rows,
+                query: None,
             })
         }
         _ => {
@@ -187,6 +201,11 @@ fn statement(r: &mut Rng) -> Stmt {
                 items,
                 from,
                 filter,
+                group: Vec::new(),
+                having: None,
+                order: Vec::new(),
+                limit: None,
+                offset: None,
             })
         }
     };
@@ -219,6 +238,7 @@ fn catalog(name: &str) -> Result<Lookup, platodb_sql::SqlError> {
             "CREATE TABLE users (id int, name text, city text, \
              joined timestamp, PRIMARY KEY (id))"
                 .into(),
+            vec!["CREATE INDEX users_city ON users (city)".into()],
         ),
         "sessions" => Lookup::Keyspace,
         _ => Lookup::Missing,
@@ -237,6 +257,12 @@ const SEEDS: &[&str] = &[
     "CREATE TABLE follows (a int, b int, since timestamp, PRIMARY KEY (a, b))",
     "EXPLAIN SELECT CAST(joined AS int), now() FROM users WHERE id = 1 + 1",
     "SELECT 1 + 2 * 3, 'a' = 'a', NULL IS NULL, X'00ff'",
+    "UPDATE users SET name = name || '!', city = NULL WHERE id IN (1, 2)",
+    "DELETE FROM users WHERE city LIKE 'P%' AND id BETWEEN 1 AND 9",
+    "SELECT city, count(*), max(id) FROM users GROUP BY city \
+     HAVING count(*) > 1 ORDER BY 2 DESC, city LIMIT 5 OFFSET 1",
+    "CREATE UNIQUE INDEX users_name ON users (name DESC, city)",
+    "INSERT INTO users SELECT id + 100, name, city, joined FROM users",
 ];
 
 /// One random change to the text: a byte removed, repeated, or replaced
