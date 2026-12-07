@@ -1,0 +1,97 @@
+# Section 11.8 timing on lab VM dbv6 (e2-standard-4, x86-64, Ubuntu 24.04, rustc 1.100.1, wasmtime 51.0.0), tag ch11 (e9ce0b3), release build: chapter 9's scan.pasm over all 10,000 sessions of social.db (range '' to '~', 80,951 instructions, 315 rows), verified (the default) and with PLATODB_VERIFY=off. hyperfine wall time of the whole command (process start, open, load, verify, run, exit), output to /dev/null, warm page cache (the file is 159 pages and is read by every run); 5 rounds of 300 runs for native, 3 rounds of 100 runs for wasm32-wasip2 under wasmtime with the module precompiled. Medians and min/max per round are in microseconds; user and system are hyperfine's means. The script, then its output.
+# VM dbv6, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-07 01:15 UTC
+#!/bin/sh
+# Section 11.8 timing: scan.pasm over all 10,000 sessions of chapter 9's
+# social.db, verified (default) and PLATODB_VERIFY=off, release build.
+# Wall time of the whole command (start, open, load, verify, run, exit),
+# measured with hyperfine, output to /dev/null; 5 rounds of 300 runs each,
+# both variants in every round.
+set -e
+cd "$HOME/code/platodb"
+cargo build -q --locked --release -p platodb-cli
+P="$PWD/target/release/platodb"
+S="$PWD/../ch09-bytecode/scan.pasm"
+D=$(mktemp -d)
+cd "$D"
+$P init social.db
+$P debug load social.db 10000 | head -1
+A="\"''\" \"'~'\" ts:1796256000000000"
+echo "== what one run does (PLATODB_TRACE=stats)"
+for v in off on; do
+  echo "\$ PLATODB_VERIFY=$v PLATODB_TRACE=stats platodb run social.db scan.pasm $A"
+  eval "PLATODB_VERIFY=$v PLATODB_TRACE=stats $P run social.db $S $A" | tail -2
+done
+echo "== hyperfine $(hyperfine --version | cut -d' ' -f2), native $(uname -m)"
+for r in 1 2 3 4 5; do
+  hyperfine -N --style none --warmup 30 --runs 300 \
+    --export-json "r$r.json" \
+    -n verified "$P run social.db $S $A" \
+    -n off "env PLATODB_VERIFY=off $P run social.db $S $A" >/dev/null
+  python3 - "r$r.json" "$r" <<'EOF'
+import json, sys
+for x in json.load(open(sys.argv[1]))["results"]:
+    print(f"round {sys.argv[2]} {x['command']:9s} median {x['median']*1e6:8.1f} us"
+          f"  min {x['min']*1e6:8.1f}  max {x['max']*1e6:8.1f}"
+          f"  user {x['user']*1e6:7.1f}  system {x['system']*1e6:7.1f}")
+EOF
+done
+if command -v wasmtime >/dev/null 2>&1; then
+  cd "$HOME/code/platodb"
+  cargo build -q --locked --release --target wasm32-wasip2 -p platodb-cli
+  W="$PWD/target/wasm32-wasip2/release/platodb.wasm"
+  wasmtime compile -o "$D/platodb.cwasm" "$W"
+  cd "$D"
+  cp "$S" scan.pasm
+  R="wasmtime run --allow-precompiled --dir . platodb.cwasm run social.db scan.pasm $A"
+  echo "== wasm32-wasip2 under wasmtime $(wasmtime --version | cut -d' ' -f2), precompiled (wasmtime compile)"
+  for r in 1 2 3; do
+    hyperfine -N --style none --warmup 10 --runs 100 \
+      --export-json "w$r.json" \
+      -n verified "$R" \
+      -n off "wasmtime run --env PLATODB_VERIFY=off --allow-precompiled --dir . platodb.cwasm run social.db scan.pasm $A" >/dev/null
+    python3 - "w$r.json" "$r" <<'EOF'
+import json, sys
+for x in json.load(open(sys.argv[1]))["results"]:
+    print(f"round {sys.argv[2]} {x['command']:9s} median {x['median']*1e6:8.1f} us"
+          f"  min {x['min']*1e6:8.1f}  max {x['max']*1e6:8.1f}"
+          f"  user {x['user']*1e6:7.1f}  system {x['system']*1e6:7.1f}")
+EOF
+  done
+fi
+rm -rf "$D"
+echo "== done"
+#### output
+created social.db: 1 page of 4096 bytes
+10000 sessions put (random order, seed 1): file has 159 pages
+== what one run does (PLATODB_TRACE=stats)
+$ PLATODB_VERIFY=off PLATODB_TRACE=stats platodb run social.db scan.pasm "''" "'~'" ts:1796256000000000
+stats: unverified, 80951 instructions, 161590 checks (80951 of the fuel)
+('zxQYGcGzH2pbPReDyHzEx1', 821660, ts:1796172284611247)
+315 rows, 0 changes, 80951 instructions
+$ PLATODB_VERIFY=on PLATODB_TRACE=stats platodb run social.db scan.pasm "''" "'~'" ts:1796256000000000
+stats: verified, 80951 instructions, 91584 checks (80951 of the fuel)
+('zxQYGcGzH2pbPReDyHzEx1', 821660, ts:1796172284611247)
+315 rows, 0 changes, 80951 instructions
+== hyperfine 1.18.0, native x86_64
+round 1 verified  median  10209.8 us  min   9871.4  max  11157.5  user  7148.5  system  2897.9
+round 1 off       median  11617.8 us  min  11259.2  max  13190.2  user  7852.8  system  3610.6
+round 2 verified  median  10234.8 us  min   9796.9  max  11880.4  user  7143.9  system  2920.6
+round 2 off       median  11493.8 us  min  11123.9  max  12448.0  user  7743.1  system  3581.8
+round 3 verified  median  10259.9 us  min   9638.5  max  12228.6  user  7232.1  system  2859.5
+round 3 off       median  11592.3 us  min  11108.0  max  12986.7  user  7787.1  system  3665.6
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+round 4 verified  median  10244.0 us  min   9898.1  max  11361.4  user  7174.8  system  2907.0
+round 4 off       median  11665.8 us  min  11210.4  max  14189.4  user  7949.6  system  3563.4
+round 5 verified  median  10187.0 us  min   9797.6  max  11063.0  user  7104.6  system  2925.8
+round 5 off       median  11489.4 us  min  10970.5  max  13770.4  user  7716.0  system  3621.9
+== wasm32-wasip2 under wasmtime 51.0.0, precompiled (wasmtime compile)
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+round 1 verified  median  27589.4 us  min  26183.8  max  45205.8  user 18828.8  system 10118.7
+round 1 off       median  27403.6 us  min  26037.4  max  34956.5  user 18736.8  system 10076.8
+round 2 verified  median  27810.3 us  min  25826.0  max  34323.1  user 18724.9  system 10281.0
+round 2 off       median  28148.6 us  min  25853.0  max  36425.3  user 19635.2  system 10203.1
+round 3 verified  median  27230.2 us  min  25801.3  max  34307.0  user 18494.7  system  9883.0
+round 3 off       median  27370.2 us  min  25769.0  max  33960.8  user 18551.9  system 10149.3
+== done
