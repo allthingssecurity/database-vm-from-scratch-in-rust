@@ -351,8 +351,13 @@ pub fn check_file(args: &[String]) -> Result<(), String> {
     };
     let pager = kv::open(path)?;
     println!("{path}: wal {}", crate::inspect::wal_line(&pager));
-    let root = pager.header().kv_root;
-    let roots: Vec<u32> = if root == 0 { vec![] } else { vec![root] };
+    // The key-value tree and, from chapter 11, the catalog, which holds
+    // the stored programs.
+    let h = pager.header();
+    let roots: Vec<u32> = [h.kv_root, h.catalog_root]
+        .into_iter()
+        .filter(|&r| r != 0)
+        .collect();
     let r = check(&pager, &roots);
     if r.problems.is_empty() {
         let tree: u64 = r.levels.iter().map(|l| l.pages).sum();

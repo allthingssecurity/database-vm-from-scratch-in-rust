@@ -16,4 +16,4 @@
 (false)
 1 row, 0 changes
 == not_a_bool
-error 42804: instruction 1 (and r1, r0, r0): argument of and must be bool, not int
+rejected 42804: instruction 1 (and r1, r0, r0): argument of and must be bool, not int

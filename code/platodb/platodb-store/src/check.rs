@@ -29,11 +29,14 @@ pub struct Report {
     pub overflow_pages: u64,
     pub free_pages: u64,
     pub problems: Vec<String>,
+    /// Cells in leaves: the keys of every tree checked. (Chapter 11: a
+    /// file has two trees, whose leaves may be at different depths.)
+    pub leaf_cells: u64,
 }
 
 impl Report {
     pub fn keys(&self) -> u64 {
-        self.levels.last().map_or(0, |l| l.cells)
+        self.leaf_cells
     }
 }
 
@@ -123,6 +126,9 @@ impl Checker<'_> {
         let mut keys = Vec::with_capacity(n.cells());
         for i in 0..n.cells() {
             keys.push(n.key(i)?.to_vec());
+        }
+        if n.is_leaf() {
+            self.report.leaf_cells += n.cells() as u64;
         }
         let lvl = &mut self.report.levels[depth];
         lvl.pages += 1;

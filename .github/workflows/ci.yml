@@ -111,6 +111,14 @@ jobs:
       - name: Chapter 10 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch10-semantics\run.ps1
+      # The verifier: hostile programs rejected, fuel, stored programs,
+      # and verdicts on 20,000 generated programs.
+      - name: Chapter 11 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch11-verifier/run.sh
+      - name: Chapter 11 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch11-verifier\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7
@@ -192,6 +200,9 @@ jobs:
       # The suite native and under wasmtime; the transcripts must match.
       - name: Chapter 10
         run: ../ch10-semantics/run.sh
+      # Every verdict, run and transcript the same native and under wasmtime.
+      - name: Chapter 11
+        run: ../ch11-verifier/run.sh
       - name: Keep the files the wasm build wrote
         uses: actions/upload-artifact@v7
         with:

@@ -1,5 +1,5 @@
 == wrong_type
-error 42804: instruction 0 (load r0, k0): r0 is int, the value is text
+rejected 42804: instruction 0 (load r0, k0): r0 is int, the value is text
 == columns
 (7, 'seven', NULL)
 (7, 'seven')

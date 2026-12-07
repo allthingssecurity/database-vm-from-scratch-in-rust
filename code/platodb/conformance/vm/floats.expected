@@ -17,9 +17,9 @@ error 22012: instruction 2 (div r0, r0, r1): division by zero
 (nan)
 1 row, 0 changes
 == int_plus_float
-error 42883: instruction 2 (add r1, r0, r1): operator does not exist: int + float
+rejected 42883: instruction 2 (add r1, r0, r1): operator does not exist: int + float
 == float_rem
-error 42883: instruction 1 (rem r0, r0, r0): operator does not exist: float % float
+rejected 42883: instruction 1 (rem r0, r0, r0): operator does not exist: float % float
 == int_below_float
 (true, 1.0, true)
 1 row, 0 changes

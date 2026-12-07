@@ -5,7 +5,9 @@
 //! `checkpoint` and the crash loop; chapter 7 adds `session` and the
 //! Hermitage tests; chapter 8 adds `debug verify` and the sync modes
 //! (PLATODB_SYNC); chapter 9 adds `asm`, `disasm` and `run`, the virtual
-//! machine; chapter 10 gives `run` a host (PLATODB_NOW, PLATODB_SEED).
+//! machine; chapter 10 gives `run` a host (PLATODB_NOW, PLATODB_SEED);
+//! chapter 11 adds `verify`, the stored programs (`store`, `call`,
+//! `programs`) and fuel (PLATODB_FUEL).
 //! Later chapters add `sql` and `serve`.
 #![forbid(unsafe_code)]
 
@@ -37,8 +39,13 @@ usage: platodb [--version | --help]
        platodb session FILE [busy=MS]  transactions, one command a line
        platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
        platodb disasm PROGRAM.pbc      a program as assembly
-       platodb run FILE PROGRAM [ARG...]  run a program (.pasm or .pbc);
-                                PLATODB_NOW=ts:N, PLATODB_SEED=N fix the host
+       platodb run FILE PROGRAM [ARG...]  verify and run a program (.pasm or
+                                .pbc); PLATODB_NOW=ts:N, PLATODB_SEED=N fix
+                                the host, PLATODB_FUEL=N sets the fuel
+       platodb verify PROGRAM...       the verifier's verdict on programs
+       platodb store FILE PROGRAM...   verify and keep programs in the file
+       platodb call FILE NAME [ARG...]  verify and run a stored program
+       platodb programs FILE           the stored programs
        platodb debug key VALUE...      encode a key, part by part
        platodb debug decode HEX        decode a key
        platodb debug sort VALUE...     sort values by their key bytes
@@ -66,7 +73,8 @@ usage: platodb [--version | --help]
        platodb debug verify FILE [seed=S min=N max=M]
                                        the writer's file against its model
        platodb debug hermitage DIR [sqlite=PATH only=TEST]
-                                       isolation tests, two processes";
+                                       isolation tests, two processes
+       platodb debug plant FILE NAME PROGRAM  store a program unverified";
 
 /// What the command line asked for. Parsing is kept apart from acting on
 /// it, so a unit test can check it without starting a process.
@@ -79,7 +87,8 @@ enum Command {
     Debug(String, Vec<String>),
     Kv(Vec<String>),
     Session(Vec<String>),
-    /// `asm`, `disasm`, `run`: the virtual machine (chapter 9).
+    /// `asm`, `disasm`, `run`: the virtual machine (chapter 9); `verify`,
+    /// `store`, `call`, `programs` (chapter 11).
     Vm(String, Vec<String>),
     /// `check`, `wal`, `checkpoint`: one file each.
     File(String, Vec<String>),
@@ -98,9 +107,10 @@ fn parse(args: &[String]) -> Command {
         }
         Some("kv") if args.len() >= 3 => Command::Kv(rest()),
         Some("session") if args.len() >= 2 => Command::Session(rest()),
-        Some(c @ ("asm" | "disasm" | "run")) => {
-            Command::Vm(c.to_string(), rest())
-        }
+        Some(
+            c @ ("asm" | "disasm" | "run" | "verify" | "store" | "call"
+            | "programs"),
+        ) => Command::Vm(c.to_string(), rest()),
         Some(c @ ("check" | "wal" | "checkpoint")) if args.len() == 2 => {
             Command::File(c.to_string(), rest())
         }
@@ -136,6 +146,10 @@ fn main() -> ExitCode {
         Command::Vm(cmd, args) => match cmd.as_str() {
             "asm" => vm::asm(&args),
             "disasm" => vm::disasm(&args),
+            "verify" => vm::verify(&args),
+            "store" => vm::store(&args),
+            "call" => vm::call(&args),
+            "programs" => vm::programs(&args),
             _ => vm::run(&args),
         },
         Command::File(cmd, args) => match cmd.as_str() {

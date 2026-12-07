@@ -1,7 +1,9 @@
 //! The host interface (spec 13.2): the only way a program learns anything
 //! that is not in its code, its arguments or its snapshot of the database.
 //! A run asks the host at most once for the time and once for a seed, so
-//! a run is replayed exactly by handing it the same two numbers.
+//! a run is replayed exactly by handing it the same two numbers. Chapter
+//! 11 adds a third answer, the run's fuel: how many instructions it may
+//! execute (spec 13.2.3).
 
 /// What the world outside the machine supplies.
 pub trait Host {
@@ -9,6 +11,9 @@ pub trait Host {
     fn now(&mut self) -> i64;
     /// The seed of the run's random numbers (spec 13.2.2).
     fn seed(&mut self) -> u64;
+    /// The most instructions the run may execute (spec 13.2.3), asked
+    /// once, before the first.
+    fn fuel(&mut self) -> u64;
 }
 
 /// A host that always answers the same: for tests, for the conformance
@@ -17,6 +22,7 @@ pub trait Host {
 pub struct Fixed {
     pub now: i64,
     pub seed: u64,
+    pub fuel: u64,
 }
 
 impl Host for Fixed {
@@ -26,6 +32,10 @@ impl Host for Fixed {
 
     fn seed(&mut self) -> u64 {
         self.seed
+    }
+
+    fn fuel(&mut self) -> u64 {
+        self.fuel
     }
 }
 
