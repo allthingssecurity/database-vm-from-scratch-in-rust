@@ -1,0 +1,178 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text NOT NULL, city text)
+created table users (int) -> (text, text)
+> INSERT INTO users VALUES (1, 'Ada', 'Pune'), (2, 'Grace', 'Lisbon'), (3, 'Alan', 'Pune'), (4, 'Edsger', 'Austin'), (5, 'Barbara', NULL)
+0 rows, 5 changes
+> CREATE TABLE posts (id int PRIMARY KEY, author int, title text)
+created table posts (int) -> (int, text)
+> INSERT INTO posts VALUES (10, 1, 'Notes'), (11, 1, 'Engines'), (12, 3, 'Machines'), (13, 4, 'GOTO'), (14, NULL, 'Anonymous'), (15, 9, 'Ghost')
+0 rows, 6 changes
+> CREATE TABLE follows (src int, dst int, PRIMARY KEY (src, dst))
+created table follows (int, int) -> ()
+> INSERT INTO follows VALUES (2, 1), (3, 1), (4, 1), (5, 1), (1, 3), (2, 3)
+0 rows, 6 changes
+> SELECT u.name, p.title FROM users u JOIN posts p ON p.author = u.id ORDER BY p.id
+columns: name text, title text
+('Ada', 'Notes')
+('Ada', 'Engines')
+('Alan', 'Machines')
+('Edsger', 'GOTO')
+4 rows, 0 changes
+> SELECT u.name, p.title FROM users AS u, posts AS p WHERE p.author = u.id AND u.city = 'Pune' ORDER BY 2
+columns: name text, title text
+('Ada', 'Engines')
+('Alan', 'Machines')
+('Ada', 'Notes')
+3 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT u.name, p.title FROM users u JOIN posts p ON p.author = u.id
+1 scan users AS u (est 1000 rows, cost 3000)
+2 build a hash table (32 batches) from scan posts AS p (est 1000 rows)
+2 hash join posts AS p on p.author = u.id (est 1000 rows, cost 102035)
+> EXPLAIN SELECT u.name, p.title FROM users u JOIN posts p ON p.author = u.id
+.program select.users.posts
+.reg r0 text
+.reg r1 text
+.reg r2 int
+.reg r3 int
+.reg r4 bytes
+.reg r5 bytes
+.reg r6 int
+.reg r7 text
+.reg r8 bytes
+.reg r9 bytes
+.reg r10 bytes
+.reg r11 bytes
+.reg r12 bytes
+.cursor c0 users read
+.cursor c1 posts read
+.hash c2
+.result name text
+.result title text
+
+        begin read                   ; 0
+        open c0                      ; 1
+        open c1                      ; 2
+        open c2                      ; 3
+        first c1, L15                ; 4
+L5:     value r4, c1                 ; 5
+        column r2, r4, 0             ; 6
+        column r1, r4, 1             ; 7
+        jump_if_null r2, L14         ; 8
+        make_key r5, r2..r2          ; 9
+        move r6, r2                  ; 10
+        move r7, r1                  ; 11
+        make_row r8, r6..r7          ; 12
+        put c2, r5, r8               ; 13
+L14:    next c1, L5                  ; 14
+L15:    first c0, L29                ; 15
+L16:    key r9, c0                   ; 16
+        key_column r3, r9, 0         ; 17
+        value r10, c0                ; 18
+        column r0, r10, 0            ; 19
+        jump_if_null r3, L28         ; 20
+        make_key r11, r3..r3         ; 21
+        seek_eq c2, r11, L28         ; 22
+L23:    value r12, c2                ; 23
+        column r2, r12, 0            ; 24
+        column r1, r12, 1            ; 25
+        emit r0..r1                  ; 26
+        next c2, L23                 ; 27
+L28:    next c0, L16                 ; 28
+L29:    next_batch c2, L15           ; 29
+        halt                         ; 30
+> CREATE INDEX posts_author ON posts (author)
+created index posts_author on posts, 6 entries
+> EXPLAIN QUERY PLAN SELECT u.name, p.title FROM users u JOIN posts p ON p.author = u.id
+1 scan users AS u (est 1000 rows, cost 3000)
+2 nested loop, search posts AS p by index posts_author (p.author = u.id) (est 1000 rows, cost 14000)
+> SELECT u.name, p.title FROM users u JOIN posts p ON p.author = u.id ORDER BY p.id
+columns: name text, title text
+('Ada', 'Notes')
+('Ada', 'Engines')
+('Alan', 'Machines')
+('Edsger', 'GOTO')
+4 rows, 0 changes
+> SELECT f.src, u.name, p.title FROM follows f JOIN users u ON u.id = f.dst JOIN posts p ON p.author = u.id ORDER BY 1, 3
+columns: src int, name text, title text
+(1, 'Alan', 'Machines')
+(2, 'Ada', 'Engines')
+(2, 'Alan', 'Machines')
+(2, 'Ada', 'Notes')
+(3, 'Ada', 'Engines')
+(3, 'Ada', 'Notes')
+(4, 'Ada', 'Engines')
+(4, 'Ada', 'Notes')
+(5, 'Ada', 'Engines')
+(5, 'Ada', 'Notes')
+10 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT f.src, u.name, p.title FROM follows f JOIN users u ON u.id = f.dst JOIN posts p ON p.author = u.id
+1 scan follows AS f (est 1000 rows, cost 3000)
+2 nested loop, seek users AS u by its key (u.id = f.dst) (est 1000 rows, cost 7000)
+3 nested loop, search posts AS p by index posts_author (p.author = u.id) (est 1000 rows, cost 18000)
+> EXPLAIN ANALYZE SELECT f.src, u.name, p.title FROM follows f JOIN users u ON u.id = f.dst JOIN posts p ON p.author = u.id
+1 scan follows AS f (est 1000 rows, cost 3000; actual 6 rows)
+2 nested loop, seek users AS u by its key (u.id = f.dst) (est 1000 rows, cost 7000; actual 6 rows)
+3 nested loop, search posts AS p by index posts_author (p.author = u.id) (est 1000 rows, cost 18000; actual 10 rows)
+run: 10 rows, 189 instructions, 133 page fetches
+> SELECT a.name, b.name FROM follows f, users a, users b WHERE a.id = f.src AND b.id = f.dst AND b.city = 'Pune' ORDER BY 1, 2
+columns: name text, name text
+('Ada', 'Alan')
+('Alan', 'Ada')
+('Barbara', 'Ada')
+('Edsger', 'Ada')
+('Grace', 'Ada')
+('Grace', 'Alan')
+6 rows, 0 changes
+> SELECT count(*) FROM users CROSS JOIN follows
+columns: count int
+(30)
+1 row, 0 changes
+> SELECT u.name, count(*) FROM users u JOIN follows f ON f.dst = u.id GROUP BY u.name ORDER BY 2 DESC
+columns: name text, count int
+('Ada', 4)
+('Alan', 2)
+2 rows, 0 changes
+> SELECT * FROM users u JOIN follows f ON f.src = u.id WHERE f.dst = 3
+columns: id int, name text, city text, src int, dst int
+(1, 'Ada', 'Pune', 1, 3)
+(2, 'Grace', 'Lisbon', 2, 3)
+2 rows, 0 changes
+> SELECT count(*) FROM posts p, users u WHERE p.author = u.id
+columns: count int
+(4)
+1 row, 0 changes
+> SELECT id FROM users u JOIN posts p ON p.author = u.id
+error 42702: column reference "id" is ambiguous
+LINE 1: SELECT id FROM users u JOIN posts p ON p.author = u.id
+               ^
+> SELECT x.id FROM users u
+error 42P01: missing FROM-clause entry for table "x"
+LINE 1: SELECT x.id FROM users u
+               ^
+> SELECT users.id FROM users u
+error 42P01: invalid reference to FROM-clause entry for table "users"
+LINE 1: SELECT users.id FROM users u
+               ^
+> SELECT 1 FROM users u, posts u
+error 42712: table name "u" specified more than once
+LINE 1: SELECT 1 FROM users u, posts u
+                                     ^
+> SELECT 1 FROM users u JOIN posts p ON count(*) > 1
+error 42803: aggregate functions are not allowed in JOIN conditions
+LINE 1: SELECT 1 FROM users u JOIN posts p ON count(*) > 1
+                                              ^
+> SELECT 1 FROM users u JOIN posts p ON p.title
+error 42804: argument of JOIN/ON must be type bool, not type text
+LINE 1: SELECT 1 FROM users u JOIN posts p ON p.title
+                                              ^
+> SELECT 1 FROM users u LEFT JOIN posts p ON p.author = u.id
+error 0A000: LEFT JOIN is not supported in platodb
+LINE 1: SELECT 1 FROM users u LEFT JOIN posts p ON p.author = u.id
+                              ^
+> SELECT 1 FROM users u JOIN posts p USING (id)
+error 0A000: JOIN ... USING is not supported in platodb
+LINE 1: SELECT 1 FROM users u JOIN posts p USING (id)
+                                           ^
+> SELECT 1 FROM users u NATURAL JOIN posts p
+error 0A000: NATURAL JOIN is not supported in platodb
+LINE 1: SELECT 1 FROM users u NATURAL JOIN posts p
+                              ^

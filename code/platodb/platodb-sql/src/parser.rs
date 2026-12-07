@@ -153,7 +153,28 @@ impl Parser {
 
     fn statement(&mut self) -> Result<Stmt, SqlError> {
         if self.eat_word("explain") {
+            // Chapter 15: SQLite's EXPLAIN QUERY PLAN and PostgreSQL's
+            // EXPLAIN ANALYZE print the plan; plain EXPLAIN, the program.
+            if self.eat_word("query") {
+                self.word("plan")?;
+                let s = self.statement()?;
+                return Ok(Stmt::ExplainPlan(Box::new(s), false));
+            }
+            // EXPLAIN ANALYZE t is the plain EXPLAIN of `ANALYZE t`;
+            // EXPLAIN ANALYZE SELECT ... runs the SELECT.
+            if self.is_word("analyze") && self.next_starts_statement() {
+                self.next();
+                let s = self.statement()?;
+                return Ok(Stmt::ExplainPlan(Box::new(s), true));
+            }
             return Ok(Stmt::Explain(Box::new(self.statement()?)));
+        }
+        if self.eat_word("analyze") {
+            let t = match self.peek() {
+                Tok::Word(_) | Tok::Quoted(_) => Some(self.ident()?),
+                _ => None,
+            };
+            return Ok(Stmt::Analyze(t));
         }
         match self.peek() {
             Tok::Word(w) if w == "select" => self.select().map(Stmt::Select),
@@ -297,6 +318,18 @@ impl Parser {
         } else {
             w
         };
+        // Chapter 15: `varchar(40)`, as sqllogictest's tables declare
+        // their text. platodb keeps the type, text, and not the length,
+        // which it does not check (spec 13.1).
+        if name == "varchar" && self.eat_sym("(") {
+            match self.peek() {
+                Tok::Number(n) if n.bytes().all(|b| b.is_ascii_digit()) => {
+                    self.next();
+                }
+                _ => return Err(self.unexpected()),
+            }
+            self.sym(")")?;
+        }
         Ok(TypeName { name, pos })
     }
 
@@ -336,17 +369,66 @@ impl Parser {
         })
     }
 
-    /// `SELECT item, ... [FROM t [[AS] alias]] [WHERE e]`
+    /// `SELECT item, ... [FROM t [[AS] alias] {, t | [INNER] JOIN t ON e
+    /// | CROSS JOIN t}] [WHERE e]`
     fn select(&mut self) -> Result<Select, SqlError> {
         self.word("select")?;
         let items = self.list(Self::item)?;
-        let from = if self.eat_word("from") {
-            let name = self.ident()?;
-            let alias = self.alias()?;
-            Some(TableRef { name, alias })
-        } else {
-            None
-        };
+        let mut from = Vec::new();
+        if self.eat_word("from") {
+            let table = self.table_ref()?;
+            from.push(FromItem {
+                table,
+                join: Join::First,
+            });
+            loop {
+                let join = if self.eat_sym(",") {
+                    Join::Comma
+                } else if self.eat_word("cross") {
+                    self.word("join")?;
+                    Join::Cross
+                } else if self.is_word("join") || self.is_word("inner") {
+                    self.eat_word("inner");
+                    self.word("join")?;
+                    // The ON condition is read after the table.
+                    Join::On(Expr {
+                        kind: Kind::Null,
+                        pos: self.pos(),
+                    })
+                } else {
+                    for w in ["left", "right", "full", "natural"] {
+                        if self.is_word(w) {
+                            let msg = format!(
+                                "{} JOIN is not supported in platodb",
+                                w.to_uppercase()
+                            );
+                            return Err(SqlError::new(
+                                "0A000",
+                                msg,
+                                self.pos().0,
+                            ));
+                        }
+                    }
+                    break;
+                };
+                let table = self.table_ref()?;
+                let join = match join {
+                    Join::On(_) => {
+                        if self.is_word("using") {
+                            return Err(SqlError::new(
+                                "0A000",
+                                "JOIN ... USING is not supported in platodb",
+                                self.pos().0,
+                            ));
+                        }
+                        self.word("on")?;
+                        Join::On(self.expr(0)?)
+                    }
+                    j => j,
+                };
+                from.push(FromItem { table, join });
+            }
+        }
         let filter = self.filter()?;
         let mut group = Vec::new();
         if self.eat_word("group") {
@@ -401,6 +483,24 @@ impl Parser {
             limit,
             offset,
         })
+    }
+
+    fn table_ref(&mut self) -> Result<TableRef, SqlError> {
+        let name = self.ident()?;
+        let alias = self.alias()?;
+        Ok(TableRef { name, alias })
+    }
+
+    /// True if the token after the current one starts a statement.
+    fn next_starts_statement(&self) -> bool {
+        const FIRST: [&str; 8] = [
+            "select", "insert", "update", "delete", "create", "drop",
+            "explain", "analyze",
+        ];
+        matches!(
+            self.toks.get(self.i + 1).map(|t| &t.tok),
+            Some(Tok::Word(w)) if FIRST.contains(&w.as_str())
+        )
     }
 
     fn item(&mut self) -> Result<Item, SqlError> {
@@ -503,7 +603,7 @@ impl Parser {
                     if self.is_word("select") {
                         return Err(SqlError::new(
                             "0A000",
-                            "subqueries are not supported (chapter 15)",
+                            "subqueries are not supported in platodb",
                             self.pos().0,
                         ));
                     }

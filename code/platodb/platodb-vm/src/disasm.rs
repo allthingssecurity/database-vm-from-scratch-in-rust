@@ -20,6 +20,7 @@ pub fn disassemble(p: &Program) -> String {
     for (i, c) in p.cursors.iter().enumerate() {
         let _ = match c.mode {
             Mode::Sort => writeln!(out, ".sorter c{i}"),
+            Mode::Hash => writeln!(out, ".hash c{i}"),
             m => writeln!(out, ".cursor c{i} {} {}", c.keyspace, m.name()),
         };
     }

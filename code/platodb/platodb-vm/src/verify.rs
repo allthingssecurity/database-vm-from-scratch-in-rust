@@ -295,7 +295,11 @@ impl<'p> Verifier<'p> {
                 continue;
             };
             let back = match ins.op {
-                Op::Next | Op::Prev => Back::Cursor(ins.a[0] as usize),
+                // Chapter 15: a hash join goes round its probe side once
+                // per batch, as many times as the data makes batches.
+                Op::Next | Op::Prev | Op::NextBatch => {
+                    Back::Cursor(ins.a[0] as usize)
+                }
                 Op::Loop => Back::Count {
                     reg: ins.a[0] as usize,
                     max: 0,
@@ -556,6 +560,13 @@ impl<'p> Verifier<'p> {
                     (c, with(&s, a, NO_KEY)),
                 ];
             }
+            // Between batches a hash table stands on no pair.
+            Op::NextBatch => {
+                return vec![
+                    (i + 1, with(&s, a, NO_KEY)),
+                    (b, with(&s, a, NO_KEY)),
+                ];
+            }
             // The jump is taken when the step found a key.
             Op::Next | Op::Prev => {
                 return vec![
@@ -577,8 +588,7 @@ impl<'p> Verifier<'p> {
             // a sorter, whose pairs no delete touches.
             Op::Delete => {
                 for (i, c) in s.cur.iter_mut().enumerate() {
-                    if *c & ON_KEY != 0 && self.p.cursors[i].mode != Mode::Sort
-                    {
+                    if *c & ON_KEY != 0 && !self.p.cursors[i].mode.is_temp() {
                         *c |= HOLE;
                     }
                 }
@@ -668,7 +678,8 @@ impl<'p> Verifier<'p> {
             | Op::SeekEq
             | Op::Put
             | Op::Insert
-            | Op::Delete => open(a, s.cur[a])?,
+            | Op::Delete
+            | Op::NextBatch => open(a, s.cur[a])?,
             Op::Next | Op::Prev => on_key(a, s.cur[a])?,
             Op::Key | Op::Value => {
                 let c = ins.a[1] as usize;
@@ -776,9 +787,10 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
             format!("r{r} should hold {what}, it is {t}"),
         ))
     };
-    // Spec 2.3.1 (chapter 14): what a sorter does not do.
-    if let Some(c) = crate::interp::sorter_misuse(p, ins) {
-        return Err(crate::interp::not_for_sorter(ins, c));
+    // Spec 2.3.1, 2.3.2 (chapters 14, 15): what a sorter or a hash
+    // table does not do.
+    if let Some(c) = crate::interp::temp_misuse(p, ins) {
+        return Err(crate::interp::not_for_temp(p, ins, c));
     }
     // The value the instruction writes into r`a`, as one of its type.
     let made: Option<Value> = match ins.op {
@@ -896,10 +908,11 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
             if ins.op != Op::Delete {
                 bytes(c, "a row")?;
             }
-            // Spec 10.5: only a write cursor writes; a sorter takes
-            // pairs with `put` in any transaction (chapter 14).
-            let sorter = p.cursors[a].mode == Mode::Sort;
-            if p.cursors[a].mode != Mode::Write && !sorter {
+            // Spec 10.5: only a write cursor writes; a sorter or a hash
+            // table takes pairs with `put` in any transaction (chapters
+            // 14 and 15).
+            let temp = p.cursors[a].mode.is_temp();
+            if p.cursors[a].mode != Mode::Write && !temp {
                 return Err(fault(
                     "25006",
                     format!("cannot write through read cursor c{a}"),

@@ -490,6 +490,14 @@ pub fn run_programs(src: &str) -> Result<(String, String), String> {
                                 count(s.sort_runs, "run")
                             ));
                         }
+                        // Chapter 15: so does a hash table that split.
+                        if s.hash_batches > 1 {
+                            out.push_str(&format!(
+                                ", {} hashed in {} batches",
+                                count(s.hashed, "pair"),
+                                s.hash_batches
+                            ));
+                        }
                         out.push('\n');
                     }
                     Err(err) => out.push_str(&format!("{err}\n")),

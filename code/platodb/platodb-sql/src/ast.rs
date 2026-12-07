@@ -46,6 +46,12 @@ pub enum Stmt {
     Delete(Delete),
     /// `DROP TABLE name` (false) or `DROP INDEX name` (true).
     Drop(Ident, bool),
+    /// Chapter 15. `ANALYZE [table]`.
+    Analyze(Option<Ident>),
+    /// `EXPLAIN QUERY PLAN s` (false) or `EXPLAIN ANALYZE s` (true):
+    /// the plan the planner chose, with its estimates, and for ANALYZE
+    /// the counts of a run beside them.
+    ExplainPlan(Box<Stmt>, bool),
 }
 
 /// `CREATE [UNIQUE] INDEX name ON table (col [ASC|DESC], ...)`
@@ -121,7 +127,9 @@ pub struct Insert {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Select {
     pub items: Vec<Item>,
-    pub from: Option<TableRef>,
+    /// Chapter 15: the tables of FROM, in the order written; empty for
+    /// none.
+    pub from: Vec<FromItem>,
     pub filter: Option<Expr>,
     /// Chapter 14: GROUP BY, HAVING, ORDER BY, LIMIT and OFFSET.
     pub group: Vec<Expr>,
@@ -145,6 +153,28 @@ pub enum Item {
 pub struct TableRef {
     pub name: Ident,
     pub alias: Option<Ident>,
+}
+
+/// One table of FROM (chapter 15) and how it was joined to the tables
+/// before it. platodb has inner joins only: `JOIN ... ON e` keeps the
+/// pairs where `e` is true, which is what `, t ... WHERE e` keeps, so
+/// the binder adds every ON condition to WHERE.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FromItem {
+    pub table: TableRef,
+    pub join: Join,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Join {
+    /// The first table.
+    First,
+    /// `, t`
+    Comma,
+    /// `CROSS JOIN t`
+    Cross,
+    /// `[INNER] JOIN t ON e`
+    On(Expr),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -291,7 +321,7 @@ pub fn binding(op: BinOp) -> (u8, u8) {
 }
 
 /// SQL's reserved words that a name must not be without quotes.
-pub const RESERVED: [&str; 32] = [
+pub const RESERVED: [&str; 40] = [
     "and", "as", "cast", "create", "distinct", "explain", "false", "from",
     "insert", "into", "is", "not", "null", "or", "primary", "select", "table",
     "true", "values", "where",
@@ -299,6 +329,9 @@ pub const RESERVED: [&str; 32] = [
     // must not be taken for an alias.
     "asc", "between", "desc", "group", "having", "in", "like", "limit",
     "offset", "on", "order", "unique",
+    // Chapter 15: the words of joins, so that none is taken for an
+    // alias (`FROM users LEFT JOIN ...` is then refused at LEFT).
+    "join", "inner", "cross", "left", "right", "full", "natural", "using",
 ];
 
 impl fmt::Display for Ident {
@@ -456,6 +489,10 @@ impl fmt::Display for Stmt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Stmt::Explain(s) => write!(f, "EXPLAIN {s}"),
+            Stmt::ExplainPlan(s, false) => write!(f, "EXPLAIN QUERY PLAN {s}"),
+            Stmt::ExplainPlan(s, true) => write!(f, "EXPLAIN ANALYZE {s}"),
+            Stmt::Analyze(None) => write!(f, "ANALYZE"),
+            Stmt::Analyze(Some(t)) => write!(f, "ANALYZE {t}"),
             Stmt::CreateTable(c) => {
                 let mut parts: Vec<String> = c
                     .columns
@@ -546,10 +583,19 @@ impl fmt::Display for Stmt {
                     })
                     .collect();
                 write!(f, "SELECT {}", items.join(", "))?;
-                if let Some(t) = &s.from {
-                    write!(f, " FROM {}", t.name)?;
-                    if let Some(a) = &t.alias {
+                for it in &s.from {
+                    match &it.join {
+                        Join::First => write!(f, " FROM ")?,
+                        Join::Comma => write!(f, ", ")?,
+                        Join::Cross => write!(f, " CROSS JOIN ")?,
+                        Join::On(_) => write!(f, " JOIN ")?,
+                    }
+                    write!(f, "{}", it.table.name)?;
+                    if let Some(a) = &it.table.alias {
                         write!(f, " AS {a}")?;
+                    }
+                    if let Join::On(e) = &it.join {
+                        write!(f, " ON {e}")?;
                     }
                 }
                 if let Some(w) = &s.filter {

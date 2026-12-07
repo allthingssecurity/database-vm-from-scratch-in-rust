@@ -192,10 +192,22 @@ fn statement(r: &mut Rng) -> Stmt {
                     },
                 })
                 .collect();
-            let from = (r.below(4) != 0).then(|| TableRef {
-                name: ident(r),
-                alias: (r.below(3) == 0).then(|| ident(r)),
-            });
+            // Chapter 15: up to three tables, joined each way there is.
+            let n = if r.below(4) == 0 { 0 } else { 1 + r.below(3) };
+            let from = (0..n)
+                .map(|i| FromItem {
+                    table: TableRef {
+                        name: ident(r),
+                        alias: (r.below(3) == 0).then(|| ident(r)),
+                    },
+                    join: match (i, r.below(3)) {
+                        (0, _) => Join::First,
+                        (_, 0) => Join::Comma,
+                        (_, 1) => Join::Cross,
+                        _ => Join::On(expr(r, 3)),
+                    },
+                })
+                .collect();
             let filter = (r.below(2) == 0).then(|| expr(r, 5));
             Stmt::Select(Select {
                 items,
@@ -209,8 +221,11 @@ fn statement(r: &mut Rng) -> Stmt {
             })
         }
     };
-    match r.below(8) {
-        0 => Stmt::Explain(Box::new(s)),
+    match r.below(16) {
+        0 | 1 => Stmt::Explain(Box::new(s)),
+        2 => Stmt::ExplainPlan(Box::new(s), false),
+        3 => Stmt::ExplainPlan(Box::new(s), true),
+        4 => Stmt::Analyze((r.below(2) == 0).then(|| ident(r))),
         _ => s,
     }
 }
@@ -239,6 +254,7 @@ fn catalog(name: &str) -> Result<Lookup, platodb_sql::SqlError> {
              joined timestamp, PRIMARY KEY (id))"
                 .into(),
             vec!["CREATE INDEX users_city ON users (city)".into()],
+            Vec::new(),
         ),
         "sessions" => Lookup::Keyspace,
         _ => Lookup::Missing,

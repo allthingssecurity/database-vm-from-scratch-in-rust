@@ -67,6 +67,7 @@ pub enum Op {
     SeekEq,
     Next,
     Prev,
+    NextBatch,
     Key,
     Value,
     Put,
@@ -143,6 +144,8 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::Prev,       0x38, "prev",         &[Cur, Label]),
     (Op::Key,        0x39, "key",          &[Reg, Cur]),
     (Op::Value,      0x3a, "value",        &[Reg, Cur]),
+    // a hash table's next batch (chapter 15, spec 2.3.2)
+    (Op::NextBatch,  0x3b, "next_batch",   &[Cur, Label]),
     // writes (8.2.8)
     (Op::Put,        0x40, "put",          &[Cur, Reg, Reg]),
     (Op::Insert,     0x41, "insert",       &[Cur, Reg, Reg]),

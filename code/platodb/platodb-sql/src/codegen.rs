@@ -37,6 +37,8 @@ pub struct Gen {
     /// Jumps to a `fail` (a constraint broken): the instruction, and the
     /// SQLSTATE and message. `finish` writes the fails after the end.
     fails: Vec<(usize, &'static str, String)>,
+    /// Chapter 15: what the planner may use.
+    pub opts: crate::plan::Options,
 }
 
 impl Gen {
@@ -57,6 +59,7 @@ impl Gen {
             aggs: Vec::new(),
             groups: Vec::new(),
             fails: Vec::new(),
+            opts: crate::plan::Options::default(),
         }
     }
 

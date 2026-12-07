@@ -90,12 +90,14 @@ pub struct RegDecl {
 /// delete, and only inside a write transaction. Chapter 14 adds the
 /// sorter (spec 2.3.1): a cursor on no keyspace, over a private ordered
 /// set of keys and rows that the run fills with `put` and then reads in
-/// key order.
+/// key order. Chapter 15 adds the hash table (spec 2.3.2): a cursor on
+/// no keyspace that the run fills with `put` and then probes by key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Read = 0,
     Write = 1,
     Sort = 2,
+    Hash = 3,
 }
 
 impl Mode {
@@ -104,7 +106,14 @@ impl Mode {
             Mode::Read => "read",
             Mode::Write => "write",
             Mode::Sort => "sort",
+            Mode::Hash => "hash",
         }
+    }
+
+    /// A sorter or a hash table: a cursor the run fills itself, on no
+    /// keyspace and in no tree.
+    pub fn is_temp(self) -> bool {
+        matches!(self, Mode::Sort | Mode::Hash)
     }
 }
 
@@ -340,9 +349,13 @@ impl Program {
         // A sorter has no keyspace, so no name (chapter 14).
         for c in &self.cursors {
             match c.mode {
-                Mode::Sort if c.keyspace.is_empty() => {}
-                Mode::Sort => {
-                    return Err((0, "a sorter names no keyspace".into()));
+                Mode::Sort | Mode::Hash if c.keyspace.is_empty() => {}
+                Mode::Sort | Mode::Hash => {
+                    let what = c.mode.name();
+                    return Err((
+                        0,
+                        format!("a {what} cursor names no keyspace"),
+                    ));
                 }
                 _ => catalog::check_name(&c.keyspace).map_err(|e| (0, e))?,
             }
@@ -458,6 +471,7 @@ fn decode_cursors(at: usize, b: &[u8]) -> Result<Vec<CursorDecl>, LoadError> {
             Some(0) => Mode::Read,
             Some(1) => Mode::Write,
             Some(2) => Mode::Sort,
+            Some(3) => Mode::Hash,
             Some(m) => {
                 return Err(bad(at + pos, format!("cursor {i}: mode {m}")));
             }

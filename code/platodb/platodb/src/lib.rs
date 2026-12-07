@@ -21,6 +21,13 @@
 //! it next runs (the schema version); sorters spill to scratch files
 //! beside the database; and `platodb check` can compare every index with
 //! its table.
+//!
+//! Chapter 15: ANALYZE is a host operation that reads every row of a
+//! table and keeps its statistics in the table `platodb_stat`; the
+//! planner reads them when it compiles a statement. EXPLAIN QUERY PLAN
+//! prints the plan with its estimates, and EXPLAIN ANALYZE runs the
+//! program, counting how often each instruction ran, and prints the
+//! estimates beside the real counts.
 #![forbid(unsafe_code)]
 
 pub mod kv;
@@ -34,7 +41,10 @@ pub use platodb_store::{Options, SyncMode};
 pub use platodb_vm::program::{Program, ResultCol, Type};
 pub use platodb_vm::{Fixed, Host, Stats};
 
-use platodb_sql::{Compiled, Index, Lookup, NewIndex, NewTable, Table};
+use platodb_sql::plan::Options as PlanOptions;
+use platodb_sql::{
+    Compiled, Index, Lookup, NewIndex, NewTable, PlanLine, Table,
+};
 use platodb_store::{
     BTree, Cursor, OsVfs, Pager, StoreError, Vfs, VfsFile, catalog,
 };
@@ -194,6 +204,9 @@ pub struct Database {
     /// Run each intrinsic's reference program instead (spec 9.1): for
     /// tests and for counting what an intrinsic saves.
     reference: Cell<bool>,
+    /// Chapter 15: the join methods the planner may use (hash, nested
+    /// loop with a scan, nested loop with a seek).
+    methods: Cell<(bool, bool, bool)>,
 }
 
 /// A scratch file in the database's folder, removed when dropped.
@@ -328,6 +341,31 @@ impl Database {
         s.hits + s.misses
     }
 
+    /// Chapter 15: which join methods the planner may choose, for the
+    /// statements prepared from now on: hash joins, nested loops that
+    /// scan the inner table, nested loops that seek into it. One that is
+    /// off is still used when nothing else can do the join, as with
+    /// PostgreSQL's `enable_hashjoin` and its siblings.
+    pub fn set_join_methods(&self, hash: bool, nested: bool, index: bool) {
+        self.methods.set((hash, nested, index));
+        self.schema.set(self.schema.get() + 1);
+    }
+
+    /// The planner's options: query memory as the runs will have it.
+    fn plan_options(&self) -> PlanOptions {
+        let memory = match self.sort_memory.get() {
+            Some(m) => m,
+            None => self.host.borrow_mut().sort_memory(),
+        };
+        let (hash, nested, index) = self.methods.get();
+        PlanOptions {
+            memory,
+            hash,
+            nested,
+            index,
+        }
+    }
+
     /// Runs every intrinsic as its reference program (spec 9.1) in the
     /// statements prepared from now on.
     pub fn set_reference_intrinsics(&self, on: bool) {
@@ -355,6 +393,7 @@ impl Database {
             scratch: None,
             sort_memory: Cell::new(None),
             reference: Cell::new(false),
+            methods: Cell::new((true, true, true)),
         })
     }
 
@@ -625,8 +664,14 @@ impl Database {
             // A table's indexes: the catalog entries whose definition is
             // an index on it (chapter 14).
             let mut ixs = Vec::new();
+            let mut stat = None;
             if ks.as_ref().is_some_and(|k| k.table.is_some()) {
                 for x in catalog::list(p)? {
+                    // Chapter 15: the statistics table, found in the
+                    // same walk of the catalog (no page more without it).
+                    if x.name == platodb_sql::stats::STAT_TABLE {
+                        stat = Some(x.root);
+                    }
                     if let Some(d) = x.table
                         && Index::table_of(&d).as_deref() == Some(name)
                     {
@@ -634,14 +679,18 @@ impl Database {
                     }
                 }
             }
-            Ok((ks, ixs))
+            let rows = match stat {
+                Some(root) => stat_rows(p, root, name)?,
+                None => Vec::new(),
+            };
+            Ok((ks, ixs, rows))
         });
         match found {
-            Ok((None, _)) => Ok(Lookup::Missing),
-            Ok((Some(ks), ixs)) => Ok(match ks.table {
+            Ok((None, ..)) => Ok(Lookup::Missing),
+            Ok((Some(ks), ixs, rows)) => Ok(match ks.table {
                 Some(def) => match Index::table_of(&def) {
                     Some(t) => Lookup::Index(t),
-                    None => Lookup::Table(def, ixs),
+                    None => Lookup::Table(def, ixs, rows),
                 },
                 None => Lookup::Keyspace,
             }),
@@ -656,8 +705,74 @@ impl Database {
     /// A SQL statement compiled: a program, a table to make, or an
     /// EXPLAIN of either.
     pub fn compile_sql(&self, sql: &str) -> Result<Compiled> {
-        platodb_sql::compile(sql, &mut |name| self.lookup(name))
+        let opts = self.plan_options();
+        platodb_sql::compile_with(sql, &mut |name| self.lookup(name), &opts)
             .map_err(Error::Sql)
+    }
+
+    /// ANALYZE (chapter 15): every row of each table read, and its
+    /// statistics written to `platodb_stat` in place of the old ones,
+    /// in one transaction. No names: every table. Returns what it did.
+    pub fn analyze(&self, names: &[String]) -> Result<String> {
+        use platodb_sql::stats::{STAT_DEF, STAT_TABLE, analyze};
+        let stat_t = Table::parse(STAT_DEF).map_err(Error::Sql)?;
+        let done = self.txn(true, |p| {
+            let all = catalog::list(p)?;
+            let mut todo = Vec::new();
+            for ks in &all {
+                let Some(def) = &ks.table else { continue };
+                if ks.name == STAT_TABLE || Index::table_of(def).is_some() {
+                    continue;
+                }
+                if names.is_empty() || names.contains(&ks.name) {
+                    todo.push(ks.clone());
+                }
+            }
+            let stat = match all.iter().find(|k| k.name == STAT_TABLE) {
+                Some(k) => k.clone(),
+                None => catalog::create_table(
+                    p,
+                    STAT_TABLE,
+                    &stat_t.key_types(),
+                    &stat_t.value_types(),
+                    &stat_t.definition(),
+                )?,
+            };
+            let st = BTree::open(p, stat.root);
+            let mut done = Vec::new();
+            for ks in todo {
+                let def = ks.table.clone().unwrap_or_default();
+                let corrupt = |what: String| StoreError::Corrupt {
+                    page: ks.root,
+                    what,
+                };
+                let t = Table::parse(&def).map_err(|e| corrupt(e.msg))?;
+                let tree = BTree::open(p, ks.root);
+                let mut c = Cursor::new(&tree);
+                c.first()?;
+                let mut rows = Vec::new();
+                while c.valid() {
+                    let (k, v) = (c.key().to_vec(), c.value()?);
+                    rows.push(t.decode(&k, &v).map_err(corrupt)?);
+                    c.next()?;
+                }
+                for k in stat_keys(p, stat.root, &t.name)? {
+                    st.delete(&k)?;
+                }
+                for r in analyze(&t, &rows) {
+                    let (k, v) = stat_t.encode(&r);
+                    st.put(&k, &v)?;
+                }
+                done.push(format!("{} ({} rows)", t.name, rows.len()));
+            }
+            Ok(done)
+        })?;
+        self.schema.set(self.schema.get() + 1);
+        Ok(if done.is_empty() {
+            "analyzed no table".to_string()
+        } else {
+            format!("analyzed {}", done.join(", "))
+        })
     }
 
     /// The program a source compiles to, not yet verified.
@@ -756,6 +871,7 @@ impl Database {
             Body::Program(p) => platodb_vm::disassemble(p.program()),
             Body::Host(h) => h.text(),
             Body::Lines(l, _) => l.join("\n") + "\n",
+            Body::Analyze(_, l) => plan_text(l, None).join("\n") + "\n",
         })
     }
 
@@ -789,6 +905,81 @@ impl Database {
         self.exec(Kv::delete(ks), key, |_| {})
             .map(|s| s.changes > 0)
     }
+}
+
+/// The keys of a table's rows in `platodb_stat`: those whose first key
+/// part is the table's name.
+fn stat_keys(
+    p: &Pager,
+    root: u32,
+    table: &str,
+) -> std::result::Result<Vec<Vec<u8>>, StoreError> {
+    let prefix = platodb_format::key::encode(&[Value::Text(table.into())]);
+    let tree = BTree::open(p, root);
+    let mut c = Cursor::new(&tree);
+    c.seek(&prefix, platodb_store::cursor::Seek::Ge)?;
+    let mut out = Vec::new();
+    while c.valid() {
+        let k = c.key().to_vec();
+        match platodb_format::key::decode(&k) {
+            Ok(parts)
+                if parts.first().map(|x| &x.0)
+                    == Some(&Value::Text(table.into())) =>
+            {
+                out.push(k)
+            }
+            _ => break,
+        }
+        c.next()?;
+    }
+    Ok(out)
+}
+
+/// A table's rows of `platodb_stat`, each in that table's column order.
+fn stat_rows(
+    p: &Pager,
+    root: u32,
+    table: &str,
+) -> std::result::Result<Vec<Vec<Value>>, StoreError> {
+    let stat_t = Table::parse(platodb_sql::stats::STAT_DEF).expect("a table");
+    let tree = BTree::open(p, root);
+    let mut out = Vec::new();
+    for k in stat_keys(p, root, table)? {
+        if let Some(v) = tree.get(&k)?
+            && let Ok(r) = stat_t.decode(&k, &v)
+        {
+            out.push(r);
+        }
+    }
+    Ok(out)
+}
+
+/// EXPLAIN QUERY PLAN's text: each line with its estimates, and after
+/// a run (EXPLAIN ANALYZE) how often the line's instruction ran.
+fn plan_text(lines: &[PlanLine], profile: Option<&[u64]>) -> Vec<String> {
+    let mut out = Vec::new();
+    if lines.is_empty() {
+        out.push("no query: nothing to plan".to_string());
+    }
+    for l in lines {
+        let actual = match (profile, l.pc) {
+            (Some(p), Some(pc)) => {
+                let n = p.get(pc as usize).copied().unwrap_or(0);
+                Some(format!(
+                    "actual {n} {}",
+                    if n == 1 { "row" } else { "rows" }
+                ))
+            }
+            _ => None,
+        };
+        out.push(match (l.est.is_empty(), actual) {
+            (true, None) => l.text.clone(),
+            (true, Some(a)) => format!("{} ({a})", l.text),
+            (false, None) => format!("{} ({})", l.text, l.est),
+            (false, Some(a)) => format!("{} ({}; {a})", l.text, l.est),
+        });
+    }
+    out
 }
 
 fn verified(p: Program) -> Result<VerifiedProgram> {
@@ -826,6 +1017,8 @@ pub enum HostOp {
     CreateTable(NewTable),
     CreateIndex(NewIndex),
     Drop(Vec<String>, String),
+    /// Chapter 15: ANALYZE these tables (none: all of them).
+    Analyze(Vec<String>),
 }
 
 impl HostOp {
@@ -847,6 +1040,15 @@ impl HostOp {
                  ; drop keyspace {}\n",
                 names.join(", ")
             ),
+            HostOp::Analyze(names) => format!(
+                "; ANALYZE is a host operation, not a program:\n\
+                 ; read every row of {}, write its statistics to platodb_stat\n",
+                if names.is_empty() {
+                    "every table".to_string()
+                } else {
+                    names.join(", ")
+                }
+            ),
         }
     }
 }
@@ -861,6 +1063,9 @@ enum Body {
     /// EXPLAIN: the program's assembly, one line per row, and the
     /// program it explains (kept, though not run).
     Lines(Vec<String>, Option<Box<VerifiedProgram>>),
+    /// EXPLAIN ANALYZE (chapter 15): the program, run at the first step
+    /// with its instructions counted, then the plan's lines.
+    Analyze(Box<VerifiedProgram>, Vec<PlanLine>),
 }
 
 impl Body {
@@ -870,6 +1075,14 @@ impl Body {
             Compiled::CreateTable(t) => Body::Host(HostOp::CreateTable(t)),
             Compiled::CreateIndex(i) => Body::Host(HostOp::CreateIndex(i)),
             Compiled::Drop(n, m) => Body::Host(HostOp::Drop(n, m)),
+            Compiled::Analyze(n) => Body::Host(HostOp::Analyze(n)),
+            Compiled::Plan(p, lines, false) => {
+                let p = verified(expand(p))?;
+                Body::Lines(plan_text(&lines, None), Some(Box::new(p)))
+            }
+            Compiled::Plan(p, lines, true) => {
+                Body::Analyze(Box::new(verified(expand(p))?), lines)
+            }
             // The program EXPLAIN prints is verified, as it would be to
             // run: what you read is what would run.
             Compiled::Explain(inner) => match Body::of(*inner, expand)? {
@@ -930,7 +1143,7 @@ impl Statement<'_> {
     pub fn program(&self) -> &Program {
         match &self.body {
             Body::Program(p) => p.program(),
-            Body::Lines(_, Some(p)) => p.program(),
+            Body::Lines(_, Some(p)) | Body::Analyze(p, _) => p.program(),
             _ => panic!("a CREATE TABLE statement has no program"),
         }
     }
@@ -947,7 +1160,7 @@ impl Statement<'_> {
 
     /// True for EXPLAIN, whose rows are lines of assembly.
     pub fn is_explain(&self) -> bool {
-        matches!(self.body, Body::Lines(..))
+        matches!(self.body, Body::Lines(..) | Body::Analyze(..))
     }
 
     /// The table a CREATE TABLE statement makes.
@@ -1014,9 +1227,13 @@ impl Statement<'_> {
             self.body = self.db.body_of(sql)?;
             self.schema = self.db.schema.get();
         }
+        if let (State::Ready, Body::Analyze(..)) = (&self.state, &self.body) {
+            self.explain_analyze()?;
+        }
         if let State::Ready = self.state {
             self.state = match &self.body {
                 Body::Lines(..) => State::Lines(0),
+                Body::Analyze(..) => unreachable!("run above"),
                 Body::Host(h) => {
                     let msg = match h {
                         HostOp::CreateTable(t) => {
@@ -1042,6 +1259,7 @@ impl Statement<'_> {
                             self.db.drop_all(names)?;
                             m.clone()
                         }
+                        HostOp::Analyze(names) => self.db.analyze(names)?,
                     };
                     self.message = Some(msg);
                     State::Done(Stats::default())
@@ -1114,6 +1332,76 @@ impl Statement<'_> {
             }
             _ => Ok(false),
         }
+    }
+
+    /// EXPLAIN ANALYZE: the whole run, its rows thrown away and each
+    /// instruction counted; then the plan's lines with the counts, and
+    /// a line with the run's own counts. The statement then hands out
+    /// the lines, as EXPLAIN does.
+    fn explain_analyze(&mut self) -> Result<()> {
+        let Body::Analyze(p, lines) = &self.body else {
+            return Ok(());
+        };
+        self.db.idle()?;
+        let before = self.db.page_fetches();
+        let mut inner = self.db.host.borrow_mut();
+        let mut host = RunHost {
+            inner: &mut **inner,
+            db: self.db,
+        };
+        let mut run = Run::new(&p.verified(), &self.args, &mut host)
+            .map_err(Error::Vm)?;
+        run.set_profile(true);
+        loop {
+            let r = {
+                let mut pager = self.db.pager.borrow_mut();
+                run.resume(p.program(), &mut pager, &mut host, false)
+            };
+            match r {
+                Ok(Some(_)) => {}
+                Ok(None) => break,
+                Err(e) => return Err(Error::Vm(e)),
+            }
+        }
+        let s = run.stats();
+        let fetches = self.db.page_fetches() - before;
+        let mut text = plan_text(lines, run.profile());
+        let n = |n: u64, w: &str| {
+            if n == 1 {
+                format!("1 {w}")
+            } else if w == "page fetch" {
+                format!("{n} page fetches")
+            } else {
+                format!("{n} {w}s")
+            }
+        };
+        let mut last = format!(
+            "run: {}, {}, {}",
+            n(s.rows, "row"),
+            n(s.steps, "instruction"),
+            n(fetches, "page fetch")
+        );
+        if s.hashed > 0 {
+            last.push_str(&format!(
+                ", {} pairs hashed in {} {}",
+                s.hashed,
+                s.hash_batches,
+                if s.hash_batches == 1 {
+                    "batch"
+                } else {
+                    "batches"
+                }
+            ));
+        }
+        text.push(last);
+        drop(inner);
+        let Body::Analyze(p, _) =
+            std::mem::replace(&mut self.body, Body::Lines(Vec::new(), None))
+        else {
+            unreachable!("checked above");
+        };
+        self.body = Body::Lines(text, Some(p));
+        Ok(())
     }
 
     /// Column `i` (from 0) of the current row; NULL past its end.

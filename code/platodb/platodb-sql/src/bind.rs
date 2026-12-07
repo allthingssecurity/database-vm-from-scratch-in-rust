@@ -25,7 +25,8 @@ pub enum TExpr {
     Const(Value, Type),
     /// Parameter `n`, from 0.
     Param(usize, Type),
-    /// Column `n` of the table.
+    /// Column `n` of the statement's tables: the first table's columns
+    /// are 0, 1, ..., the second's follow them (chapter 15), and so on.
     Column(usize, Type),
     /// `neg`, `not`, `length`: one operand.
     Unary(Op, Box<TExpr>, Type),
@@ -113,10 +114,35 @@ impl TExpr {
     }
 }
 
-/// The names a statement can see: its one table, called by its alias if
-/// it has one, otherwise by its name.
+/// The names a statement can see: its tables, each called by its alias
+/// if it has one, otherwise by its name, with the number of its first
+/// column (chapter 15: a join's columns are numbered across its tables).
 pub struct Scope<'t> {
-    pub table: Option<(&'t Table, String)>,
+    pub tables: Vec<(&'t Table, String, usize)>,
+}
+
+impl<'t> Scope<'t> {
+    pub fn none() -> Scope<'t> {
+        Scope { tables: Vec::new() }
+    }
+
+    /// One table, as chapters 13 and 14 had it.
+    pub fn one(t: &'t Table, called: String) -> Scope<'t> {
+        Scope {
+            tables: vec![(t, called, 0)],
+        }
+    }
+
+    /// The table a column number belongs to, and the column's number
+    /// in that table.
+    pub fn owner(&self, col: usize) -> Option<(usize, usize)> {
+        self.tables
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, (_, _, base))| col >= *base)
+            .map(|(i, (_, _, base))| (i, col - base))
+    }
 }
 
 pub struct Binder<'t> {
@@ -249,42 +275,63 @@ impl Binder<'_> {
         })
     }
 
-    /// Resolves a column name: its index in the table and its type.
+    /// Resolves a column name: its number and its type. A name in more
+    /// than one table must be qualified (42702, PostgreSQL's message).
     pub fn column(
         &self,
         qual: Option<&Ident>,
         c: &Ident,
     ) -> Result<(usize, Type), SqlError> {
-        let Some((t, called)) = &self.scope.table else {
+        if self.scope.tables.is_empty() {
             return Err(match qual {
                 Some(q) => missing_from(q),
                 None => no_column(None, c),
             });
-        };
-        if let Some(q) = qual
-            && q.name != *called
-        {
-            // PostgreSQL's two messages: the table's own name when an
-            // alias hides it, and a name that is nowhere.
-            return Err(if q.name == t.name {
-                err(
-                    "42P01",
-                    format!(
-                        "invalid reference to FROM-clause entry for \
-                         table \"{}\"",
-                        q.name
-                    ),
-                    q.pos,
-                )
-            } else {
-                missing_from(q)
-            });
         }
-        t.columns
-            .iter()
-            .position(|x| x.name == c.name)
-            .map(|i| (i, t.columns[i].ty))
-            .ok_or_else(|| no_column(qual, c))
+        let find = |t: &Table| t.columns.iter().position(|x| x.name == c.name);
+        if let Some(q) = qual {
+            let Some((t, _, base)) = self
+                .scope
+                .tables
+                .iter()
+                .find(|(_, called, _)| *called == q.name)
+            else {
+                // PostgreSQL's two messages: the table's own name when an
+                // alias hides it, and a name that is nowhere.
+                let hidden =
+                    self.scope.tables.iter().any(|(t, _, _)| t.name == q.name);
+                return Err(if hidden {
+                    err(
+                        "42P01",
+                        format!(
+                            "invalid reference to FROM-clause entry for \
+                             table \"{}\"",
+                            q.name
+                        ),
+                        q.pos,
+                    )
+                } else {
+                    missing_from(q)
+                });
+            };
+            return find(t)
+                .map(|i| (base + i, t.columns[i].ty))
+                .ok_or_else(|| no_column(qual, c));
+        }
+        let mut found = None;
+        for (t, _, base) in &self.scope.tables {
+            if let Some(i) = find(t) {
+                if found.is_some() {
+                    return Err(err(
+                        "42702",
+                        format!("column reference \"{}\" is ambiguous", c.name),
+                        c.pos,
+                    ));
+                }
+                found = Some((base + i, t.columns[i].ty));
+            }
+        }
+        found.ok_or_else(|| no_column(qual, c))
     }
 
     /// Binds `e` where a value of type `want` is expected, if anything
