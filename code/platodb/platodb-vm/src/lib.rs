@@ -13,6 +13,7 @@
 pub mod asm;
 pub mod disasm;
 mod eval;
+mod hash;
 pub mod host;
 pub mod input;
 pub mod interp;
@@ -25,10 +26,15 @@ pub mod verify;
 
 pub use asm::{AsmError, assemble};
 pub use disasm::disassemble;
+/// What a hash table may split into, and what a sorter or hash table
+/// counts for each pair beyond its bytes (chapter 15's planner reads
+/// both).
+pub use hash::MAX_BATCHES;
 pub use host::{Fixed, Host};
 pub use interp::{Run, Stats, VmError, run, run_unverified};
 pub use op::{Instr, Op};
 pub use program::{LoadError, Program, ResultCol};
+pub use sort::PAIR_COST;
 pub use verify::{Rejected, Verified, VerifiedProgram, verify};
 
 /// A program from a file's bytes: a `.pbc` if they start with the

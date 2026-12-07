@@ -12,6 +12,12 @@
 //! from the buffer pool (a page fetched three times counts three);
 //! `PLATODB_REFERENCE=1` runs every intrinsic as its reference program
 //! in core instructions (spec 9.1).
+//!
+//! Chapter 15: a run that hashed adds the pairs it put in hash tables,
+//! and, if they spilled, the batches and their pages.
+//! `PLATODB_DISABLE=hash,nested,index` keeps the planner from choosing
+//! those join methods (hash joins, nested loops that scan, nested loops
+//! that seek), unless nothing else can do the join: to compare plans.
 
 use crate::inspect::options;
 use crate::kv;
@@ -45,6 +51,22 @@ pub fn run(args: &[String]) -> Result<(), String> {
         std::env::var("PLATODB_REFERENCE").is_ok_and(|v| v == "1"),
     );
     let pages = std::env::var("PLATODB_PAGES").is_ok_and(|v| v == "1");
+    if let Ok(v) = std::env::var("PLATODB_DISABLE") {
+        let mut on = (true, true, true);
+        for m in v.split(',').map(str::trim).filter(|m| !m.is_empty()) {
+            match m {
+                "hash" => on.0 = false,
+                "nested" => on.1 = false,
+                "index" => on.2 = false,
+                _ => {
+                    return Err(format!(
+                        "PLATODB_DISABLE: {m}: not hash, nested or index"
+                    ));
+                }
+            }
+        }
+        db.set_join_methods(on.0, on.1, on.2);
+    }
     // Statements end at a `;` outside quotes; if the lexer cannot read
     // the text, it goes in whole, so the error is reported in place.
     let stmts: Vec<String> = match platodb_sql::split(&text) {
@@ -85,6 +107,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             kv::count(s.sort_runs, "run"),
                             kv::count(s.sort_pages_written, "page"),
                             kv::count(s.sort_pages_read, "page")
+                        ));
+                    }
+                    if s.hashed > 0 {
+                        line.push_str(&format!(
+                            ", {} hashed",
+                            kv::count(s.hashed, "pair")
+                        ));
+                    }
+                    if s.hash_batches > 1 {
+                        line.push_str(&format!(
+                            " in {} batches ({} written, {} read)",
+                            s.hash_batches,
+                            kv::count(s.hash_pages_written, "page"),
+                            kv::count(s.hash_pages_read, "page")
                         ));
                     }
                     println!("{line}");

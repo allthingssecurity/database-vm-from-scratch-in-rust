@@ -85,6 +85,6 @@ error 42883: operator does not exist: int ~~ text
 LINE 1: SELECT 1 LIKE 'a'
                  ^
 > SELECT body FROM notes WHERE id IN (SELECT id FROM notes)
-error 0A000: subqueries are not supported (chapter 15)
+error 0A000: subqueries are not supported in platodb
 LINE 1: SELECT body FROM notes WHERE id IN (SELECT id FROM notes)
                                             ^

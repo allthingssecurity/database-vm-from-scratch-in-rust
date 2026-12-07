@@ -27,9 +27,15 @@
 //! Chapter 14: a cursor may be a sorter (`sort.rs`), which lives in the
 //! run, not in a tree; the first intrinsic, `index_seek`; and `fail`,
 //! which raises a constraint's error.
+//!
+//! Chapter 15: a cursor may be a hash table (`hash.rs`), the build side
+//! of a hash join, with `next_batch` for one that spilled; and a run can
+//! count how often each instruction ran (a profile), which is how
+//! EXPLAIN ANALYZE learns the rows each step of a plan really made.
 
 use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
+use crate::hash::HashTable;
 use crate::host::{Host, splitmix64};
 use crate::op::{Instr, Op};
 use crate::program::{Mode, Program, Type};
@@ -66,6 +72,13 @@ pub struct Stats {
     pub sort_runs: u64,
     pub sort_pages_written: u64,
     pub sort_pages_read: u64,
+    /// Chapter 15: pairs put into hash tables, the most batches one of
+    /// them used (1 if it fit in memory), and the pages of its scratch
+    /// files written and read.
+    pub hashed: u64,
+    pub hash_batches: u64,
+    pub hash_pages_written: u64,
+    pub hash_pages_read: u64,
 }
 
 /// An error a program can see: a SQLSTATE where one fits, the message,
@@ -120,8 +133,9 @@ enum Cur<'t> {
     /// does not have yet: no keys at all.
     Empty,
     Open(Cursor<'t>),
-    /// A sorter: its pairs are in `Machine::sorters` (chapter 14).
-    Sort,
+    /// A sorter or a hash table: its pairs are in `Machine::temps`
+    /// (chapters 14 and 15).
+    Temp,
 }
 
 /// A cursor while the run waits between two rows: `Cur` without the
@@ -130,7 +144,13 @@ enum Slot {
     Closed,
     Empty,
     Parked(Parked),
-    Sort,
+    Temp,
+}
+
+/// What a sorter or hash table cursor holds (chapters 14 and 15).
+enum Temp {
+    Sort(Sorter),
+    Hash(HashTable),
 }
 
 /// Where a cursor's keyspace is, as the catalog said when the
@@ -160,8 +180,10 @@ pub struct Run {
     roots: Vec<Root>,
     /// Each cursor's state between two calls; empty while none is open.
     parked: Vec<Slot>,
-    /// Per cursor, the sorter it is, while open.
-    sorters: Vec<Option<Sorter>>,
+    /// Per cursor, the sorter or hash table it is, while open.
+    temps: Vec<Option<Temp>>,
+    /// Chapter 15: how many times each instruction ran, if asked.
+    profile: Option<Vec<u64>>,
     stats: Stats,
     now: Option<i64>,
     rng: Option<u64>,
@@ -183,7 +205,8 @@ struct Machine<'p, 'h> {
     /// Per cursor: its keyspace's tree, looked up at `begin`.
     roots: Vec<Root>,
     parked: Vec<Slot>,
-    sorters: Vec<Option<Sorter>>,
+    temps: Vec<Option<Temp>>,
+    profile: Option<Vec<u64>>,
     stats: Stats,
     trace: bool,
     host: &'h mut dyn Host,
@@ -283,7 +306,8 @@ impl Run {
             txn: None,
             roots: vec![Root::Missing; p.cursors.len()],
             parked: Vec::new(),
-            sorters: (0..p.cursors.len()).map(|_| None).collect(),
+            temps: (0..p.cursors.len()).map(|_| None).collect(),
+            profile: None,
             stats: Stats::default(),
             now: None,
             rng: None,
@@ -319,7 +343,7 @@ impl Run {
         if !matches!(result, Ok(Some(_))) {
             self.ended = true;
             self.parked.clear();
-            self.sorters.clear();
+            self.temps.clear();
         }
         result
     }
@@ -331,7 +355,7 @@ impl Run {
         let open = !self.ended && self.txn.is_some();
         self.ended = true;
         self.parked.clear();
-        self.sorters.clear();
+        self.temps.clear();
         if open && pager.txn() != Txn::None {
             pager.rollback().map_err(|e| VmError {
                 code: e.sqlstate(),
@@ -345,6 +369,16 @@ impl Run {
     /// The counts so far: final once the run has ended.
     pub fn stats(&self) -> Stats {
         self.stats
+    }
+
+    /// Chapter 15: count how often each instruction runs, from now on.
+    pub fn set_profile(&mut self, on: bool) {
+        self.profile = on.then(|| vec![0; self.shape.1]);
+    }
+
+    /// How often each instruction ran, if the run counts.
+    pub fn profile(&self) -> Option<&[u64]> {
+        self.profile.as_deref()
     }
 
     /// Whether the run is over (it halted, failed or was abandoned).
@@ -368,7 +402,8 @@ impl Run {
             txn: None,
             roots: Vec::new(),
             parked: Vec::new(),
-            sorters: Vec::new(),
+            temps: Vec::new(),
+            profile: None,
             stats: Stats::default(),
             now: None,
             rng: None,
@@ -398,7 +433,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             txn: r.txn,
             roots: r.roots,
             parked: r.parked,
-            sorters: r.sorters,
+            temps: r.temps,
+            profile: r.profile,
             stats: r.stats,
             trace,
             host,
@@ -418,7 +454,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             txn: self.txn,
             roots: self.roots,
             parked: self.parked,
-            sorters: self.sorters,
+            temps: self.temps,
+            profile: self.profile,
             stats: self.stats,
             now: self.now,
             rng: self.rng,
@@ -489,7 +526,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             // A sorter lives no longer than its transaction, like every
             // cursor (spec 2.3.1).
             if !matches!(stop, Stop::Row(..)) {
-                self.retire_sorters();
+                self.retire_temps();
             }
             let done = match stop {
                 Stop::Row(a, n) => {
@@ -522,7 +559,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             .map(|(i, s)| match (s, trees[i].as_ref()) {
                 (Slot::Parked(pk), Some(t)) => Cur::Open(Cursor::resume(t, pk)),
                 (Slot::Empty, _) => Cur::Empty,
-                (Slot::Sort, _) => Cur::Sort,
+                (Slot::Temp, _) => Cur::Temp,
                 _ => Cur::Closed,
             })
             .collect()
@@ -531,7 +568,7 @@ impl<'p, 'h> Machine<'p, 'h> {
     fn begin(&mut self, pager: &Pager, mode: Mode) -> Result<(), StoreError> {
         let uses_kv = self.p.cursors.iter().any(|c| c.keyspace == KV);
         match mode {
-            Mode::Read | Mode::Sort => pager.begin()?,
+            Mode::Read | Mode::Sort | Mode::Hash => pager.begin()?,
             Mode::Write => {
                 pager.begin_write()?;
                 // Chapter 5's tree is made by the first write transaction
@@ -546,7 +583,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         // another connection made or dropped before it began is seen,
         // one made after it is not (spec 5.1).
         for (i, c) in self.p.cursors.iter().enumerate() {
-            if c.mode == Mode::Sort {
+            if c.mode.is_temp() {
                 continue;
             }
             self.roots[i] = match catalog::lookup(pager, &c.keyspace)? {
@@ -589,6 +626,9 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             self.pc += 1;
             self.stats.steps += 1;
+            if let Some(p) = &mut self.profile {
+                p[at] += 1;
+            }
             let r = self.step(ins, trees, cur);
             if self.trace {
                 self.trace_line(at, &ins);
@@ -612,10 +652,10 @@ impl<'p, 'h> Machine<'p, 'h> {
         let [a, b, c] = ins.a.map(|x| x as usize);
         // The tree of the cursor operand, for the cursor instructions.
         let tree = |n: usize| trees.get(n).and_then(Option::as_ref);
-        if let Some(c) = sorter_misuse(self.p, &ins)
+        if let Some(c) = temp_misuse(self.p, &ins)
             && self.rule()
         {
-            return Err(not_for_sorter(&ins, c));
+            return Err(not_for_temp(self.p, &ins, c));
         }
         match ins.op {
             Op::Nop => {}
@@ -703,14 +743,19 @@ impl<'p, 'h> Machine<'p, 'h> {
                 // The type of stored data: no verifier can know it.
                 self.set_data(a, v)?;
             }
-            Op::Open if self.p.cursors[a].mode == Mode::Sort => {
+            Op::Open if self.p.cursors[a].mode.is_temp() => {
                 if self.rule() && self.txn.is_none() {
                     return Err(no_txn());
                 }
                 self.retire(a);
+                // One budget for both (spec 13.2.4): PostgreSQL's
+                // work_mem also bounds its sorts and its hash tables.
                 let budget = self.host.sort_memory();
-                self.sorters[a] = Some(Sorter::new(budget));
-                cur[a] = Cur::Sort;
+                self.temps[a] = Some(match self.p.cursors[a].mode {
+                    Mode::Hash => Temp::Hash(HashTable::new(budget)),
+                    _ => Temp::Sort(Sorter::new(budget)),
+                });
+                cur[a] = Cur::Temp;
             }
             Op::Open => {
                 if self.rule() {
@@ -747,36 +792,79 @@ impl<'p, 'h> Machine<'p, 'h> {
                 self.retire(a);
                 cur[a] = Cur::Closed;
             }
-            Op::First if matches!(cur[a], Cur::Sort) => {
-                let s = self.sorters[a].as_mut().expect("an open sorter");
+            Op::First if matches!(cur[a], Cur::Temp) => {
+                let Some(Temp::Sort(s)) = self.temps[a].as_mut() else {
+                    unreachable!("first on a hash table is refused above");
+                };
                 if !s.first(self.host)? {
                     self.pc = b;
                 }
             }
-            Op::Next if matches!(cur[a], Cur::Sort) => {
-                let s = self.sorters[a].as_mut().expect("an open sorter");
-                if self.checked && s.current().is_none() {
-                    return Err(not_on_key(a));
-                }
-                if s.next()? {
+            Op::Next if matches!(cur[a], Cur::Temp) => {
+                let on = match self.temps[a].as_mut() {
+                    Some(Temp::Sort(s)) => {
+                        if self.checked && s.current().is_none() {
+                            return Err(not_on_key(a));
+                        }
+                        s.next()?
+                    }
+                    Some(Temp::Hash(h)) => {
+                        if self.checked && h.current().is_none() {
+                            return Err(not_on_key(a));
+                        }
+                        h.next()
+                    }
+                    None => unreachable!("an open temp cursor"),
+                };
+                if on {
                     self.pc = b;
                 }
             }
-            Op::Key | Op::Value if matches!(cur[b], Cur::Sort) => {
-                let s = self.sorters[b].as_ref().expect("an open sorter");
-                let Some((k, v)) = s.current() else {
+            Op::Key | Op::Value if matches!(cur[b], Cur::Temp) => {
+                let pair = match self.temps[b].as_ref() {
+                    Some(Temp::Sort(s)) => s.current(),
+                    Some(Temp::Hash(h)) => h.current(),
+                    None => unreachable!("an open temp cursor"),
+                };
+                let Some((k, v)) = pair else {
                     return Err(not_on_key(b));
                 };
                 let x = if ins.op == Op::Key { k } else { v };
                 self.set(a, Value::Bytes(x.to_vec()))?;
             }
-            Op::Put if matches!(cur[a], Cur::Sort) => {
+            Op::Put if matches!(cur[a], Cur::Temp) => {
                 self.bytes(b, "a key")?;
                 self.bytes(c, "a row")?;
                 let (k, v) = (self.get_bytes(b).to_vec(), self.get_bytes(c));
                 let v = v.to_vec();
-                let s = self.sorters[a].as_mut().expect("an open sorter");
-                s.put(&k, &v, self.host)?;
+                match self.temps[a].as_mut() {
+                    Some(Temp::Sort(s)) => s.put(&k, &v, self.host)?,
+                    Some(Temp::Hash(h)) => h.put(&k, &v, self.host)?,
+                    None => unreachable!("an open temp cursor"),
+                }
+            }
+            // Chapter 15: the probe of a hash join, and its next batch.
+            Op::SeekEq if matches!(cur[a], Cur::Temp) => {
+                self.bytes(b, "a key")?;
+                let k = self.get_bytes(b).to_vec();
+                let Some(Temp::Hash(h)) = self.temps[a].as_mut() else {
+                    unreachable!("seek_eq on a sorter is refused above");
+                };
+                if !h.seek(&k)? {
+                    self.pc = c;
+                }
+            }
+            Op::NextBatch => {
+                let on = match (self.cursor(open(cur, a))?, &mut self.temps[a])
+                {
+                    (Cur::Temp, Some(Temp::Hash(h))) => {
+                        h.next_batch(self.host)?
+                    }
+                    _ => unreachable!("next_batch on a hash table only"),
+                };
+                if on {
+                    self.pc = b;
+                }
             }
             // Spec 9.2 (chapter 14): the first intrinsic. Its reference
             // program is `value`, `column`, `jump_if_null`, `seek_eq`
@@ -984,19 +1072,29 @@ impl<'p, 'h> Machine<'p, 'h> {
         Ok(())
     }
 
-    /// Closes sorter `c`, if it is one, adding what it did to the stats;
-    /// its scratch files go with it.
+    /// Closes sorter or hash table `c`, if it is one, adding what it
+    /// did to the stats; its scratch files go with it.
     fn retire(&mut self, c: usize) {
-        if let Some(s) = self.sorters.get_mut(c).and_then(Option::take) {
-            self.stats.sorted += s.stats.pairs;
-            self.stats.sort_runs += s.stats.runs;
-            self.stats.sort_pages_written += s.stats.pages_written;
-            self.stats.sort_pages_read += s.stats.pages_read;
+        match self.temps.get_mut(c).and_then(Option::take) {
+            Some(Temp::Sort(s)) => {
+                self.stats.sorted += s.stats.pairs;
+                self.stats.sort_runs += s.stats.runs;
+                self.stats.sort_pages_written += s.stats.pages_written;
+                self.stats.sort_pages_read += s.stats.pages_read;
+            }
+            Some(Temp::Hash(h)) => {
+                self.stats.hashed += h.stats.pairs;
+                self.stats.hash_batches =
+                    self.stats.hash_batches.max(h.stats.batches);
+                self.stats.hash_pages_written += h.stats.pages_written;
+                self.stats.hash_pages_read += h.stats.pages_read;
+            }
+            None => {}
         }
     }
 
-    fn retire_sorters(&mut self) {
-        for c in 0..self.sorters.len() {
+    fn retire_temps(&mut self) {
+        for c in 0..self.temps.len() {
             self.retire(c);
         }
     }
@@ -1096,7 +1194,7 @@ fn park(c: Cur<'_>) -> Slot {
     match c {
         Cur::Closed => Slot::Closed,
         Cur::Empty => Slot::Empty,
-        Cur::Sort => Slot::Sort,
+        Cur::Temp => Slot::Temp,
         Cur::Open(cs) => Slot::Parked(cs.park()),
     }
 }
@@ -1126,38 +1224,52 @@ pub(crate) fn fail_code(code: &str) -> Option<&'static str> {
     FAIL_CODES.iter().find(|c| **c == code).copied()
 }
 
-/// The sorter an instruction uses in a way a sorter does not allow
-/// (spec 2.3.1): a sorter is filled with `put` and read with `first`,
-/// `next`, `key` and `value`, and nothing else.
-pub(crate) fn sorter_misuse(p: &Program, ins: &Instr) -> Option<usize> {
-    let sorter = |c: u32| {
-        p.cursors
-            .get(c as usize)
-            .is_some_and(|d| d.mode == Mode::Sort)
-    };
+/// The sorter or hash table an instruction uses in a way it does not
+/// allow (spec 2.3.1, 2.3.2), or the table cursor given to `next_batch`.
+/// A sorter is filled with `put` and read with `first`, `next`, `key`
+/// and `value`; a hash table is filled with `put` and read with
+/// `seek_eq`, `next`, `key`, `value` and `next_batch`.
+pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
+    let mode = |c: u32| p.cursors.get(c as usize).map(|d| d.mode);
+    let temp = |c: u32| mode(c).is_some_and(Mode::is_temp);
     let [a, b, _] = ins.a;
     match ins.op {
         Op::Last
         | Op::Prev
         | Op::SeekGe
         | Op::SeekLe
-        | Op::SeekEq
         | Op::Insert
         | Op::Delete
-            if sorter(a) =>
+            if temp(a) =>
         {
             Some(a as usize)
         }
-        Op::IndexSeek if sorter(a) => Some(a as usize),
-        Op::IndexSeek if sorter(b) => Some(b as usize),
+        Op::SeekEq if mode(a) == Some(Mode::Sort) => Some(a as usize),
+        Op::First if mode(a) == Some(Mode::Hash) => Some(a as usize),
+        Op::NextBatch if mode(a) != Some(Mode::Hash) => Some(a as usize),
+        Op::IndexSeek if temp(a) => Some(a as usize),
+        Op::IndexSeek if temp(b) => Some(b as usize),
         _ => None,
     }
 }
 
-pub(crate) fn not_for_sorter(ins: &Instr, c: usize) -> Fault {
+pub(crate) fn not_for_temp(p: &Program, ins: &Instr, c: usize) -> Fault {
+    let what = match p.cursors.get(c).map(|d| d.mode) {
+        Some(Mode::Sort) => "a sorter",
+        Some(Mode::Hash) => "a hash table",
+        _ => {
+            return fault(
+                "42809",
+                format!(
+                    "c{c} is not a hash table, and {} is a hash table's",
+                    ins.op.name()
+                ),
+            );
+        }
+    };
     fault(
         "42809",
-        format!("c{c} is a sorter, and {} is not a sorter's", ins.op.name()),
+        format!("c{c} is {what}, and {} is not {what}'s", ins.op.name()),
     )
 }
 

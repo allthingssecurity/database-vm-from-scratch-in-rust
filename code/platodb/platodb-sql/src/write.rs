@@ -191,14 +191,15 @@ fn targets(
 pub fn insert(
     i: &ast::Insert,
     cat: &mut Catalog<'_>,
+    opts: &crate::plan::Options,
 ) -> Result<Program, SqlError> {
     let s = schema(&i.table, cat)?;
     if let Some(q) = &i.query {
-        return insert_select(i, q, s, cat);
+        return insert_select(i, q, s, cat, opts);
     }
     let t = &s.table;
     let target = targets(i, t, i.rows[0].len())?;
-    let mut b = Binder::new(Scope { table: None });
+    let mut b = Binder::new(Scope::none());
     let mut rows: Vec<Vec<TExpr>> = Vec::new();
     for r in &i.rows {
         if r.len() != i.rows[0].len() {
@@ -301,6 +302,7 @@ fn insert_select(
     q: &ast::Select,
     s: Schema,
     cat: &mut Catalog<'_>,
+    opts: &crate::plan::Options,
 ) -> Result<Program, SqlError> {
     let bound = query::bind(q, cat, Vec::new())?;
     let t = &s.table;
@@ -335,6 +337,7 @@ fn insert_select(
         })
         .collect::<Result<_, _>>()?;
     let mut g = Gen::new(format!("insert.{}", t.name));
+    g.opts = *opts;
     g.params = g.regs(&params, true);
     let key_types: Vec<Type> = t.key.iter().map(|&k| t.columns[k].ty).collect();
     let vals = t.value_columns();
@@ -345,10 +348,7 @@ fn insert_select(
     let tc = g.cursor(&t.name, Mode::Write);
     let all: Vec<usize> = (0..s.indexes.len()).collect();
     let ics = index_cursors(&mut g, &s, &all, None);
-    let same = bound
-        .schema
-        .as_ref()
-        .is_some_and(|x| x.table.name == t.name);
+    let same = bound.tables.iter().any(|x| x.0.table.name == t.name);
     let at = |col: usize| match t.place(col) {
         Place::Key(n) => k0 + n,
         Place::Value(n) => v0 + n,
@@ -438,15 +438,13 @@ pub fn delete(
 ) -> Result<Program, SqlError> {
     let s = schema(&d.table, cat)?;
     let t = &s.table;
-    let mut b = Binder::new(Scope {
-        table: Some((t, t.name.clone())),
-    });
+    let mut b = Binder::new(Scope::one(t, t.name.clone()));
     let filter = bind_filter(&mut b, &d.filter)?;
     let params = param_types(&b)?;
     let mut g = Gen::new(format!("delete.{}", t.name));
     g.params = g.regs(&params, true);
     let every: Vec<usize> = (0..t.columns.len()).collect();
-    let (access, rest) = query::choose(&s, filter, &every);
+    let (access, rest, line) = planned(&s, filter, &every);
     // The columns the tests read, then those the index entries need.
     let mut first = Vec::new();
     for e in &rest {
@@ -467,17 +465,15 @@ pub fn delete(
     g.hoist = true;
     hoist_all(&mut g, &access, &rest, &[]);
     let (tc, ic) = query::cursors(&mut g, &s, &access, Mode::Write);
-    let scan_ix = match &access {
-        Access::Prefix(Some(i), _) => Some((*i, ic.expect("an index cursor"))),
-        _ => None,
-    };
+    let scan_ix = access.index().map(|i| (i, ic.expect("an index cursor")));
     let all: Vec<usize> = (0..s.indexes.len()).collect();
     let ics = index_cursors(&mut g, &s, &all, scan_ix);
     g.op(Op::Begin, [WRITE, 0, 0]);
     open_all(&mut g, tc, &ics, ic);
-    let mut sc = query::start(&mut g, &s, &access, tc, ic, &used);
+    let mut sc = query::start(&mut g, &s, &access, tc, ic, &used, 0);
     query::load(&mut g, &s, &mut sc, &first);
     query::tests(&mut g, &mut sc, &rest);
+    query::set_plan(vec![line(g.here())]);
     query::load(&mut g, &s, &mut sc, &used);
     let tk = row_key(&mut g, &s, &mut sc);
     let home = g.home.clone();
@@ -492,12 +488,38 @@ pub fn delete(
     Ok(g.finish())
 }
 
-fn hoist_all(g: &mut Gen, access: &Access, rest: &[TExpr], more: &[&TExpr]) {
-    let parts: &[TExpr] = match access {
-        Access::Seek(p) | Access::Prefix(_, p) => p,
-        Access::Full => &[],
+/// The planner's access for an UPDATE or DELETE, the tests it leaves,
+/// and its line of EXPLAIN QUERY PLAN, given where its rows come out.
+fn planned(
+    s: &Schema,
+    filter: Vec<TExpr>,
+    every: &[usize],
+) -> (Access, Vec<TExpr>, impl Fn(u32) -> crate::PlanLine + use<>) {
+    let step = crate::plan::single(s, filter, every);
+    let crate::plan::How::Scan(access) = step.how else {
+        unreachable!("one table has no join");
     };
-    for e in parts.iter().chain(rest) {
+    let names = query::column_names(&[(s, &s.table.name, 0)]);
+    let mut text = query::describe(s, &s.table.name, 0, &access, &names, every);
+    if !step.tests.is_empty() {
+        let t: Vec<String> = step
+            .tests
+            .iter()
+            .map(|e| crate::plan::text(e, &names))
+            .collect();
+        text = format!("{text}, filter {}", t.join(" AND "));
+    }
+    let est = query::est(step.rows, step.cost);
+    let line = move |pc: u32| crate::PlanLine {
+        text: text.clone(),
+        est: est.clone(),
+        pc: Some(pc),
+    };
+    (access, step.tests, line)
+}
+
+fn hoist_all(g: &mut Gen, access: &Access, rest: &[TExpr], more: &[&TExpr]) {
+    for e in access.exprs().into_iter().chain(rest) {
         g.hoist(e);
     }
     for e in more {
@@ -522,9 +544,7 @@ pub fn update(
 ) -> Result<Program, SqlError> {
     let s = schema(&u.table, cat)?;
     let t = &s.table;
-    let mut b = Binder::new(Scope {
-        table: Some((t, t.name.clone())),
-    });
+    let mut b = Binder::new(Scope::one(t, t.name.clone()));
     b.aggs = Err("UPDATE");
     let mut set: Vec<(usize, TExpr)> = Vec::new();
     for (c, e) in &u.set {
@@ -567,13 +587,12 @@ pub fn update(
         })
         .collect();
     let every: Vec<usize> = (0..t.columns.len()).collect();
-    let (access, rest) = query::choose(&s, filter, &every);
+    let (access, rest, line) = planned(&s, filter, &every);
     // The Halloween problem: if the walk is in an order the update
     // changes (the table's key, or an index it rewrites), a row could
     // move ahead of the scan and be met again. Then the keys of the rows
     // to change are collected first, in a sorter, and changed after.
-    let walks_affected =
-        matches!(&access, Access::Prefix(Some(i), _) if affected.contains(i));
+    let walks_affected = access.index().is_some_and(|i| affected.contains(&i));
     let two_phase = moves_key || walks_affected;
     let mut first = Vec::new();
     for e in &rest {
@@ -586,23 +605,18 @@ pub fn update(
     hoist_all(&mut g, &access, &rest, &set_exprs);
     let scan_mode = if two_phase { Mode::Read } else { Mode::Write };
     let tc = g.cursor(&t.name, Mode::Write);
-    let ic = match &access {
-        Access::Prefix(Some(i), _) => {
-            let m = if affected.contains(i) {
-                Mode::Write
-            } else {
-                scan_mode
-            };
-            let m = if two_phase { Mode::Read } else { m };
-            Some(g.cursor(&s.indexes[*i].name, m))
-        }
-        _ => None,
-    };
-    let scan_ix = match (&access, ic) {
-        (Access::Prefix(Some(i), _), Some(c))
-            if !two_phase && affected.contains(i) =>
-        {
-            Some((*i, c))
+    let ic = access.index().map(|i| {
+        let m = if affected.contains(&i) {
+            Mode::Write
+        } else {
+            scan_mode
+        };
+        let m = if two_phase { Mode::Read } else { m };
+        g.cursor(&s.indexes[i].name, m)
+    });
+    let scan_ix = match (access.index(), ic) {
+        (Some(i), Some(c)) if !two_phase && affected.contains(&i) => {
+            Some((i, c))
         }
         _ => None,
     };
@@ -624,9 +638,10 @@ pub fn update(
         Place::Key(n) => k0 + n,
         Place::Value(n) => v0 + n,
     };
-    let mut sc = query::start(&mut g, &s, &access, tc, ic, &used);
+    let mut sc = query::start(&mut g, &s, &access, tc, ic, &used, 0);
     query::load(&mut g, &s, &mut sc, &first);
     query::tests(&mut g, &mut sc, &rest);
+    query::set_plan(vec![line(g.here())]);
     let body = |g: &mut Gen, tk: u32| {
         let old = g.home.clone();
         for (c, e) in &set {
@@ -692,6 +707,7 @@ pub fn update(
                 .collect();
             let mut sc2 = Scan {
                 tc,
+                base: 0,
                 step: None,
                 top: 0,
                 to_next: Vec::new(),

@@ -15,6 +15,10 @@
 //! Chapter 14: indexes (`index`), CREATE INDEX and DROP (host
 //! operations too), UPDATE and DELETE (`write`), and the query stages
 //! after the scan: GROUP BY, ORDER BY, LIMIT (`query`).
+//!
+//! Chapter 15: joins, ANALYZE and its statistics (`stats`), and the
+//! planner that chooses access paths, join order and join methods by
+//! estimated cost (`plan`).
 #![forbid(unsafe_code)]
 
 pub mod ast;
@@ -23,7 +27,9 @@ pub mod codegen;
 pub mod index;
 pub mod lexer;
 pub mod parser;
+pub mod plan;
 pub mod query;
+pub mod stats;
 pub mod table;
 pub mod write;
 
@@ -87,9 +93,10 @@ pub enum Lookup {
     Missing,
     /// A keyspace with no table definition (made by the kv front end).
     Keyspace,
-    /// A table: its definition, the `CREATE TABLE` text, and the
-    /// definitions of its indexes (chapter 14).
-    Table(String, Vec<String>),
+    /// A table: its definition, the `CREATE TABLE` text, the
+    /// definitions of its indexes (chapter 14), and its rows of
+    /// `platodb_stat` (chapter 15), empty if it was never analyzed.
+    Table(String, Vec<String>, Vec<Vec<platodb_format::Value>>),
     /// An index (chapter 14): the name of its table.
     Index(String),
 }
@@ -123,18 +130,69 @@ pub enum Compiled {
     /// Keyspaces to drop, in one transaction: a table and its indexes,
     /// or one index. The text says what was dropped.
     Drop(Vec<String>, String),
+    /// Chapter 15: ANALYZE these tables (a host operation).
+    Analyze(Vec<String>),
+    /// EXPLAIN QUERY PLAN (false) or EXPLAIN ANALYZE (true): the program
+    /// and the plan's lines.
+    Plan(Program, Vec<PlanLine>, bool),
+}
+
+/// One line of EXPLAIN QUERY PLAN: what a step does, its estimates, and
+/// the instruction that runs once per row the step hands on, whose
+/// count EXPLAIN ANALYZE prints beside the estimate.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlanLine {
+    pub text: String,
+    pub est: String,
+    pub pc: Option<u32>,
 }
 
 pub type Catalog<'a> = dyn FnMut(&str) -> Result<Lookup, SqlError> + 'a;
 
 /// Compiles one statement.
 pub fn compile(sql: &str, cat: &mut Catalog<'_>) -> Result<Compiled, SqlError> {
-    statement(&parse(sql)?, cat)
+    compile_with(sql, cat, &plan::Options::default())
 }
 
-fn statement(s: &Stmt, cat: &mut Catalog<'_>) -> Result<Compiled, SqlError> {
+/// Compiles one statement with the planner's options of the host
+/// (chapter 15): its query memory and the join methods it may use.
+pub fn compile_with(
+    sql: &str,
+    cat: &mut Catalog<'_>,
+    opts: &plan::Options,
+) -> Result<Compiled, SqlError> {
+    statement(&parse(sql)?, cat, opts)
+}
+
+fn statement(
+    s: &Stmt,
+    cat: &mut Catalog<'_>,
+    opts: &plan::Options,
+) -> Result<Compiled, SqlError> {
     match s {
-        Stmt::Explain(s) => Ok(Compiled::Explain(Box::new(statement(s, cat)?))),
+        Stmt::Explain(s) => {
+            Ok(Compiled::Explain(Box::new(statement(s, cat, opts)?)))
+        }
+        Stmt::ExplainPlan(s, analyze) => {
+            PLAN.with(|l| l.borrow_mut().clear());
+            match statement(s, cat, opts)? {
+                Compiled::Program(p) => {
+                    let lines = PLAN.with(|l| l.take());
+                    Ok(Compiled::Plan(p, lines, *analyze))
+                }
+                other => Ok(Compiled::Explain(Box::new(other))),
+            }
+        }
+        Stmt::Analyze(t) => {
+            let names = match t {
+                Some(t) => {
+                    schema(t, cat)?;
+                    vec![t.name.clone()]
+                }
+                None => Vec::new(),
+            };
+            Ok(Compiled::Analyze(names))
+        }
         Stmt::CreateTable(c) => {
             let t = Table::new(c)?;
             // SQLite reports an existing table when the statement is
@@ -153,8 +211,8 @@ fn statement(s: &Stmt, cat: &mut Catalog<'_>) -> Result<Compiled, SqlError> {
                 definition: t.definition(),
             }))
         }
-        Stmt::Insert(i) => write::insert(i, cat).map(Compiled::Program),
-        Stmt::Select(s) => select(s, cat).map(Compiled::Program),
+        Stmt::Insert(i) => write::insert(i, cat, opts).map(Compiled::Program),
+        Stmt::Select(s) => select(s, cat, opts).map(Compiled::Program),
         Stmt::Update(u) => write::update(u, cat).map(Compiled::Program),
         Stmt::Delete(d) => write::delete(d, cat).map(Compiled::Program),
         Stmt::CreateIndex(c) => {
@@ -175,7 +233,7 @@ fn statement(s: &Stmt, cat: &mut Catalog<'_>) -> Result<Compiled, SqlError> {
             }))
         }
         Stmt::Drop(name, index) => match (cat(&name.name)?, index) {
-            (Lookup::Table(_, ixs), false) => {
+            (Lookup::Table(_, ixs, _), false) => {
                 let mut names = vec![name.name.clone()];
                 for d in ixs {
                     if let Ok(Stmt::CreateIndex(c)) = parse(&d) {
@@ -217,13 +275,18 @@ pub fn schema(
     cat: &mut Catalog<'_>,
 ) -> Result<Schema, SqlError> {
     match cat(&name.name)? {
-        Lookup::Table(def, ixs) => {
+        Lookup::Table(def, ixs, st) => {
             let table = Table::parse(&def)?;
             let indexes = ixs
                 .iter()
                 .map(|d| Index::parse(d, &table))
                 .collect::<Result<_, _>>()?;
-            Ok(Schema { table, indexes })
+            let stats = stats::read(&table, &st);
+            Ok(Schema {
+                table,
+                indexes,
+                stats,
+            })
         }
         Lookup::Index(_) => Err(SqlError::new(
             "42809",
@@ -280,7 +343,18 @@ pub(crate) fn conjuncts(e: TExpr, out: &mut Vec<TExpr>) {
     }
 }
 
-fn select(s: &ast::Select, cat: &mut Catalog<'_>) -> Result<Program, SqlError> {
+thread_local! {
+    /// The plan lines of the statement being compiled: `generate` and
+    /// the writes leave them here for EXPLAIN QUERY PLAN.
+    pub(crate) static PLAN: std::cell::RefCell<Vec<PlanLine>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn select(
+    s: &ast::Select,
+    cat: &mut Catalog<'_>,
+    opts: &plan::Options,
+) -> Result<Program, SqlError> {
     let q = query::bind(s, cat, Vec::new())?;
     let params: Vec<Type> = q
         .params
@@ -288,11 +362,17 @@ fn select(s: &ast::Select, cat: &mut Catalog<'_>) -> Result<Program, SqlError> {
         .enumerate()
         .map(|(i, t)| t.ok_or_else(|| undetermined(i as u32 + 1, ast::Pos(0))))
         .collect::<Result<_, _>>()?;
-    let name = match &q.schema {
-        Some(s) => format!("select.{}", s.table.name),
-        None => "select".to_string(),
+    // A join's program is named after its tables, in FROM's order.
+    let name = match q.tables.is_empty() {
+        false => {
+            let ts: Vec<&str> =
+                q.tables.iter().map(|t| t.0.table.name.as_str()).collect();
+            format!("select.{}", ts.join("."))
+        }
+        true => "select".to_string(),
     };
     let mut g = Gen::new(name);
+    g.opts = *opts;
     g.params = g.regs(&params, true);
     for (n, e) in &q.items {
         g.result(n, e.ty());

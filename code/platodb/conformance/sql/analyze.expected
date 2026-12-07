@@ -1,0 +1,73 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text NOT NULL, city text)
+created table users (int) -> (text, text)
+> INSERT INTO users VALUES (1, 'Ada', 'Pune'), (2, 'Grace', 'Lisbon'), (3, 'Alan', 'Pune'), (4, 'Edsger', 'Austin'), (5, 'Barbara', NULL), (6, 'Kay', 'Pune'), (7, 'Ken', 'Pune'), (8, 'Fran', 'Cork')
+0 rows, 8 changes
+> CREATE INDEX users_city ON users (city)
+created index users_city on users, 8 entries
+> EXPLAIN QUERY PLAN SELECT name FROM users WHERE city = 'Pune'
+1 search users by index users_city (city = 'Pune') (est 5 rows, cost 39)
+> EXPLAIN QUERY PLAN SELECT name FROM users WHERE id > 2 AND id <= 6
+1 range of users by its key (id > 2, id <= 6), filter id > 2 (est 5 rows, cost 19)
+> EXPLAIN ANALYZE SELECT name FROM users WHERE id > 2 AND id <= 6
+1 range of users by its key (id > 2, id <= 6), filter id > 2 (est 5 rows, cost 19; actual 4 rows)
+run: 4 rows, 63 instructions, 19 page fetches
+> EXPLAIN ANALYZE SELECT name FROM users WHERE city < 'D'
+1 range of users by index users_city (city < 'D') (est 333 rows, cost 2337; actual 2 rows)
+run: 2 rows, 36 instructions, 23 page fetches
+> EXPLAIN ANALYZE
+; ANALYZE is a host operation, not a program:
+; read every row of every table, write its statistics to platodb_stat
+> ANALYZE users
+analyzed users (8 rows)
+> SELECT * FROM platodb_stat
+columns: tbl text, col text, rows int, nulls int, distinct_values int, width int, common_values text, common_counts text, histogram text
+('users', 'city', 8, 1, 4, 7, '''Pune''', '4', '''Austin'', ''Cork'', ''Lisbon''')
+('users', 'id', 8, 0, 8, 2, '', '', '1, 2, 3, 4, 5, 6, 7, 8')
+('users', 'name', 8, 0, 8, 7, '', '', '''Ada'', ''Alan'', ''Barbara'', ''Edsger'', ''Fran'', ''Grace'', ''Kay'', ''Ken''')
+3 rows, 0 changes
+> EXPLAIN ANALYZE SELECT name FROM users WHERE city = 'Pune'
+1 scan users, filter city = 'Pune' (est 4 rows, cost 24; actual 4 rows)
+run: 4 rows, 53 instructions, 27 page fetches
+> EXPLAIN ANALYZE SELECT name FROM users WHERE city = 'Cork'
+1 search users by index users_city (city = 'Cork') (est 1 row, cost 9; actual 1 row)
+run: 1 row, 18 instructions, 14 page fetches
+> EXPLAIN ANALYZE SELECT name FROM users WHERE city IS NULL
+1 scan users, filter city IS NULL (est 1 row, cost 24; actual 1 row)
+run: 1 row, 54 instructions, 27 page fetches
+> EXPLAIN ANALYZE SELECT name FROM users WHERE id > 2 AND id <= 6
+1 range of users by its key (id > 2, id <= 6), filter id > 2 (est 5 rows, cost 17; actual 4 rows)
+run: 4 rows, 63 instructions, 19 page fetches
+> INSERT INTO users VALUES (9, 'Lin', 'Cork'), (10, 'Mo', 'Cork')
+0 rows, 4 changes
+> EXPLAIN ANALYZE SELECT name FROM users WHERE city = 'Cork'
+1 search users by index users_city (city = 'Cork') (est 1 row, cost 9; actual 3 rows)
+run: 3 rows, 34 instructions, 28 page fetches
+> ANALYZE
+analyzed users (10 rows)
+> SELECT tbl, col, rows, distinct_values, common_values, common_counts FROM platodb_stat WHERE col = 'city'
+columns: tbl text, col text, rows int, distinct_values int, common_values text, common_counts text
+('users', 'city', 10, 4, '''Pune'', ''Cork''', '4, 3')
+1 row, 0 changes
+> EXPLAIN ANALYZE SELECT name FROM users WHERE city = 'Cork'
+1 search users by index users_city (city = 'Cork') (est 3 rows, cost 21; actual 3 rows)
+run: 3 rows, 34 instructions, 28 page fetches
+> ANALYZE nobody
+error 42P01: table "nobody" does not exist
+LINE 1: ANALYZE nobody
+                ^
+> ANALYZE users_city
+error 42809: "users_city" is an index, not a table
+LINE 1: ANALYZE users_city
+                ^
+> EXPLAIN QUERY PLAN UPDATE users SET name = 'x' WHERE id >= 9
+range of users by its key (id >= 9) (est 1 row, cost 6)
+> EXPLAIN QUERY PLAN DELETE FROM users WHERE city = 'Cork'
+search users by index users_city (city = 'Cork') (est 3 rows, cost 21)
+> EXPLAIN QUERY PLAN INSERT INTO users VALUES (11, 'Ola', 'Oslo')
+no query: nothing to plan
+> EXPLAIN QUERY PLAN SELECT 1 + 1
+no table: one row
+> EXPLAIN QUERY PLAN CREATE TABLE t (a int PRIMARY KEY)
+; CREATE TABLE is a host operation, not a program:
+; create keyspace t (int) -> ()
+; definition: CREATE TABLE t (a int, PRIMARY KEY (a))

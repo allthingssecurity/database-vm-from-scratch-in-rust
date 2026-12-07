@@ -139,7 +139,12 @@ pub fn run(src: &str) -> Result<Tally, String> {
                 match exec(&db, &sql) {
                     Err(code) => t.fail(code, &sql),
                     Ok(rows) => {
-                        let got = answer(&rows, types, sort, threshold);
+                        // An answer stored as a hash is compared as one,
+                        // whatever the threshold (as sqllogictest's own
+                        // runner does: select5.test sets none).
+                        let hashed = want.len() == 1
+                            && want[0].contains(" values hashing to ");
+                        let got = answer(&rows, types, sort, threshold, hashed);
                         if got
                             .iter()
                             .map(String::as_str)
@@ -213,6 +218,7 @@ fn answer(
     types: &str,
     sort: &str,
     threshold: usize,
+    hashed: bool,
 ) -> Vec<String> {
     let ty = types.as_bytes();
     let mut rows: Vec<Vec<String>> = rows
@@ -231,7 +237,7 @@ fn answer(
     if sort == "valuesort" {
         values.sort();
     }
-    if threshold > 0 && values.len() > threshold {
+    if hashed || (threshold > 0 && values.len() > threshold) {
         let mut all = Vec::new();
         for v in &values {
             all.extend_from_slice(v.as_bytes());

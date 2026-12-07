@@ -6,6 +6,7 @@
 
 use crate::SqlError;
 use crate::ast::{ColumnDef, CreateTable, Ident, Pos, Stmt, TypeName};
+use platodb_format::{Value, key, row};
 use platodb_vm::program::Type;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,5 +225,31 @@ impl Table {
             .map(|&k| self.columns[k].ty.name())
             .collect();
         t.join(" ")
+    }
+
+    /// A stored row's columns in table order, from its key and value
+    /// (chapter 15: what ANALYZE reads).
+    pub fn decode(&self, k: &[u8], v: &[u8]) -> Result<Vec<Value>, String> {
+        let k = key::decode(k).map_err(|e| e.to_string())?;
+        let v = row::decode(v).map_err(|e| e.to_string())?;
+        (0..self.columns.len())
+            .map(|c| match self.place(c) {
+                Place::Key(n) => k
+                    .get(n as usize)
+                    .map(|x| x.0.clone())
+                    .ok_or_else(|| "short key".to_string()),
+                Place::Value(n) => {
+                    Ok(v.get(n as usize).cloned().unwrap_or(Value::Null))
+                }
+            })
+            .collect()
+    }
+
+    /// The key and value a row of this table is stored as.
+    pub fn encode(&self, r: &[Value]) -> (Vec<u8>, Vec<u8>) {
+        let k: Vec<Value> = self.key.iter().map(|&c| r[c].clone()).collect();
+        let v: Vec<Value> =
+            self.value_columns().iter().map(|&c| r[c].clone()).collect();
+        (key::encode(&k), row::encode(&v))
     }
 }

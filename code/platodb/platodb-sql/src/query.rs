@@ -16,14 +16,19 @@
 //!    row goes to its sink: `emit` for a query, a write for INSERT ...
 //!    SELECT.
 //!
-//! The rules that choose an access are fixed (the longest prefix wins);
-//! chapter 15 replaces them with a planner that compares costs.
+//! Chapter 14 chose the access by fixed rules (the longest prefix won).
+//! Chapter 15 hands the choice to the planner (`plan.rs`), which also
+//! joins tables: one loop per table, nested, each finding its rows by
+//! its own access, or a hash join, whose table is read into a hash
+//! table before any loop starts and probed from inside them.
 
 use crate::bind::{AggDef, AggFn, Binder, Scope, TExpr, has_agg};
 use crate::codegen::{Gen, READ};
 use crate::index::Index;
+use crate::plan::{self, How, Rel};
+use crate::stats::TableStats;
 use crate::table::{Place, Table};
-use crate::{Catalog, SqlError, ast, conjuncts, result_name, schema};
+use crate::{Catalog, PlanLine, SqlError, ast, conjuncts, result_name, schema};
 use platodb_format::Value;
 use platodb_format::key::Dir;
 use platodb_vm::op::Op;
@@ -34,6 +39,8 @@ use platodb_vm::program::{Mode, Type};
 pub struct Schema {
     pub table: Table,
     pub indexes: Vec<Index>,
+    /// What ANALYZE found (chapter 15), if it ran.
+    pub stats: Option<TableStats>,
 }
 
 /// How the rows are found (stage 1).
@@ -46,124 +53,52 @@ pub enum Access {
     /// The rows whose first key columns (of the table, None, or of index
     /// `i`) are these values.
     Prefix(Option<usize>, Vec<TExpr>),
+    /// Chapter 15: the rows whose first key columns are these values
+    /// (perhaps none) and whose next column is within the bounds.
+    Range(Option<usize>, Vec<TExpr>, Box<Bounds>),
 }
 
-/// `col = value` (either way round), where the value reads no column
-/// and has the column's type.
-fn col_eq(e: &TExpr) -> Option<(usize, TExpr)> {
-    let TExpr::Binary(Op::Eq, a, b, _) = e else {
-        return None;
-    };
-    for (x, y) in [(a, b), (b, a)] {
-        if let TExpr::Column(c, ty) = **x {
-            let mut cols = Vec::new();
-            y.columns(&mut cols);
-            if cols.is_empty() && y.ty() == ty {
-                return Some((c, (**y).clone()));
-            }
+/// The ends of a range: a value and whether the end is included.
+#[derive(Debug, Clone, Default)]
+pub struct Bounds {
+    pub lo: Option<(TExpr, bool)>,
+    pub hi: Option<(TExpr, bool)>,
+}
+
+impl Access {
+    /// The values the access seeks with.
+    pub fn exprs(&self) -> Vec<&TExpr> {
+        match self {
+            Access::Full => Vec::new(),
+            Access::Seek(p) | Access::Prefix(_, p) => p.iter().collect(),
+            Access::Range(_, p, b) => p
+                .iter()
+                .chain(b.lo.iter().map(|x| &x.0))
+                .chain(b.hi.iter().map(|x| &x.0))
+                .collect(),
         }
     }
-    None
+
+    /// The index the access walks, if any.
+    pub fn index(&self) -> Option<usize> {
+        match self {
+            Access::Prefix(i, _) | Access::Range(i, _, _) => *i,
+            _ => None,
+        }
+    }
 }
 
-/// Stage 1's rules: the whole primary key fixed by `=` is a seek;
-/// otherwise the longest prefix of the primary key or of an index fixed
-/// by `=` (on a tie: the primary key, then an index that covers `need`,
-/// the columns the statement reads, then the first index by name);
-/// otherwise the whole table. Returns the access and the tests it leaves
-/// for each row. A float column never starts a prefix: `=` on floats is
-/// not equality of keys (-0.0 = 0.0).
+/// The access to one table and the tests it leaves for each row: the
+/// planner's choice (chapter 15), by cost. With no statistics its
+/// choices are chapter 14's: the whole key by `=` is a seek, then the
+/// longest prefix of a key fixed by `=`; the planner adds ranges, and
+/// prefers a covering index to the table's own key on a tie.
 pub fn choose(
     s: &Schema,
     filter: Vec<TExpr>,
     need: &[usize],
 ) -> (Access, Vec<TExpr>) {
-    let t = &s.table;
-    let eqs: Vec<Option<(usize, TExpr)>> = filter.iter().map(col_eq).collect();
-    // The first `=` of each key column.
-    let mut keyed: Vec<Option<usize>> = vec![None; t.key.len()];
-    for (i, e) in eqs.iter().enumerate() {
-        if let Some((c, _)) = e
-            && let Some(k) = t.key.iter().position(|x| x == c)
-            && keyed[k].is_none()
-        {
-            keyed[k] = Some(i);
-        }
-    }
-    let take =
-        |used: &[usize], filter: Vec<TExpr>| -> (Vec<TExpr>, Vec<TExpr>) {
-            let parts = used
-                .iter()
-                .map(|&i| eqs[i].as_ref().expect("an equality").1.clone())
-                .collect();
-            let rest = filter
-                .into_iter()
-                .enumerate()
-                .filter(|(i, _)| !used.contains(i))
-                .map(|(_, e)| e)
-                .collect();
-            (parts, rest)
-        };
-    if keyed.iter().all(Option::is_some) {
-        let used: Vec<usize> = keyed.iter().flatten().copied().collect();
-        let (parts, rest) = take(&used, filter);
-        return (Access::Seek(parts), rest);
-    }
-    let first_eq = |c: usize| {
-        eqs.iter().position(|e| {
-            e.as_ref().is_some_and(|(x, _)| *x == c)
-                && t.columns[c].ty != Type::Float
-        })
-    };
-    let prefix = |cols: &mut dyn Iterator<Item = usize>| {
-        let mut used = Vec::new();
-        for c in cols {
-            match first_eq(c) {
-                Some(i) => used.push(i),
-                None => break,
-            }
-        }
-        used
-    };
-    let mut best: (Option<usize>, Vec<usize>) =
-        (None, prefix(&mut t.key.iter().copied()));
-    let mut order: Vec<usize> = (0..s.indexes.len()).collect();
-    order.sort_by_key(|&i| (!covers(s, i, need), s.indexes[i].name.clone()));
-    for i in order {
-        let used = prefix(&mut s.indexes[i].columns.iter().map(|c| c.0));
-        if used.len() > best.1.len() {
-            best = (Some(i), used);
-        }
-    }
-    if !best.1.is_empty() {
-        let (parts, rest) = take(&best.1, filter);
-        return (Access::Prefix(best.0, parts), rest);
-    }
-    // The whole table: chapter 13's order of the tests, with the key
-    // columns' tests first, as it wrote them.
-    let mut rest = Vec::new();
-    let mut parts: Vec<Option<TExpr>> = vec![None; t.key.len()];
-    for (i, e) in filter.into_iter().enumerate() {
-        match keyed.iter().position(|k| *k == Some(i)) {
-            Some(k) => parts[k] = eqs[i].clone().map(|x| x.1),
-            None => rest.push(e),
-        }
-    }
-    for (k, v) in parts.into_iter().enumerate() {
-        if let Some(v) = v {
-            let col = t.key[k];
-            rest.insert(
-                0,
-                TExpr::Binary(
-                    Op::Eq,
-                    Box::new(TExpr::Column(col, t.columns[col].ty)),
-                    Box::new(v),
-                    Type::Bool,
-                ),
-            );
-        }
-    }
-    (Access::Full, rest)
+    plan::access(s, filter, need)
 }
 
 /// Registers a scan makes when it first needs them: the row's key, its
@@ -180,6 +115,9 @@ pub struct Regs {
 pub struct Scan {
     /// The table's cursor, on the row once the access has found it.
     pub tc: u32,
+    /// The number of the table's first column (chapter 15: a join
+    /// numbers the columns across its tables).
+    pub base: usize,
     /// The cursor whose `next` moves to the next row: the table's or
     /// the index's; None for a seek, which finds one row at most.
     pub step: Option<u32>,
@@ -202,10 +140,7 @@ pub fn cursors(
     mode: Mode,
 ) -> (u32, Option<u32>) {
     let tc = g.cursor(&s.table.name, mode);
-    let ic = match access {
-        Access::Prefix(Some(i), _) => Some(g.cursor(&s.indexes[*i].name, mode)),
-        _ => None,
-    };
+    let ic = access.index().map(|i| g.cursor(&s.indexes[i].name, mode));
     (tc, ic)
 }
 
@@ -226,9 +161,11 @@ pub fn start(
     tc: u32,
     ic: Option<u32>,
     need: &[usize],
+    base: usize,
 ) -> Scan {
     let mut sc = Scan {
         tc,
+        base,
         step: None,
         top: 0,
         to_next: Vec::new(),
@@ -276,8 +213,107 @@ pub fn start(
                 }
             }
         }
+        Access::Range(which, parts, b) => {
+            range(g, s, &mut sc, *which, parts, b, ic, need)
+        }
     }
     sc
+}
+
+/// Stage 1 for a range (chapter 15): a seek to the first key at or
+/// after the prefix and the lower bound, then, at each entry, a check
+/// that it is still under the prefix and not past the upper bound.
+#[allow(clippy::too_many_arguments)]
+fn range(
+    g: &mut Gen,
+    s: &Schema,
+    sc: &mut Scan,
+    which: Option<usize>,
+    parts: &[TExpr],
+    b: &Bounds,
+    ic: Option<u32>,
+    need: &[usize],
+) {
+    let tc = sc.tc;
+    let dirs: Vec<Dir> = match which {
+        None => vec![Dir::Asc; parts.len()],
+        Some(i) => s.indexes[i].columns[..parts.len()]
+            .iter()
+            .map(|c| c.1)
+            .collect(),
+    };
+    let col = match which {
+        None => s.table.key[parts.len()],
+        Some(i) => s.indexes[i].columns[parts.len()].0,
+    };
+    let ty = s.table.columns[col].ty;
+    let mut regs: Vec<u32> = parts.iter().map(|e| g.value(e)).collect();
+    let maybe_null =
+        |e: &TExpr| !matches!(e, TExpr::Const(v, _) if *v != Value::Null);
+    let mut ends = Vec::new();
+    for (e, &r) in parts.iter().zip(&regs) {
+        if maybe_null(e) {
+            ends.push(g.op(Op::JumpIfNull, [r, 0, 0]));
+        }
+    }
+    let mut tys: Vec<Type> = parts.iter().map(TExpr::ty).collect();
+    let pfx = (!parts.is_empty()).then(|| make_key(g, &regs, &tys, &dirs));
+    let hi = b.hi.as_ref().map(|(e, incl)| {
+        let r = g.value(e);
+        if maybe_null(e) {
+            ends.push(g.op(Op::JumpIfNull, [r, 0, 0]));
+        }
+        (r, *incl)
+    });
+    // Where the walk starts: at the lower bound, or past the NULLs,
+    // which sort first (spec 3.2), so that no NULL is ever compared.
+    let lo = match &b.lo {
+        Some((e, _)) => {
+            let r = g.value(e);
+            if maybe_null(e) {
+                ends.push(g.op(Op::JumpIfNull, [r, 0, 0]));
+            }
+            r
+        }
+        None => g.value(&TExpr::Const(Value::Null, ty)),
+    };
+    regs.push(lo);
+    tys.push(ty);
+    let mut sdirs = dirs.clone();
+    sdirs.push(Dir::Asc);
+    let from = make_key(g, &regs, &tys, &sdirs);
+    let c = ic.unwrap_or(tc);
+    sc.to_end.extend(ends);
+    sc.to_end.push(g.op(Op::SeekGe, [c, from, 0]));
+    sc.top = g.here();
+    sc.step = Some(c);
+    let k = g.reg(Type::Bytes);
+    g.op(Op::Key, [k, c, 0]);
+    let test = g.reg(Type::Bool);
+    if let Some(pfx) = pfx {
+        g.op(Op::StartsWith, [test, k, pfx]);
+        sc.to_end.push(g.op(Op::JumpIfNot, [test, 0, 0]));
+    }
+    if b.lo.is_none() || hi.is_some() {
+        let v = g.reg(ty);
+        g.op(Op::KeyColumn, [v, k, parts.len() as u32]);
+        if b.lo.is_none() {
+            // The NULLs: `lo` was NULL, so the seek landed on them.
+            sc.to_next.push(g.op(Op::JumpIfNull, [v, 0, 0]));
+        }
+        if let Some((h, incl)) = hi {
+            g.op(if incl { Op::Le } else { Op::Lt }, [test, v, h]);
+            sc.to_end.push(g.op(Op::JumpIfNot, [test, 0, 0]));
+        }
+    }
+    match which {
+        None => sc.regs.key = Some(k),
+        Some(i) if covers(s, i, need) => sc.covering = Some((k, i)),
+        Some(_) => {
+            let j = g.op(Op::IndexSeek, [tc, c, 0]);
+            sc.to_next.push(j);
+        }
+    }
 }
 
 /// The key of `parts` with these directions, in a new register; a part
@@ -347,8 +383,13 @@ pub fn make_key_into(
 /// for a covering index, from the index's key.
 pub fn load(g: &mut Gen, s: &Schema, sc: &mut Scan, cols: &[usize]) {
     let t = &s.table;
-    for &col in cols {
-        let Some(home) = g.home[col] else { continue };
+    for &global in cols {
+        // Another table's column (chapter 15): loaded by its own step.
+        if global < sc.base || global >= sc.base + t.columns.len() {
+            continue;
+        }
+        let col = global - sc.base;
+        let Some(home) = g.home[global] else { continue };
         let done = g.p.code.iter().any(|i| {
             matches!(i.op, Op::Column | Op::KeyColumn) && i.a[0] == home
         });
@@ -431,7 +472,9 @@ pub enum SortKey {
 
 /// A SELECT with every name resolved and every type known.
 pub struct Bound {
-    pub schema: Option<Schema>,
+    /// The tables of FROM (chapter 15), each with what the query calls
+    /// it and the number of its first column; empty for no FROM.
+    pub tables: Vec<(Schema, String, usize)>,
     pub items: Vec<(String, TExpr)>,
     pub filter: Vec<TExpr>,
     pub groups: Vec<TExpr>,
@@ -456,40 +499,70 @@ pub fn bind(
     cat: &mut Catalog<'_>,
     params: Vec<Option<Type>>,
 ) -> Result<Bound, SqlError> {
-    let sch = match &s.from {
-        Some(f) => Some(schema(&f.name, cat)?),
-        None => None,
-    };
-    let called = s
-        .from
-        .as_ref()
-        .map(|f| f.alias.as_ref().unwrap_or(&f.name).name.clone());
-    let t = sch.as_ref().map(|s| &s.table);
+    let mut tables: Vec<(Schema, String, usize)> = Vec::new();
+    let mut base = 0;
+    for f in &s.from {
+        let sch = schema(&f.table.name, cat)?;
+        let called = f.table.alias.as_ref().unwrap_or(&f.table.name);
+        if tables.iter().any(|t| t.1 == called.name) {
+            return Err(err(
+                "42712",
+                format!(
+                    "table name \"{}\" specified more than once",
+                    called.name
+                ),
+                called.pos,
+            ));
+        }
+        // SQLite's limit, and its message: the planner keeps a set of
+        // tables in the bits of one u64.
+        if tables.len() == 64 {
+            return Err(err(
+                "54000",
+                "at most 64 tables in a join",
+                f.table.name.pos,
+            ));
+        }
+        let n = sch.table.columns.len();
+        tables.push((sch, called.name.clone(), base));
+        base += n;
+    }
     let mut b = Binder::new(Scope {
-        table: t.zip(called),
+        tables: tables
+            .iter()
+            .map(|x| (&x.0.table, x.1.clone(), x.2))
+            .collect(),
     });
     b.params = params;
     // WHERE first: aggregates are not allowed there.
     b.aggs = Err("WHERE");
-    let filter = match &s.filter {
-        Some(w) => {
-            let e = b.bind(w, Some(Type::Bool))?;
-            if e.ty() != Type::Bool {
-                return Err(err(
-                    "42804",
-                    format!(
-                        "argument of WHERE must be type bool, not type {}",
-                        e.ty().name()
-                    ),
-                    w.pos,
-                ));
-            }
-            let mut c = Vec::new();
-            conjuncts(e, &mut c);
-            c
+    // ON conditions first, in FROM's order (an inner join's ON keeps
+    // what WHERE would keep), then WHERE's.
+    let mut filter = Vec::new();
+    let ons = s.from.iter().filter_map(|f| match &f.join {
+        ast::Join::On(e) => Some((e, "JOIN/ON")),
+        _ => None,
+    });
+    for (w, what) in ons.chain(s.filter.iter().map(|w| (w, "WHERE"))) {
+        // PostgreSQL's words for the two places.
+        b.aggs = Err(if what == "WHERE" {
+            "WHERE"
+        } else {
+            "JOIN conditions"
+        });
+        let e = b.bind(w, Some(Type::Bool))?;
+        if e.ty() != Type::Bool {
+            return Err(err(
+                "42804",
+                format!(
+                    "argument of {what} must be type bool, not type {}",
+                    e.ty().name()
+                ),
+                w.pos,
+            ));
         }
-        None => Vec::new(),
-    };
+        conjuncts(e, &mut filter);
+    }
     b.aggs = Err("GROUP BY");
     let mut groups = Vec::new();
     for g in &s.group {
@@ -506,15 +579,21 @@ pub fn bind(
     for it in &s.items {
         match it {
             ast::Item::Star(at) => {
-                let Some(t) = t else {
+                if tables.is_empty() {
                     return Err(err(
                         "42601",
                         "SELECT * with no tables specified is not valid",
                         *at,
                     ));
-                };
-                for (i, c) in t.columns.iter().enumerate() {
-                    items.push((c.name.clone(), TExpr::Column(i, c.ty), *at));
+                }
+                for (sch, _, base) in &tables {
+                    for (i, c) in sch.table.columns.iter().enumerate() {
+                        items.push((
+                            c.name.clone(),
+                            TExpr::Column(base + i, c.ty),
+                            *at,
+                        ));
+                    }
                 }
             }
             ast::Item::Expr { expr, alias } => {
@@ -604,7 +683,7 @@ pub fn bind(
         .map(|(n, e, at)| {
             if grouped {
                 let e = e.grouped(&groups);
-                ungrouped(&e, t, at)?;
+                ungrouped(&e, &tables, at)?;
                 Ok((n, e))
             } else {
                 Ok((n, e))
@@ -614,7 +693,7 @@ pub fn bind(
     let having = match having {
         Some((e, at)) => {
             let e = e.grouped(&groups);
-            ungrouped(&e, t, at)?;
+            ungrouped(&e, &tables, at)?;
             Some(e)
         }
         None => None,
@@ -625,7 +704,7 @@ pub fn bind(
             let k = match k {
                 SortKey::Expr(e) if grouped => {
                     let e = e.grouped(&groups);
-                    ungrouped(&e, t, at)?;
+                    ungrouped(&e, &tables, at)?;
                     SortKey::Expr(e)
                 }
                 k => k,
@@ -633,7 +712,7 @@ pub fn bind(
             Ok((k, d, n))
         })
         .collect::<Result<_, SqlError>>()?;
-    if grouped && sch.is_none() {
+    if grouped && tables.is_empty() {
         return Err(err(
             "0A000",
             "aggregates need a FROM clause in platodb",
@@ -645,7 +724,7 @@ pub fn bind(
     }
     items.shrink_to_fit();
     Ok(Bound {
-        schema: sch.clone(),
+        tables: tables.clone(),
         items,
         filter,
         groups,
@@ -663,23 +742,28 @@ pub fn bind(
 /// GROUP BY expressions and its aggregates.
 fn ungrouped(
     e: &TExpr,
-    t: Option<&Table>,
+    tables: &[(Schema, String, usize)],
     at: ast::Pos,
 ) -> Result<(), SqlError> {
     let mut cols = Vec::new();
     e.columns(&mut cols);
-    match (cols.first(), t) {
-        (Some(&c), Some(t)) => Err(err(
-            "42803",
-            format!(
-                "column \"{}.{}\" must appear in the GROUP BY clause or be \
-                 used in an aggregate function",
-                t.name, t.columns[c].name
-            ),
-            at,
-        )),
-        _ => Ok(()),
-    }
+    let Some(&c) = cols.first() else {
+        return Ok(());
+    };
+    let Some((s, _, base)) = tables.iter().rev().find(|x| c >= x.2) else {
+        return Ok(());
+    };
+    let t = &s.table;
+    Err(err(
+        "42803",
+        format!(
+            "column \"{}.{}\" must appear in the GROUP BY clause or be \
+             used in an aggregate function",
+            t.name,
+            t.columns[c - base].name
+        ),
+        at,
+    ))
 }
 
 /// Where each row a query makes goes: `emit` for a SELECT.
@@ -702,7 +786,7 @@ pub fn generate(
     let out_types: Vec<Type> = q.items.iter().map(|i| i.1.ty()).collect();
     let out = g.regs(&out_types, false);
     let n = q.items.len() as u32;
-    let Some(s) = &q.schema else {
+    if q.tables.is_empty() {
         // No table: no transaction for a query, no loop, one row.
         if mode != READ {
             g.op(Op::Begin, [mode, 0, 0]);
@@ -715,9 +799,13 @@ pub fn generate(
         lim.output(g, out, sink);
         let end = g.op(Op::Halt, [0, 0, 0]) as u32;
         lim.patch(g, end);
+        set_plan(vec![PlanLine {
+            text: "no table: one row".into(),
+            est: String::new(),
+            pc: None,
+        }]);
         return;
     };
-    let t = &s.table;
     let sorted = !q.order.is_empty() || materialize;
     let direct = !q.grouped && !sorted;
     let mut need = Vec::new();
@@ -737,8 +825,23 @@ pub fn generate(
             e.columns(&mut need);
         }
     }
-    let (access, rest) = choose(s, q.filter.clone(), &need);
-    g.home = vec![None; t.columns.len()];
+    let rels: Vec<Rel> = q
+        .tables
+        .iter()
+        .map(|(s, called, base)| Rel {
+            s,
+            called: called.clone(),
+            base: *base,
+        })
+        .collect();
+    let width: usize = q.tables.iter().map(|t| t.0.table.columns.len()).sum();
+    let col_ty = |c: usize| {
+        let (s, _, base) =
+            q.tables.iter().rev().find(|t| c >= t.2).expect("a table");
+        s.table.columns[c - base].ty
+    };
+    let pl = plan::plan(&rels, q.filter.clone(), &need, &g.opts);
+    g.home = vec![None; width];
     // An item that is a bare column is loaded straight into its place in
     // the output row.
     if !q.grouped {
@@ -750,12 +853,36 @@ pub fn generate(
             }
         }
     }
-    // The columns the tests read, then all the columns the rows need.
+    // The columns the tests read, step by step (and those a step's seek
+    // or hash key reads from the steps before), then all the columns
+    // the rows need.
     let mut used = Vec::new();
-    for c in &rest {
-        c.columns(&mut used);
+    for st in &pl.steps {
+        for e in &st.tests {
+            e.columns(&mut used);
+        }
+        match &st.how {
+            How::Scan(a) => {
+                for e in a.exprs() {
+                    e.columns(&mut used);
+                }
+            }
+            How::Hash {
+                build,
+                build_tests,
+                keys,
+                ..
+            } => {
+                for e in build.exprs().into_iter().chain(build_tests) {
+                    e.columns(&mut used);
+                }
+                for (b, p) in keys {
+                    b.columns(&mut used);
+                    p.columns(&mut used);
+                }
+            }
+        }
     }
-    let first_phase = used.clone();
     let mut per_row: Vec<&TExpr> = Vec::new();
     if q.grouped {
         per_row.extend(&q.groups);
@@ -773,16 +900,48 @@ pub fn generate(
     }
     for &c in &used {
         if g.home[c].is_none() {
-            g.home[c] = Some(g.reg(t.columns[c].ty));
+            g.home[c] = Some(g.reg(col_ty(c)));
         }
     }
-    g.hoist = true;
-    let parts: &[TExpr] = match &access {
-        Access::Seek(p) | Access::Prefix(_, p) => p,
-        Access::Full => &[],
+    // Each table's columns as a step stores and reads them: in a hash
+    // table's rows, in this order.
+    let owned = |r: usize| -> Vec<usize> {
+        let (s, _, base) = &q.tables[r];
+        used.iter()
+            .copied()
+            .filter(|&c| c >= *base && c < base + s.table.columns.len())
+            .collect()
     };
-    for e in parts.iter().chain(&rest) {
-        g.hoist(e);
+    let local = |r: usize| -> Vec<usize> {
+        let base = q.tables[r].2;
+        owned(r).into_iter().map(|c| c - base).collect()
+    };
+    g.hoist = true;
+    for st in &pl.steps {
+        match &st.how {
+            How::Scan(a) => {
+                for e in a.exprs() {
+                    g.hoist(e);
+                }
+            }
+            How::Hash {
+                build,
+                build_tests,
+                keys,
+                ..
+            } => {
+                for e in build.exprs().into_iter().chain(build_tests) {
+                    g.hoist(e);
+                }
+                for (b, p) in keys {
+                    g.hoist(b);
+                    g.hoist(p);
+                }
+            }
+        }
+        for e in &st.tests {
+            g.hoist(e);
+        }
     }
     for e in &per_row {
         g.hoist(e);
@@ -802,12 +961,27 @@ pub fn generate(
         g.hoist(e);
     }
     // Read cursors, also in the write transaction of an INSERT ...
-    // SELECT: the query only reads.
-    let (tc, ic) = cursors(g, s, &access, Mode::Read);
+    // SELECT: the query only reads. A hash join's step has a hash
+    // table too.
+    let mut curs: Vec<(u32, Option<u32>, Option<u32>)> = Vec::new();
+    for st in &pl.steps {
+        let s = &q.tables[st.rel].0;
+        curs.push(match &st.how {
+            How::Scan(a) => {
+                let (tc, ic) = cursors(g, s, a, Mode::Read);
+                (tc, ic, None)
+            }
+            How::Hash { build, .. } => {
+                let (tc, ic) = cursors(g, s, build, Mode::Read);
+                (tc, ic, Some(g.cursor("", Mode::Hash)))
+            }
+        });
+    }
     g.op(Op::Begin, [mode, 0, 0]);
-    g.op(Op::Open, [tc, 0, 0]);
-    if let Some(ic) = ic {
-        g.op(Op::Open, [ic, 0, 0]);
+    for &(tc, ic, h) in &curs {
+        for c in [Some(tc), ic, h].into_iter().flatten() {
+            g.op(Op::Open, [c, 0, 0]);
+        }
     }
     setup(g);
     let cg = (q.grouped && !q.groups.is_empty()).then(|| g.sorter());
@@ -827,10 +1001,104 @@ pub fn generate(
         g.op(Op::Load, [r, z, 0]);
         r
     });
-    let mut sc = start(g, s, &access, tc, ic, &used);
-    load(g, s, &mut sc, &first_phase);
-    tests(g, &mut sc, &rest);
-    load(g, s, &mut sc, &used);
+    // Hash joins, part one: each hash table filled from its table, by
+    // the access the planner chose and the tests on that table alone,
+    // each row under the key of its join columns.
+    let mut puts: Vec<Option<u32>> = vec![None; pl.steps.len()];
+    for (i, st) in pl.steps.iter().enumerate() {
+        let How::Hash {
+            build,
+            build_tests,
+            keys,
+            ..
+        } = &st.how
+        else {
+            continue;
+        };
+        let (s, _, base) = &q.tables[st.rel];
+        let (tc, ic, h) = curs[i];
+        let mut sc = start(g, s, build, tc, ic, &local(st.rel), *base);
+        let mut first = Vec::new();
+        for e in build_tests {
+            e.columns(&mut first);
+        }
+        load(g, s, &mut sc, &first);
+        tests(g, &mut sc, build_tests);
+        load(g, s, &mut sc, &used);
+        // A NULL never equals anything: such a row joins nothing.
+        let regs: Vec<u32> = keys.iter().map(|k| g.value(&k.0)).collect();
+        for &r in &regs {
+            sc.to_next.push(g.op(Op::JumpIfNull, [r, 0, 0]));
+        }
+        let tys: Vec<Type> = keys.iter().map(|k| k.0.ty()).collect();
+        let k = make_key(g, &regs, &tys, &vec![Dir::Asc; regs.len()]);
+        let cols = owned(st.rel);
+        let ctys: Vec<Type> = cols.iter().map(|&c| col_ty(c)).collect();
+        let first = g.regs(&ctys, false);
+        for (j, &c) in cols.iter().enumerate() {
+            let home = g.home[c].expect("loaded");
+            g.op(Op::Move, [first + j as u32, home, 0]);
+        }
+        let row = g.reg(Type::Bytes);
+        g.op(Op::MakeRow, [row, first, cols.len() as u32]);
+        puts[i] =
+            Some(g.op(Op::Put, [h.expect("a hash table"), k, row]) as u32);
+        finish(g, sc);
+    }
+    // Part two runs once per batch of the hash tables that spilled
+    // (`next_batch` at the end jumps back here); with none, once.
+    let pass_top = g.here();
+    let mut scans = Vec::new();
+    let mut marks = Vec::new();
+    for (i, st) in pl.steps.iter().enumerate() {
+        let (s, _, base) = &q.tables[st.rel];
+        let (tc, ic, h) = curs[i];
+        match &st.how {
+            How::Scan(a) => {
+                let mut sc = start(g, s, a, tc, ic, &local(st.rel), *base);
+                let mut first = Vec::new();
+                for e in &st.tests {
+                    e.columns(&mut first);
+                }
+                load(g, s, &mut sc, &first);
+                tests(g, &mut sc, &st.tests);
+                marks.push(g.here());
+                load(g, s, &mut sc, &used);
+                scans.push(sc);
+            }
+            How::Hash { keys, .. } => {
+                let h = h.expect("a hash table");
+                let mut sc = Scan {
+                    tc: h,
+                    base: *base,
+                    step: Some(h),
+                    top: 0,
+                    to_next: Vec::new(),
+                    to_end: Vec::new(),
+                    regs: Regs::default(),
+                    covering: None,
+                };
+                let regs: Vec<u32> =
+                    keys.iter().map(|k| g.value(&k.1)).collect();
+                for &r in &regs {
+                    sc.to_end.push(g.op(Op::JumpIfNull, [r, 0, 0]));
+                }
+                let tys: Vec<Type> = keys.iter().map(|k| k.1.ty()).collect();
+                let k = make_key(g, &regs, &tys, &vec![Dir::Asc; regs.len()]);
+                sc.to_end.push(g.op(Op::SeekEq, [h, k, 0]));
+                sc.top = g.here();
+                let v = g.reg(Type::Bytes);
+                g.op(Op::Value, [v, h, 0]);
+                for (j, c) in owned(st.rel).into_iter().enumerate() {
+                    let home = g.home[c].expect("a column of the row");
+                    g.op(Op::Column, [home, v, j as u32]);
+                }
+                tests(g, &mut sc, &st.tests);
+                marks.push(g.here());
+                scans.push(sc);
+            }
+        }
+    }
     if direct {
         for (i, (_, e)) in q.items.iter().enumerate() {
             let dst = out + i as u32;
@@ -874,7 +1142,17 @@ pub fn generate(
             .collect();
         agg.step(g, &args);
     }
-    finish(g, sc);
+    // The loops' ends, innermost first, then a jump back for the next
+    // batch of each hash table that spilled.
+    for sc in scans.into_iter().rev() {
+        finish(g, sc);
+    }
+    for &(_, _, h) in curs.iter().rev() {
+        if let Some(h) = h {
+            g.op(Op::NextBatch, [h, pass_top, 0]);
+        }
+    }
+    set_plan(plan_lines(q, &pl, &marks, &puts));
     if q.grouped {
         let finish_group =
             |g: &mut Gen, agg: &Aggs, lim: &mut Limit, sink: &mut Sink<'_>| {
@@ -1230,4 +1508,237 @@ impl Aggs {
             }
         }
     }
+}
+
+/// Leaves the plan's lines for EXPLAIN QUERY PLAN (`lib.rs`).
+pub fn set_plan(lines: Vec<PlanLine>) {
+    crate::PLAN.with(|l| *l.borrow_mut() = lines);
+}
+
+/// What each column is called in plan text: `u.city` in a join, `city`
+/// alone.
+pub fn column_names(tables: &[(&Schema, &str, usize)]) -> Vec<String> {
+    let mut names = Vec::new();
+    for (s, called, _) in tables {
+        for c in &s.table.columns {
+            names.push(if tables.len() > 1 {
+                format!("{called}.{}", c.name)
+            } else {
+                c.name.clone()
+            });
+        }
+    }
+    names
+}
+
+/// One access in words: `scan users AS u`, `seek posts AS p by index
+/// posts_author (p.author = u.id)`.
+pub fn describe(
+    s: &Schema,
+    called: &str,
+    base: usize,
+    access: &Access,
+    names: &[String],
+    need: &[usize],
+) -> String {
+    let t = &s.table;
+    let mut who = t.name.clone();
+    if called != t.name {
+        who = format!("{who} AS {called}");
+    }
+    let text = |e: &TExpr| plan::text(e, names);
+    let key_cols: Vec<usize> = match access.index() {
+        None => t.key.clone(),
+        Some(i) => s.indexes[i].columns.iter().map(|c| c.0).collect(),
+    };
+    let mut conds: Vec<String> = Vec::new();
+    let parts: &[TExpr] = match access {
+        Access::Full => &[],
+        Access::Seek(p) | Access::Prefix(_, p) | Access::Range(_, p, _) => p,
+    };
+    for (k, e) in key_cols.iter().zip(parts) {
+        conds.push(format!("{} = {}", names[base + k], text(e)));
+    }
+    if let Access::Range(_, p, b) = access {
+        let col = &names[base + key_cols[p.len()]];
+        if let Some((e, incl)) = &b.lo {
+            conds.push(format!(
+                "{col} {} {}",
+                if *incl { ">=" } else { ">" },
+                text(e)
+            ));
+        }
+        if let Some((e, incl)) = &b.hi {
+            conds.push(format!(
+                "{col} {} {}",
+                if *incl { "<=" } else { "<" },
+                text(e)
+            ));
+        }
+    }
+    let by = match access.index() {
+        None => "its key".to_string(),
+        Some(i) if covers(s, i, need) => {
+            format!("covering index {}", s.indexes[i].name)
+        }
+        Some(i) => format!("index {}", s.indexes[i].name),
+    };
+    match access {
+        Access::Full => format!("scan {who}"),
+        Access::Seek(_) => {
+            format!("seek {who} by its key ({})", conds.join(", "))
+        }
+        Access::Prefix(..) => {
+            format!("search {who} by {by} ({})", conds.join(", "))
+        }
+        Access::Range(..) => {
+            format!("range of {who} by {by} ({})", conds.join(", "))
+        }
+    }
+}
+
+pub fn est(rows: f64, cost: f64) -> String {
+    let r = format!("{rows:.0}");
+    let w = if r == "1" { "row" } else { "rows" };
+    format!("est {r} {w}, cost {cost:.0}")
+}
+
+/// EXPLAIN QUERY PLAN's lines for a query's plan: one per step (and
+/// one per hash table's build), then the stages after the loops.
+fn plan_lines(
+    q: &Bound,
+    pl: &plan::Plan,
+    marks: &[u32],
+    puts: &[Option<u32>],
+) -> Vec<PlanLine> {
+    let tables: Vec<(&Schema, &str, usize)> =
+        q.tables.iter().map(|t| (&t.0, t.1.as_str(), t.2)).collect();
+    let names = column_names(&tables);
+    let mut need = Vec::new();
+    for e in q
+        .items
+        .iter()
+        .map(|i| &i.1)
+        .chain(&q.filter)
+        .chain(&q.groups)
+    {
+        e.columns(&mut need);
+    }
+    for a in q.aggs.iter().filter_map(|a| a.arg.as_ref()) {
+        a.columns(&mut need);
+    }
+    for (k, ..) in &q.order {
+        if let SortKey::Expr(e) = k {
+            e.columns(&mut need);
+        }
+    }
+    let mut lines = Vec::new();
+    let filter = |tests: &[TExpr]| -> String {
+        if tests.is_empty() {
+            return String::new();
+        }
+        let t: Vec<String> =
+            tests.iter().map(|e| plan::text(e, &names)).collect();
+        format!(", filter {}", t.join(" AND "))
+    };
+    for (i, st) in pl.steps.iter().enumerate() {
+        let (s, called, base) = &q.tables[st.rel];
+        let local: Vec<usize> = need
+            .iter()
+            .filter(|&&c| c >= *base && c < base + s.table.columns.len())
+            .map(|c| c - base)
+            .collect();
+        let n = i + 1;
+        match &st.how {
+            How::Scan(a) => {
+                let what = if i > 0 && uses_columns(a) {
+                    "nested loop, "
+                } else if i > 0 {
+                    "nested loop, each time "
+                } else {
+                    ""
+                };
+                lines.push(PlanLine {
+                    text: format!(
+                        "{n} {what}{}{}",
+                        describe(s, called, *base, a, &names, &local),
+                        filter(&st.tests)
+                    ),
+                    est: est(st.rows, st.cost),
+                    pc: marks.get(i).copied(),
+                });
+            }
+            How::Hash {
+                build,
+                build_tests,
+                keys,
+                batches,
+                build_rows,
+            } => {
+                let b = if *batches == 1 {
+                    "1 batch".to_string()
+                } else {
+                    format!("{batches} batches")
+                };
+                lines.push(PlanLine {
+                    text: format!(
+                        "{n} build a hash table ({b}) from {}{}",
+                        describe(s, called, *base, build, &names, &local),
+                        filter(build_tests)
+                    ),
+                    est: est(*build_rows, 0.0).replace(", cost 0", ""),
+                    pc: puts[i],
+                });
+                let on: Vec<String> = keys
+                    .iter()
+                    .map(|(b, p)| {
+                        format!(
+                            "{} = {}",
+                            plan::text(b, &names),
+                            plan::text(p, &names)
+                        )
+                    })
+                    .collect();
+                let who = if *called != s.table.name {
+                    format!("{} AS {called}", s.table.name)
+                } else {
+                    s.table.name.clone()
+                };
+                lines.push(PlanLine {
+                    text: format!(
+                        "{n} hash join {who} on {}{}",
+                        on.join(" AND "),
+                        filter(&st.tests)
+                    ),
+                    est: est(st.rows, st.cost),
+                    pc: marks.get(i).copied(),
+                });
+            }
+        }
+    }
+    let mut then = |text: &str| {
+        lines.push(PlanLine {
+            text: text.into(),
+            est: String::new(),
+            pc: None,
+        })
+    };
+    if q.grouped && !q.groups.is_empty() {
+        then("then group by, in a sorter");
+    } else if q.grouped {
+        then("then aggregate");
+    }
+    if !q.order.is_empty() {
+        then("then order by, in a sorter");
+    }
+    lines
+}
+
+/// Does an access seek with values of other tables' columns?
+fn uses_columns(a: &Access) -> bool {
+    a.exprs().iter().any(|e| {
+        let mut c = Vec::new();
+        e.columns(&mut c);
+        !c.is_empty()
+    })
 }

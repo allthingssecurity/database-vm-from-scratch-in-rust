@@ -1,0 +1,21 @@
+== probe
+(0, 4)
+(0, 8)
+(1, 1)
+(1, 5)
+(1, 9)
+(2, 2)
+(2, 6)
+(2, 10)
+(3, 3)
+(3, 7)
+10 rows, 0 changes
+== batches
+(600, 180300, 8)
+1 row, 0 changes, 600 pairs hashed in 8 batches
+== first
+rejected 42809: instruction 2 (first c0, L3): c0 is a hash table, and first is not a hash table's
+== next_batch_sorter
+rejected 42809: instruction 2 (next_batch c0, L2): c0 is a sorter, and next_batch is not a sorter's
+== put_after_probe
+error 55000: instruction 5 (put c0, r0, r0): a hash table takes no pairs once it has been probed
