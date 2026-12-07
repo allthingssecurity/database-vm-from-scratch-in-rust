@@ -1,0 +1,277 @@
+# Chapter 14 timings (the three LINUX-TIMING markers), verifier's run on lab VM dbv9: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up with setup-vm.sh as in chapter 2; databases and the sorter's scratch files on the SSD (/mnt/ssd, ext4). Tag ch14 (cebc8de), release build. Each timed command is one platodb sql process (start, open, compile, run, close), timed by hyperfine 1.18.0 with -N (no shell), 5 warm-up runs then 30 timed runs, warm page cache (no cache dropped; the warm-ups read the files), output to /dev/null; median, min and max computed from hyperfine's JSON. SELECT 1 measures the process and the file alone. The larger copy is the users app's 1,000 users doubled 7 times by INSERT ... SELECT (128,000 users, 15,360 in Pune). The posts databases here hold users and posts only (no users_city, users_city_name), so their page fetches are 6,048 and 181 where run.sh's database (with those two indexes in the catalog) gives 6,054 and 187: the last block shows that with run.sh's indexes; instructions are the same either way. The SELECTs left every file unchanged (cksum before and after).
+# VM dbv9, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 05:13 UTC
+hyperfine 1.18.0
+$ bash t14.sh   (the script, then its log)
+#!/bin/bash
+# Verifier's timings for chapter 14's three LINUX-TIMING markers on dbv9
+# (n2-standard-2, databases on the Local SSD at /mnt/ssd, ext4). Release
+# build of the ch14 tag. Each command is one `platodb sql` process (open,
+# compile, run, close), timed by hyperfine -N (no shell): 5 warm-up runs,
+# then 30 timed runs, warm page cache (nothing dropped; the warm-ups read
+# the files). Output goes to /dev/null. Median, min and max from the JSON.
+set -e
+P=$HOME/code/platodb/target/release/platodb
+APP=$HOME/code/platodb/target/release/examples/users
+T=/mnt/ssd/t14
+rm -rf "$T"; mkdir -p "$T"; cd "$T"
+PUNE="SELECT name FROM users WHERE city = 'Pune'"
+BY42="SELECT id, title FROM posts WHERE author = 42"
+ORD="SELECT title FROM posts ORDER BY title"
+echo "== machine"
+nproc; lscpu | grep 'Model name'; free -m | head -2
+findmnt -no SOURCE,TARGET,FSTYPE --target "$T"
+$P 2>&1 | head -1 || true
+echo "== the databases"
+users() { mkdir -p "$1"; (cd "$1" && $APP app.db > /dev/null); }
+users u0; users u1
+$P sql u1/app.db "CREATE INDEX users_city ON users (city)"
+# A larger copy: the same 1,000 users doubled 7 times (ids + 1000, + 2000,
+# + 4000, ...): 128,000 users, 120 x 128 in Pune (counts printed below).
+for d in b0 b1; do
+  users $d
+  n=1000
+  for i in 1 2 3 4 5 6 7; do
+    $P sql $d/app.db "INSERT INTO users SELECT id + $n, name, city, joined FROM users" | tail -1
+    n=$((n * 2))
+  done
+done
+$P sql b1/app.db "CREATE INDEX users_city ON users (city)"
+$P sql b0/app.db "SELECT count(*) FROM users"
+$P sql b0/app.db "SELECT count(*) FROM users WHERE city = 'Pune'"
+for d in p0 p1; do
+  users $d
+  $P sql $d/app.db < "$HOME/code/ch14-indexes/posts.sql"
+done
+$P sql p1/app.db "CREATE INDEX posts_author ON posts (author)"
+ls -l u0 u1 b0 b1 p0 p1
+echo "== counts for each timed command (PLATODB_PAGES=1)"
+c() { echo "\$ $*"; env PLATODB_PAGES=1 "$@" | tail -1; }
+c $P sql u0/app.db "SELECT 1"
+c $P sql u0/app.db "$PUNE"
+c $P sql u1/app.db "$PUNE"
+c $P sql b0/app.db "$PUNE"
+c $P sql b1/app.db "$PUNE"
+c $P sql p0/app.db "$BY42"
+c $P sql p1/app.db "$BY42"
+c $P sql p0/app.db "$ORD"
+c env PLATODB_SORT_MEM=16384 $P sql p0/app.db "$ORD"
+echo "== the files before timing"
+cksum */app.db*
+summ() {
+  python3 - "$1" <<'EOF'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}, mean {statistics.mean(t):.3f}")
+EOF
+}
+hf() {
+  name=$1; shift
+  hyperfine -N --warmup 5 --runs 30 --style basic --export-json "$name.json" "$@" 2>&1
+  summ "$name.json"
+}
+echo "== timing 0: process start, open and close (SELECT 1)"
+hf start -n "SELECT 1, 1,000 users" "$P sql u0/app.db 'SELECT 1'"
+echo "== timing 1: the Pune query, 1,000 users, without and with users_city"
+hf pune -n "Pune, 1,000 users, no index" "$P sql u0/app.db \"$PUNE\"" \
+  -n "Pune, 1,000 users, users_city" "$P sql u1/app.db \"$PUNE\""
+echo "== timing 1b: the same on the 128,000-user copy"
+hf punebig -n "Pune, 128,000 users, no index" "$P sql b0/app.db \"$PUNE\"" \
+  -n "Pune, 128,000 users, users_city" "$P sql b1/app.db \"$PUNE\""
+echo "== timing 2: posts of author 42, without and with posts_author"
+hf by42 -n "author 42, no index" "$P sql p0/app.db \"$BY42\"" \
+  -n "author 42, posts_author" "$P sql p1/app.db \"$BY42\""
+echo "== timing 3: ORDER BY title, default sort memory and 16 KiB"
+hf ord -n "ORDER BY title, 4 MiB" "$P sql p0/app.db \"$ORD\"" \
+  -n "ORDER BY title, PLATODB_SORT_MEM=16384" \
+  "env PLATODB_SORT_MEM=16384 $P sql p0/app.db \"$ORD\""
+echo "== the files after timing (unchanged by the SELECTs?)"
+cksum */app.db*
+echo "== done"
+#### log
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         645        3865          36        3755        7289
+/dev/nvme0n1 /mnt/ssd ext4
+usage: platodb [--version | --help]
+== the databases
+created index users_city on users, 1000 entries
+0 rows, 1000 changes, 27009 instructions, 1000 pairs sorted
+0 rows, 2000 changes, 54009 instructions, 2000 pairs sorted
+0 rows, 4000 changes, 108009 instructions, 4000 pairs sorted
+0 rows, 8000 changes, 216009 instructions, 8000 pairs sorted
+0 rows, 16000 changes, 432009 instructions, 16000 pairs sorted
+0 rows, 32000 changes, 864009 instructions, 32000 pairs sorted
+0 rows, 64000 changes, 1728009 instructions, 64000 pairs sorted
+0 rows, 1000 changes, 27009 instructions, 1000 pairs sorted
+0 rows, 2000 changes, 54009 instructions, 2000 pairs sorted
+0 rows, 4000 changes, 108009 instructions, 4000 pairs sorted
+0 rows, 8000 changes, 216009 instructions, 8000 pairs sorted
+0 rows, 16000 changes, 432009 instructions, 16000 pairs sorted
+0 rows, 32000 changes, 864009 instructions, 32000 pairs sorted
+0 rows, 64000 changes, 1728009 instructions, 64000 pairs sorted
+created index users_city on users, 128000 entries
+columns: count int
+(128000)
+1 row, 0 changes, 256009 instructions
+columns: count int
+(15360)
+1 row, 0 changes, 655370 instructions
+created table posts (int) -> (int, text, int)
+0 rows, 1000 changes, 17009 instructions
+0 rows, 1000 changes, 18010 instructions
+created table posts (int) -> (int, text, int)
+0 rows, 1000 changes, 17009 instructions
+0 rows, 1000 changes, 18010 instructions
+created index posts_author on posts, 2000 entries
+b0:
+total 3920
+-rw-rw-r-- 1 user user 4009984 Dec  7 05:12 app.db
+-rw-rw-r-- 1 user user      32 Dec  7 05:12 app.db-wal
+
+b1:
+total 9256
+-rw-rw-r-- 1 user user 9474048 Dec  7 05:12 app.db
+-rw-rw-r-- 1 user user      32 Dec  7 05:12 app.db-wal
+
+p0:
+total 100
+-rw-rw-r-- 1 user user 98304 Dec  7 05:12 app.db
+-rw-rw-r-- 1 user user    32 Dec  7 05:12 app.db-wal
+
+p1:
+total 140
+-rw-rw-r-- 1 user user 139264 Dec  7 05:12 app.db
+-rw-rw-r-- 1 user user     32 Dec  7 05:12 app.db-wal
+
+u0:
+total 48
+-rw-rw-r-- 1 user user 45056 Dec  7 05:11 app.db
+-rw-rw-r-- 1 user user    32 Dec  7 05:11 app.db-wal
+
+u1:
+total 80
+-rw-rw-r-- 1 user user 77824 Dec  7 05:11 app.db
+-rw-rw-r-- 1 user user    32 Dec  7 05:11 app.db-wal
+== counts for each timed command (PLATODB_PAGES=1)
+$ /home/user/code/platodb/target/release/platodb sql u0/app.db SELECT 1
+1 row, 0 changes, 3 instructions, 0 page fetches
+$ /home/user/code/platodb/target/release/platodb sql u0/app.db SELECT name FROM users WHERE city = 'Pune'
+120 rows, 0 changes, 5245 instructions, 3033 page fetches
+$ /home/user/code/platodb/target/release/platodb sql u1/app.db SELECT name FROM users WHERE city = 'Pune'
+120 rows, 0 changes, 970 instructions, 981 page fetches
+$ /home/user/code/platodb/target/release/platodb sql b0/app.db SELECT name FROM users WHERE city = 'Pune'
+15360 rows, 0 changes, 670725 instructions, 386934 page fetches
+$ /home/user/code/platodb/target/release/platodb sql b1/app.db SELECT name FROM users WHERE city = 'Pune'
+15360 rows, 0 changes, 122890 instructions, 138735 page fetches
+$ /home/user/code/platodb/target/release/platodb sql p0/app.db SELECT id, title FROM posts WHERE author = 42
+20 rows, 0 changes, 10085 instructions, 6048 page fetches
+$ /home/user/code/platodb/target/release/platodb sql p1/app.db SELECT id, title FROM posts WHERE author = 42
+20 rows, 0 changes, 210 instructions, 181 page fetches
+$ /home/user/code/platodb/target/release/platodb sql p0/app.db SELECT title FROM posts ORDER BY title
+2000 rows, 0 changes, 26006 instructions, 6048 page fetches, 2000 pairs sorted
+$ env PLATODB_SORT_MEM=16384 /home/user/code/platodb/target/release/platodb sql p0/app.db SELECT title FROM posts ORDER BY title
+2000 rows, 0 changes, 26006 instructions, 6048 page fetches, 2000 pairs sorted in 7 runs (14 pages written, 14 pages read)
+== the files before timing
+3811042138 4009984 b0/app.db
+2357322130 32 b0/app.db-wal
+841698784 9474048 b1/app.db
+2916604376 32 b1/app.db-wal
+1521582528 98304 p0/app.db
+1485410226 32 p0/app.db-wal
+3865896954 139264 p1/app.db
+984147134 32 p1/app.db-wal
+200946435 45056 u0/app.db
+1912609526 32 u0/app.db-wal
+1741547046 77824 u1/app.db
+1485410226 32 u1/app.db-wal
+== timing 0: process start, open and close (SELECT 1)
+Benchmark 1: SELECT 1, 1,000 users
+  Time (mean ± σ):       1.8 ms ±   0.1 ms    [User: 0.5 ms, System: 1.2 ms]
+  Range (min … max):     1.7 ms …   1.9 ms    30 runs
+ 
+SELECT 1, 1,000 users: n=30 median 1.767 ms, min 1.709, max 1.946, mean 1.772
+== timing 1: the Pune query, 1,000 users, without and with users_city
+Benchmark 1: Pune, 1,000 users, no index
+  Time (mean ± σ):       2.5 ms ±   0.1 ms    [User: 0.9 ms, System: 1.5 ms]
+  Range (min … max):     2.4 ms …   2.7 ms    30 runs
+ 
+Benchmark 2: Pune, 1,000 users, users_city
+  Time (mean ± σ):       2.3 ms ±   0.1 ms    [User: 0.8 ms, System: 1.3 ms]
+  Range (min … max):     2.2 ms …   2.6 ms    30 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  Pune, 1,000 users, users_city ran
+    1.10 ± 0.05 times faster than Pune, 1,000 users, no index
+Pune, 1,000 users, no index: n=30 median 2.463 ms, min 2.413, max 2.719, mean 2.480
+Pune, 1,000 users, users_city: n=30 median 2.221 ms, min 2.189, max 2.631, mean 2.251
+== timing 1b: the same on the 128,000-user copy
+Benchmark 1: Pune, 128,000 users, no index
+  Time (mean ± σ):      77.4 ms ±   0.5 ms    [User: 73.1 ms, System: 4.2 ms]
+  Range (min … max):    76.8 ms …  79.0 ms    30 runs
+ 
+Benchmark 2: Pune, 128,000 users, users_city
+  Time (mean ± σ):      45.7 ms ±   0.7 ms    [User: 41.3 ms, System: 4.3 ms]
+  Range (min … max):    44.8 ms …  47.7 ms    30 runs
+ 
+Summary
+  Pune, 128,000 users, users_city ran
+    1.69 ± 0.03 times faster than Pune, 128,000 users, no index
+Pune, 128,000 users, no index: n=30 median 77.297 ms, min 76.755, max 78.971, mean 77.419
+Pune, 128,000 users, users_city: n=30 median 45.447 ms, min 44.808, max 47.654, mean 45.694
+== timing 2: posts of author 42, without and with posts_author
+Benchmark 1: author 42, no index
+  Time (mean ± σ):       2.8 ms ±   0.1 ms    [User: 1.4 ms, System: 1.3 ms]
+  Range (min … max):     2.7 ms …   3.0 ms    30 runs
+ 
+Benchmark 2: author 42, posts_author
+  Time (mean ± σ):       2.1 ms ±   0.1 ms    [User: 0.8 ms, System: 1.2 ms]
+  Range (min … max):     2.0 ms …   2.5 ms    30 runs
+ 
+Summary
+  author 42, posts_author ran
+    1.34 ± 0.09 times faster than author 42, no index
+author 42, no index: n=30 median 2.718 ms, min 2.657, max 2.990, mean 2.760
+author 42, posts_author: n=30 median 2.010 ms, min 1.959, max 2.507, mean 2.067
+== timing 3: ORDER BY title, default sort memory and 16 KiB
+Benchmark 1: ORDER BY title, 4 MiB
+  Time (mean ± σ):       6.1 ms ±   0.1 ms    [User: 4.2 ms, System: 1.8 ms]
+  Range (min … max):     6.1 ms …   6.3 ms    30 runs
+ 
+Benchmark 2: ORDER BY title, PLATODB_SORT_MEM=16384
+  Time (mean ± σ):       7.3 ms ±   0.0 ms    [User: 4.9 ms, System: 2.3 ms]
+  Range (min … max):     7.3 ms …   7.4 ms    30 runs
+ 
+Summary
+  ORDER BY title, 4 MiB ran
+    1.19 ± 0.01 times faster than ORDER BY title, PLATODB_SORT_MEM=16384
+ORDER BY title, 4 MiB: n=30 median 6.114 ms, min 6.055, max 6.294, mean 6.138
+ORDER BY title, PLATODB_SORT_MEM=16384: n=30 median 7.302 ms, min 7.251, max 7.446, mean 7.314
+== the files after timing (unchanged by the SELECTs?)
+3811042138 4009984 b0/app.db
+2357322130 32 b0/app.db-wal
+841698784 9474048 b1/app.db
+2916604376 32 b1/app.db-wal
+1521582528 98304 p0/app.db
+1485410226 32 p0/app.db-wal
+3865896954 139264 p1/app.db
+984147134 32 p1/app.db-wal
+200946435 45056 u0/app.db
+1912609526 32 u0/app.db-wal
+1741547046 77824 u1/app.db
+1485410226 32 u1/app.db-wal
+== done
+#### page fetches with run.sh's indexes (users_city and users_city_name in the catalog)
+# VM dbv9, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 05:13 UTC
+created index users_city on users, 1000 entries
+created index users_city_name on users, 1000 entries
+$ PLATODB_PAGES=1 platodb sql app.db "SELECT id, title FROM posts WHERE author = 42"   (users + users_city + users_city_name + posts, as in run.sh)
+20 rows, 0 changes, 10085 instructions, 6054 page fetches
+created index posts_author on posts, 2000 entries
+20 rows, 0 changes, 210 instructions, 187 page fetches
+2000 rows, 0 changes, 26006 instructions, 6057 page fetches, 2000 pairs sorted
