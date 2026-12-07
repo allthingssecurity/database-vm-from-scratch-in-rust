@@ -6,7 +6,7 @@ reads through the WAL and writes changed pages only to it, and a fault-injecting
 tear unsynced writes. The CLI gains `platodb check`, `platodb wal`, `platodb checkpoint` and `debug commits`,
 `debug writer`, `debug crash` (the kill loop).
 
-**Machine:** your own (Linux, macOS or Windows). `run.sh` prints counts; the kill loop's counts depend on timing.
+**Machine:** your own (Linux or macOS; Windows comes later). `run.sh` prints counts; the kill loop's counts depend on timing.
 `bench.sh` prints commits per second, which depend on your machine and disk. The book's numbers come from the
 author's Mac and from the lab VM db1 (n2-standard-2, Local SSD, `WORK=/mnt/ssd/ch06`).
 
