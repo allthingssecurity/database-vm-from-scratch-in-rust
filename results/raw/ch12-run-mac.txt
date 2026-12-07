@@ -1,0 +1,143 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 01:37 UTC. Builds niced (-j4). Counts, no timings.
+$ SQLITE3=sqlite3 code/ch12-catalog/run.sh   (sqlite3 3.54.1, Homebrew)
+== native build
+-- keyspaces in the catalog
+created social.db: 1 page of 4096 bytes
+created sessions (text) -> (int, timestamp)
+created user_sessions (int, text) -> ()
+sessions (text) -> (int, timestamp), root page 2
+user_sessions (int, text) -> (), root page 3
+2 keyspaces
+('keyspace', 'sessions') => (2, 'text', 'int timestamp')
+('keyspace', 'user_sessions') => (3, 'int text', '')
+2 keys
+-- requests of the key-value front end
+0 rows, 2 changes, 10 instructions
+0 rows, 1 change, 6 instructions
+(42, ts:1796515200000000)
+1 row, 0 changes, 9 instructions
+(42, 'QaZ_4Y7kvR2OljSc6BiXEs')
+1 row, 0 changes, 12 instructions
+0 rows, 1 change, 5 instructions
+platodb: error 42804: r0 is text, the value is int
+platodb: error 42P01: keyspace "orders" does not exist
+-- the programs they compile to
+.program get.sessions
+.param r0 text
+.reg r1 bytes
+.reg r2 bytes
+.reg r3 int
+.reg r4 timestamp
+.cursor c0 sessions read
+
+        begin read                   ; 0
+        open c0                      ; 1
+        make_key r1, r0..r0          ; 2
+        seek_eq c0, r1, L8           ; 3
+        value r2, c0                 ; 4
+        column r3, r2, 0             ; 5
+        column r4, r2, 1             ; 6
+        emit r3..r4                  ; 7
+L8:     halt                         ; 8
+
+        begin write                  ; 0
+        open c0                      ; 1
+        make_key r3, r0..r0          ; 2
+        make_row r4, r1..r2          ; 3
+        put c0, r3, r4               ; 4
+        halt                         ; 5
+.cursor c0 user_sessions read
+
+        begin read                   ; 0
+        open c0                      ; 1
+        load r7, k0                  ; 2
+        make_key r1, r0..r0          ; 3
+        seek_ge c0, r1, L14          ; 4
+L5:     key r2, c0                   ; 5
+        key_column r4, r2, 0         ; 6
+        key_column r5, r2, 1         ; 7
+        is_distinct r6, r4, r0       ; 8
+        jump_if r6, L14              ; 9
+        emit r4..r5                  ; 10
+        next c0, L13                 ; 11
+        jump L14                     ; 12
+L13:    loop r7, L5                  ; 13
+L14:    halt                         ; 14
+-- the catalog is read-only to programs
+catalog.pasm: rejected 42501: permission denied: "catalog" is a system catalog (c0 is a write cursor)
+platodb: 1 program rejected
+-- a keyspace dropped
+dropped user_sessions
+sessions (text) -> (int, timestamp), root page 2
+1 keyspace
+social.db: ok, 2 keys, height 1; pages: 2 tree, 0 overflow, 1 free
+-- the sessions app
+batch: 604 instructions, 500 parameters
+last batch: 200 changes, 604 instructions
+D8o3Zyf-_QXRKqdaiqACub: user 38, expires ts:1796960239411054
+user 38: 14 sessions, 108 instructions
+expire at 2026-12-17: 968 changes, 8426 instructions
+sessions: 516 keys left
+user_sessions: 516 keys left
+sessions (text) -> (int, timestamp), root page 2
+user_sessions (int, text) -> (), root page 3
+2 keyspaces
+app.db: ok, 1035 keys, height 2; pages: 30 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 82 lines
+== the conformance suite
+  kv/keyspaces.kv       30 commands  pass
+  kv/programs.kv        16 commands  pass
+  kv/requests.kv        29 commands  pass
+17 files, 193 cases: all pass
+transcript: 482 lines, crc32c 7236b85a
+== the same, wasm32-wasip2 build
+17 files, 193 cases: all pass
+transcript: 482 lines, crc32c 7236b85a
+suite: native and wasm identical, 482 lines
+== the same keyspaces as SQLite tables
+3.54.1 2026-10-16 14
+table|sessions|2|CREATE TABLE sessions(token TEXT PRIMARY KEY, user INT, expires INT)
+  WITHOUT ROWID
+table|user_sessions|3|CREATE TABLE user_sessions(user INT, token TEXT, PRIMARY KEY (user, token))
+  WITHOUT ROWID
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     11    0                    0   Start at 11
+1     OpenRead       1     2     0     k(1,)          2   root=2 iDb=0; sqlite_autoindex_sessions_1
+2     Variable       1     1     0                    0   r[1]=parameter(1)
+3     IsNull         1     10    0                    0   if r[1]==NULL goto 10
+4     Affinity       1     1     0     B              0   affinity(r[1])
+5     SeekGE         1     10    1     1              0   key=r[1]
+6     IdxGT          1     10    1     1              0   key=r[1]
+7     Column         1     1     2                    0   r[2]= cursor 1 column 1
+8     Column         1     2     3                    0   r[3]= cursor 1 column 2
+9     ResultRow      2     2     0                    0   output=r[2..3]
+10    Halt           0     0     0                    0   
+11    Transaction    0     0     2     0              1   usesStmtJournal=0
+12    Goto           0     1     0                    0   
+38|1796960239411054
+VM-steps: 12
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     19    0                    0   Start at 19
+1     OpenWrite      1     2     0     k(1,)          0   root=2 iDb=0; sqlite_autoindex_sessions_1
+2     Variable       1     2     0                    0   r[2]=parameter(1)
+3     Variable       2     3     0                    0   r[3]=parameter(2)
+4     Variable       3     4     0                    0   r[4]=parameter(3)
+5     Null           0     1     0                    0   r[1]=NULL
+6     HaltIfNull     1299  2     2     sessions.token 1   if r[2]=null halt
+7     Affinity       2     3     0     BDD            0   affinity(r[2..4])
+8     Noop           0     0     0                    0   prep index sqlite_autoindex_sessions_1
+9     SCopy          2     6     0                    0   r[6]=r[2]; token
+10    SCopy          3     7     0                    0   r[7]=r[3]; user
+11    SCopy          4     8     0                    0   r[8]=r[4]; expires
+12    MakeRecord     6     3     5                    0   r[5]=mkrec(r[6..8]); for sqlite_autoindex_sessions_1
+13    NoConflict     1     15    6     1              0   key=r[6]
+14    Delete         1     0     0     sessions       0   
+15    Integer        0     10    0                    0   r[10]=0
+16    Insert         1     5     10    sessions       64  intkey=r[10] data=r[5]
+17    IdxInsert      1     5     6     1              17  key=r[5]
+18    Halt           0     0     0                    0   
+19    Transaction    0     1     2     0              1   usesStmtJournal=0
+20    Goto           0     1     0                    0   
