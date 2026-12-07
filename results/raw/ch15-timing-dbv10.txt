@@ -1,0 +1,334 @@
+# Chapter 15 timings (the three LINUX-TIMING markers), verifier's run on lab VM dbv10: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up with setup-vm.sh as in chapter 2; databases on the SSD (/mnt/ssd, ext4). Tag ch15 (cee533b), release build. Each timed command is one process (platodb sql or sqlite3: start, open, compile, run, close), timed by hyperfine 1.18.0 with -N (no shell), 5 warm-up runs then the runs each marker asks for (1,000 for 15.2, 100 for 15.9; 100 for 15.4, which names no count), warm page cache (nothing dropped; the warm-ups read the files), output to /dev/null; median, min and max computed from hyperfine's JSON. SELECT 1 measures the process and the file alone (1,000 runs, platodb and sqlite3). The databases are built as run.sh builds them: d0 users + posts + follows, d1 also posts_author, d2 also ANALYZE; SQLite (official 3.54.1 sqlite-tools build) s1 with posts_author, s2 the same after ANALYZE. The counts under 'plans and counts' match run.sh and the chapter (EXPLAIN ANALYZE's run counts; PLATODB_PAGES=1 adds the compile's fetches). The SELECTs left every file unchanged (cksum before and after).
+# VM dbv10, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 06:19 UTC
+$ bash t15.sh   (the script, then its log)
+#!/bin/bash
+# Verifier's timings for chapter 15's three LINUX-TIMING markers on dbv10
+# (n2-standard-2, databases on the Local SSD at /mnt/ssd, ext4). Release
+# build of the ch15 tag. Each command is one process (`platodb sql` or
+# `sqlite3`: start, open, compile, run, close), timed by hyperfine -N (no
+# shell) after 5 warm-up runs, warm page cache (nothing dropped; the
+# warm-ups read the files). Output goes to /dev/null. Median, min and max
+# from the JSON. Runs per command as each marker asks: 1,000 for 15.2,
+# 100 for 15.9; 100 for 15.4, which names no count.
+set -e
+P=$HOME/code/platodb/target/release/platodb
+APP=$HOME/code/platodb/target/release/examples/users
+H=$HOME/code/ch15-planner
+T=/mnt/ssd/t15
+rm -rf "$T"; mkdir -p "$T"; cd "$T"
+TL="SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42"
+CEL="SELECT f.src, p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.dst = 1"
+ALL="SELECT count(*), sum(f.src), sum(p.id) FROM follows f JOIN posts p ON p.author = f.dst"
+echo "== machine"
+nproc; lscpu | grep 'Model name'; free -m | head -2
+findmnt -no SOURCE,TARGET,FSTYPE --target "$T"
+hyperfine --version; sqlite3 --version | cut -d' ' -f1-2
+echo "== the databases, as run.sh builds them"
+# d0: users, posts, follows; d1: + posts_author; d2: + posts_author + ANALYZE
+for d in d0 d1 d2; do
+  mkdir -p $d
+  (cd $d && $APP app.db users.sql | tail -1
+   $P sql app.db < "$H/../ch14-indexes/posts.sql" | tail -1
+   $P sql app.db < "$H/follows.sql" | tail -1)
+done
+$P sql d1/app.db "CREATE INDEX posts_author ON posts (author)"
+$P sql d2/app.db "CREATE INDEX posts_author ON posts (author)"
+$P sql d2/app.db "ANALYZE"
+# SQLite, loaded as run.sh loads it: s1 with posts_author, s2 the same
+# after ANALYZE.
+for s in s1 s2; do
+  sqlite3 $s.sqlite < d0/users.sql
+  sed 's/int PRIMARY KEY/INTEGER PRIMARY KEY/' "$H/../ch14-indexes/posts.sql" |
+    sqlite3 $s.sqlite
+  sqlite3 $s.sqlite < "$H/follows.sql"
+  sqlite3 $s.sqlite "CREATE INDEX posts_author ON posts (author)"
+done
+sqlite3 s2.sqlite "ANALYZE"
+sqlite3 s2.sqlite "SELECT * FROM sqlite_stat1"
+ls -l d0 d1 d2 s1.sqlite s2.sqlite
+echo "== plans and counts for each timed command"
+c() { echo "\$ $*"; env "$@" 2>&1; }
+ct() { echo "\$ $*"; env "$@" 2>&1 | tail -1; }
+c $P sql d0/app.db "SELECT 1"
+c PLATODB_DISABLE=hash $P sql d0/app.db "EXPLAIN ANALYZE $TL"
+c $P sql d0/app.db "EXPLAIN ANALYZE $TL"
+c $P sql d1/app.db "EXPLAIN ANALYZE $TL"
+ct PLATODB_PAGES=1 PLATODB_DISABLE=hash $P sql d0/app.db "$TL"
+ct PLATODB_PAGES=1 $P sql d0/app.db "$TL"
+ct PLATODB_PAGES=1 $P sql d1/app.db "$TL"
+c PLATODB_DISABLE=index,nested $P sql d2/app.db "EXPLAIN ANALYZE $ALL"
+c PLATODB_SORT_MEM=16384 PLATODB_DISABLE=index,nested $P sql d2/app.db "EXPLAIN ANALYZE $ALL"
+c PLATODB_PAGES=1 PLATODB_DISABLE=index,nested $P sql d2/app.db "$ALL"
+c PLATODB_PAGES=1 PLATODB_SORT_MEM=16384 PLATODB_DISABLE=index,nested $P sql d2/app.db "$ALL"
+c $P sql d1/app.db "EXPLAIN ANALYZE $CEL"
+c $P sql d2/app.db "EXPLAIN ANALYZE $CEL"
+ct PLATODB_PAGES=1 $P sql d1/app.db "$CEL"
+ct PLATODB_PAGES=1 $P sql d2/app.db "$CEL"
+for s in s1 s2; do
+  echo "\$ sqlite3 $s.sqlite (EXPLAIN QUERY PLAN, VM steps, rows) CEL"
+  sqlite3 $s.sqlite "EXPLAIN QUERY PLAN $CEL"
+  printf '.stats vmstep\n%s;\n' "$CEL" | sqlite3 $s.sqlite | tail -1
+  sqlite3 $s.sqlite "$CEL" | wc -l
+done
+echo "== the files before timing"
+cksum d*/app.db* s*.sqlite
+summ() {
+  python3 - "$1" <<'EOF'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}, mean {statistics.mean(t):.3f},"
+          f" total {sum(t) / 1000:.3f} s")
+EOF
+}
+hf() {
+  name=$1; runs=$2; shift 2
+  hyperfine -N --warmup 5 --runs "$runs" --style basic \
+    --export-json "$name.json" "$@" 2>&1
+  summ "$name.json"
+}
+echo "== timing 0: process start, open and close (SELECT 1), 1,000 runs"
+hf start 1000 -n "platodb SELECT 1" "$P sql d0/app.db 'SELECT 1'" \
+  -n "sqlite3 SELECT 1" "sqlite3 s1.sqlite 'SELECT 1'"
+echo "== timing 1 (15.2): user 42's timeline by each method, 1,000 runs each"
+hf tl 1000 \
+  -n "TL nested loop (PLATODB_DISABLE=hash, no posts_author)" \
+  "env PLATODB_DISABLE=hash $P sql d0/app.db \"$TL\"" \
+  -n "TL hash join (default, no posts_author)" "$P sql d0/app.db \"$TL\"" \
+  -n "TL index nested loop (posts_author)" "$P sql d1/app.db \"$TL\""
+echo "== timing 2 (15.4): every follow with its user's posts, hash forced, 1 batch and 8, 100 runs each"
+hf all 100 \
+  -n "ALL hash join, 4 MiB (1 batch)" \
+  "env PLATODB_DISABLE=index,nested $P sql d2/app.db \"$ALL\"" \
+  -n "ALL hash join, PLATODB_SORT_MEM=16384 (8 batches)" \
+  "env PLATODB_SORT_MEM=16384 PLATODB_DISABLE=index,nested $P sql d2/app.db \"$ALL\""
+echo "== timing 3 (15.9): followers of user 1 and their posts, 100 runs each"
+hf cel 100 \
+  -n "CEL before ANALYZE (index nested loop)" "$P sql d1/app.db \"$CEL\"" \
+  -n "CEL after ANALYZE (hash join)" "$P sql d2/app.db \"$CEL\"" \
+  -n "CEL SQLite 3.54.1, before ANALYZE" "sqlite3 s1.sqlite \"$CEL\"" \
+  -n "CEL SQLite 3.54.1, after ANALYZE" "sqlite3 s2.sqlite \"$CEL\""
+echo "== the files after timing (unchanged by the SELECTs?)"
+cksum d*/app.db* s*.sqlite
+echo "== done"
+#### log
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         649        3747          36        3871        7284
+/dev/nvme0n1 /mnt/ssd ext4
+hyperfine 1.18.0
+3.54.1 2026-10-16
+== the databases, as run.sh builds them
+1000 rows, 4004 instructions
+0 rows, 1000 changes, 18010 instructions
+0 rows, 999 changes, 25991 instructions
+1000 rows, 4004 instructions
+0 rows, 1000 changes, 18010 instructions
+0 rows, 999 changes, 25991 instructions
+1000 rows, 4004 instructions
+0 rows, 1000 changes, 18010 instructions
+0 rows, 999 changes, 25991 instructions
+created index posts_author on posts, 2000 entries
+created index posts_author on posts, 2000 entries
+analyzed follows (2998 rows), posts (2000 rows), users (1000 rows)
+follows|sqlite_autoindex_follows_1|2998 3 1
+posts|posts_author|2000 20
+users||1000
+-rw-r--r-- 1 user user 217088 Dec  7 06:19 s1.sqlite
+-rw-r--r-- 1 user user 221184 Dec  7 06:19 s2.sqlite
+
+d0:
+total 248
+-rw-rw-r-- 1 user user 180224 Dec  7 06:19 app.db
+-rw-rw-r-- 1 user user     32 Dec  7 06:19 app.db-wal
+-rw-rw-r-- 1 user user  67380 Dec  7 06:19 users.sql
+
+d1:
+total 288
+-rw-rw-r-- 1 user user 221184 Dec  7 06:19 app.db
+-rw-rw-r-- 1 user user     32 Dec  7 06:19 app.db-wal
+-rw-rw-r-- 1 user user  67380 Dec  7 06:19 users.sql
+
+d2:
+total 292
+-rw-rw-r-- 1 user user 225280 Dec  7 06:19 app.db
+-rw-rw-r-- 1 user user     32 Dec  7 06:19 app.db-wal
+-rw-rw-r-- 1 user user  67380 Dec  7 06:19 users.sql
+== plans and counts for each timed command
+$ /home/user/code/platodb/target/release/platodb sql d0/app.db SELECT 1
+columns: ?column? int
+(1)
+1 row, 0 changes, 3 instructions
+$ PLATODB_DISABLE=hash /home/user/code/platodb/target/release/platodb sql d0/app.db EXPLAIN ANALYZE SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42
+1 search follows AS f by its key (f.src = 42) (est 5 rows, cost 19; actual 3 rows)
+2 nested loop, each time scan posts AS p, filter p.author = f.dst (est 25 rows, cost 15019; actual 40 rows)
+run: 40 rows, 30108 instructions, 18122 page fetches
+$ /home/user/code/platodb/target/release/platodb sql d0/app.db EXPLAIN ANALYZE SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42
+1 search follows AS f by its key (f.src = 42) (est 5 rows, cost 19; actual 3 rows)
+2 build a hash table (1 batch) from scan posts AS p (est 1000 rows; actual 2000 rows)
+2 hash join posts AS p on p.author = f.dst (est 25 rows, cost 4049; actual 40 rows)
+run: 40 rows, 20237 instructions, 6050 page fetches, 2000 pairs hashed in 1 batch
+$ /home/user/code/platodb/target/release/platodb sql d1/app.db EXPLAIN ANALYZE SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42
+1 search follows AS f by its key (f.src = 42) (est 5 rows, cost 19; actual 3 rows)
+2 nested loop, search posts AS p by index posts_author (p.author = f.dst) (est 25 rows, cost 214; actual 40 rows)
+run: 40 rows, 361 instructions, 349 page fetches
+$ PLATODB_PAGES=1 PLATODB_DISABLE=hash /home/user/code/platodb/target/release/platodb sql d0/app.db SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42
+40 rows, 0 changes, 30108 instructions, 18148 page fetches
+$ PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql d0/app.db SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42
+40 rows, 0 changes, 20237 instructions, 6076 page fetches, 2000 pairs hashed
+$ PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql d1/app.db SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42
+40 rows, 0 changes, 361 instructions, 381 page fetches
+$ PLATODB_DISABLE=index,nested /home/user/code/platodb/target/release/platodb sql d2/app.db EXPLAIN ANALYZE SELECT count(*), sum(f.src), sum(p.id) FROM follows f JOIN posts p ON p.author = f.dst
+1 scan posts AS p (est 2000 rows, cost 6000; actual 2000 rows)
+2 build a hash table (1 batch) from scan follows AS f (est 2998 rows; actual 2998 rows)
+2 hash join follows AS f on f.dst = p.author (est 6008 rows, cost 26000; actual 24180 rows)
+then aggregate
+run: 1 row, 360335 instructions, 12093 page fetches, 2998 pairs hashed in 1 batch
+$ PLATODB_SORT_MEM=16384 PLATODB_DISABLE=index,nested /home/user/code/platodb/target/release/platodb sql d2/app.db EXPLAIN ANALYZE SELECT count(*), sum(f.src), sum(p.id) FROM follows f JOIN posts p ON p.author = f.dst
+1 scan follows AS f (est 2998 rows, cost 8994; actual 23984 rows)
+2 build a hash table (8 batches) from scan posts AS p (est 2000 rows; actual 2000 rows)
+2 hash join posts AS p on p.author = f.dst (est 6008 rows, cost 88998; actual 24180 rows)
+then aggregate
+run: 1 row, 504257 instructions, 54464 page fetches, 2000 pairs hashed in 8 batches
+$ PLATODB_PAGES=1 PLATODB_DISABLE=index,nested /home/user/code/platodb/target/release/platodb sql d2/app.db SELECT count(*), sum(f.src), sum(p.id) FROM follows f JOIN posts p ON p.author = f.dst
+columns: count int, sum int, sum int
+(24180, 11232280, 25173660)
+1 row, 0 changes, 360335 instructions, 12165 page fetches, 2998 pairs hashed
+$ PLATODB_PAGES=1 PLATODB_SORT_MEM=16384 PLATODB_DISABLE=index,nested /home/user/code/platodb/target/release/platodb sql d2/app.db SELECT count(*), sum(f.src), sum(p.id) FROM follows f JOIN posts p ON p.author = f.dst
+columns: count int, sum int, sum int
+(24180, 11232280, 25173660)
+1 row, 0 changes, 504257 instructions, 54536 page fetches, 2000 pairs hashed in 8 batches (17 pages written, 10 pages read)
+$ /home/user/code/platodb/target/release/platodb sql d1/app.db EXPLAIN ANALYZE SELECT f.src, p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.dst = 1
+1 scan follows AS f, filter f.dst = 1 (est 5 rows, cost 3000; actual 999 rows)
+2 nested loop, search posts AS p by index posts_author (p.author = f.dst) (est 25 rows, cost 3195; actual 19980 rows)
+run: 19980 rows, 181830 instructions, 169895 page fetches
+$ /home/user/code/platodb/target/release/platodb sql d2/app.db EXPLAIN ANALYZE SELECT f.src, p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.dst = 1
+1 scan follows AS f, filter f.dst = 1 (est 999 rows, cost 8994; actual 999 rows)
+2 build a hash table (1 batch) from scan posts AS p (est 2000 rows; actual 2000 rows)
+2 hash join posts AS p on p.author = f.dst (est 2002 rows, cost 19995; actual 19980 rows)
+run: 19980 rows, 138895 instructions, 12093 page fetches, 2000 pairs hashed in 1 batch
+$ PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql d1/app.db SELECT f.src, p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.dst = 1
+19980 rows, 0 changes, 181830 instructions, 169927 page fetches
+$ PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql d2/app.db SELECT f.src, p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.dst = 1
+19980 rows, 0 changes, 138895 instructions, 12165 page fetches, 2000 pairs hashed
+$ sqlite3 s1.sqlite (EXPLAIN QUERY PLAN, VM steps, rows) CEL
+QUERY PLAN
+|--SEARCH p USING INDEX posts_author (author=?)
+`--SCAN f USING COVERING INDEX sqlite_autoindex_follows_1
+VM-steps: 239913
+19980
+$ sqlite3 s2.sqlite (EXPLAIN QUERY PLAN, VM steps, rows) CEL
+QUERY PLAN
+|--SEARCH p USING INDEX posts_author (author=?)
+`--SCAN f USING COVERING INDEX sqlite_autoindex_follows_1
+VM-steps: 239913
+19980
+== the files before timing
+1696550158 180224 d0/app.db
+984147134 32 d0/app.db-wal
+3117667542 221184 d1/app.db
+380086420 32 d1/app.db-wal
+1558180260 225280 d2/app.db
+1236569471 32 d2/app.db-wal
+3802858915 217088 s1.sqlite
+639929924 221184 s2.sqlite
+== timing 0: process start, open and close (SELECT 1), 1,000 runs
+Benchmark 1: platodb SELECT 1
+  Time (mean ± σ):       1.9 ms ±   0.1 ms    [User: 0.6 ms, System: 1.3 ms]
+  Range (min … max):     1.8 ms …   2.4 ms    1000 runs
+ 
+Benchmark 2: sqlite3 SELECT 1
+  Time (mean ± σ):       1.3 ms ±   0.0 ms    [User: 0.5 ms, System: 0.7 ms]
+  Range (min … max):     1.3 ms …   1.6 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  sqlite3 SELECT 1 ran
+    1.45 ± 0.09 times faster than platodb SELECT 1
+platodb SELECT 1: n=1000 median 1.877 ms, min 1.762, max 2.360, mean 1.913, total 1.913 s
+sqlite3 SELECT 1: n=1000 median 1.319 ms, min 1.272, max 1.569, mean 1.324, total 1.324 s
+== timing 1 (15.2): user 42's timeline by each method, 1,000 runs each
+Benchmark 1: TL nested loop (PLATODB_DISABLE=hash, no posts_author)
+  Time (mean ± σ):       5.3 ms ±   0.4 ms    [User: 3.5 ms, System: 1.8 ms]
+  Range (min … max):     5.1 ms …   9.7 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: TL hash join (default, no posts_author)
+  Time (mean ± σ):       4.4 ms ±   0.1 ms    [User: 2.8 ms, System: 1.5 ms]
+  Range (min … max):     4.1 ms …   5.0 ms    1000 runs
+ 
+Benchmark 3: TL index nested loop (posts_author)
+  Time (mean ± σ):       2.4 ms ±   0.1 ms    [User: 1.0 ms, System: 1.3 ms]
+  Range (min … max):     2.2 ms …   3.1 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  TL index nested loop (posts_author) ran
+    1.86 ± 0.10 times faster than TL hash join (default, no posts_author)
+    2.26 ± 0.19 times faster than TL nested loop (PLATODB_DISABLE=hash, no posts_author)
+TL nested loop (PLATODB_DISABLE=hash, no posts_author): n=1000 median 5.262 ms, min 5.067, max 9.655, mean 5.326, total 5.326 s
+TL hash join (default, no posts_author): n=1000 median 4.344 ms, min 4.146, max 5.007, mean 4.377, total 4.377 s
+TL index nested loop (posts_author): n=1000 median 2.326 ms, min 2.209, max 3.073, mean 2.355, total 2.355 s
+== timing 2 (15.4): every follow with its user's posts, hash forced, 1 batch and 8, 100 runs each
+Benchmark 1: ALL hash join, 4 MiB (1 batch)
+  Time (mean ± σ):      16.1 ms ±   0.5 ms    [User: 13.4 ms, System: 2.5 ms]
+  Range (min … max):    15.7 ms …  19.3 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: ALL hash join, PLATODB_SORT_MEM=16384 (8 batches)
+  Time (mean ± σ):      25.9 ms ±   0.3 ms    [User: 23.0 ms, System: 2.8 ms]
+  Range (min … max):    25.4 ms …  27.5 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  ALL hash join, 4 MiB (1 batch) ran
+    1.61 ± 0.05 times faster than ALL hash join, PLATODB_SORT_MEM=16384 (8 batches)
+ALL hash join, 4 MiB (1 batch): n=100 median 16.000 ms, min 15.692, max 19.266, mean 16.113, total 1.611 s
+ALL hash join, PLATODB_SORT_MEM=16384 (8 batches): n=100 median 25.805 ms, min 25.442, max 27.474, mean 25.874, total 2.587 s
+== timing 3 (15.9): followers of user 1 and their posts, 100 runs each
+Benchmark 1: CEL before ANALYZE (index nested loop)
+  Time (mean ± σ):      56.9 ms ±   0.5 ms    [User: 51.7 ms, System: 5.1 ms]
+  Range (min … max):    56.0 ms …  59.4 ms    100 runs
+ 
+Benchmark 2: CEL after ANALYZE (hash join)
+  Time (mean ± σ):      35.8 ms ±   0.7 ms    [User: 30.2 ms, System: 5.4 ms]
+  Range (min … max):    35.2 ms …  41.5 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: CEL SQLite 3.54.1, before ANALYZE
+  Time (mean ± σ):      11.3 ms ±   0.2 ms    [User: 10.3 ms, System: 0.9 ms]
+  Range (min … max):    11.1 ms …  11.9 ms    100 runs
+ 
+Benchmark 4: CEL SQLite 3.54.1, after ANALYZE
+  Time (mean ± σ):      11.4 ms ±   0.2 ms    [User: 10.4 ms, System: 0.9 ms]
+  Range (min … max):    11.2 ms …  11.9 ms    100 runs
+ 
+Summary
+  CEL SQLite 3.54.1, before ANALYZE ran
+    1.01 ± 0.02 times faster than CEL SQLite 3.54.1, after ANALYZE
+    3.16 ± 0.07 times faster than CEL after ANALYZE (hash join)
+    5.03 ± 0.08 times faster than CEL before ANALYZE (index nested loop)
+CEL before ANALYZE (index nested loop): n=100 median 56.870 ms, min 55.956, max 59.409, mean 56.922, total 5.692 s
+CEL after ANALYZE (hash join): n=100 median 35.649 ms, min 35.201, max 41.537, mean 35.769, total 3.577 s
+CEL SQLite 3.54.1, before ANALYZE: n=100 median 11.270 ms, min 11.112, max 11.904, mean 11.314, total 1.131 s
+CEL SQLite 3.54.1, after ANALYZE: n=100 median 11.401 ms, min 11.221, max 11.880, mean 11.428, total 1.143 s
+== the files after timing (unchanged by the SELECTs?)
+1696550158 180224 d0/app.db
+984147134 32 d0/app.db-wal
+3117667542 221184 d1/app.db
+380086420 32 d1/app.db-wal
+1558180260 225280 d2/app.db
+1236569471 32 d2/app.db-wal
+3802858915 217088 s1.sqlite
+639929924 221184 s2.sqlite
+== done
+exit 0
