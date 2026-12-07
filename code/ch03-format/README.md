@@ -5,7 +5,7 @@ header on page 0, the 16-byte page header and a hand-written CRC32C) and gives t
 `inspect` and the `debug` tools (`key`, `decode`, `sort`, `row`, `crc32c`, `dump`, `flip`). The key encoding
 vectors every implementation must reproduce are in `code/platodb/conformance/format/keys.txt`.
 
-**Machine:** your own (Linux, macOS or Windows). No lab VM.
+**Machine:** your own (Linux or macOS; Windows comes later). No lab VM.
 
 ## Run it
 
