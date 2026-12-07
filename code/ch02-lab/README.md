@@ -5,7 +5,7 @@ the wasmtime CLI), creates the platodb workspace (`code/platodb`, one crate: `pl
 runs `platodb --version` natively and as WebAssembly. It also sets up the optional measuring VM on Google Cloud
 (`code/lab`).
 
-**Machine:** your own (Linux, macOS or Windows). `vm-check.sh` and `lazyinit.sh` run on a lab VM made with
+**Machine:** your own (Linux or macOS; Windows comes later). `vm-check.sh` and `lazyinit.sh` run on a lab VM made with
 `code/lab/ssd-vm.sh` and `code/lab/setup-vm.sh` (n2-standard-2 + Local SSD, about $0.14 an hour).
 
 ## Run it
@@ -63,7 +63,7 @@ place of `Community`), rustup (on ARM, `aarch64-pc-windows-msvc` in the address)
 
 The pinned toolchain (section 2.3): the first rustup or cargo command in `code/platodb` installs what
 `rust-toolchain.toml` names (`ch02-toolchain-mac.txt`). With `RUSTUP_AUTO_INSTALL=0`, the second line does it
-instead, as CI does:
+instead:
 
 ```
 $ cd code/platodb
@@ -98,7 +98,7 @@ $ wasmtime run target/wasm32-wasip2/release/platodb.wasm --version
 $ wasmtime run target/wasm32-wasip2/release/platodb.wasm --frobnicate; echo "exit status $?"
 ```
 
-The measuring VM's life (section 2.8), from `code/lab` on your machine: create it with a Local SSD
+The measuring VM's life (section 2.7), from `code/lab` on your machine: create it with a Local SSD
 (`ch02-create-db1.txt`), install Rust, wasmtime, PostgreSQL 19 and SQLite 3.54.1 (`ch02-setup-db1.txt`), copy
 the code, log in:
 
@@ -111,7 +111,7 @@ $ ./on.sh db1
 
 On the VM, in `~/code/ch02-lab`: the versions, the disks and the fdatasync check (`ch02-vm-check-db1.txt`), the
 five tests and the run (`ch02-build-db1.txt`, `ch02-run-db1.txt`), and, only on a VM whose SSD holds nothing you
-want, the ext4 lazy-initialisation check of the side note in section 2.9 (`ch02-lazyinit-db1.txt`; it ERASES
+want, the ext4 lazy-initialisation check of the side note in section 2.8 (`ch02-lazyinit-db1.txt`; it ERASES
 `/mnt/ssd`):
 
 ```
@@ -131,4 +131,5 @@ $ gcloud compute disks list
 
 ## Results
 
-`results/raw/ch02-*-mac.txt` (the author's Mac), `ch02-*-db1.txt` (n2-standard-2), CI: `ch02-ci-*.txt`.
+`results/raw/ch02-*-mac.txt` (the author's Mac), `ch02-*-db1.txt` (n2-standard-2); the Linux verification run is
+`results/verify/ch02-dbv1.txt`.
