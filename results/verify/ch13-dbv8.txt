@@ -1,0 +1,1156 @@
+# Verification of chapter 13 on lab VM dbv8 (fresh e2-standard-4, x86-64, made with code/lab/free-vm.sh dbv8 e2-standard-4 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f), and copied to the VM first with copy-to.sh). Tag ch13 (8cf5647) checked out in a worktree and pushed fresh with code/lab/push.sh dbv8 platodb ch13-sql. Pass 1 ran under flock on the VM's lock (setsid nohup into ~/ch13.log), pass 2 under locked.sh; both saved here with record.sh. Result: fmt and clippy -D warnings clean (native and wasm32-wasip2); build.sh 123 tests pass, 0 fail; round trip 10000 statements (1183541 bytes) parse back, 20000 damaged: 2710 parsed, 17290 refused (17011 of them 42601), 0 panics, 745 compiled, all verified (SQLSTATE counts as on the Mac); SQLITE3=sqlite3 run.sh: its 201 output lines identical to results/raw/ch13-run-mac.txt (no line differs): Pune query 12 insns = SQLite EXPLAIN 12, PK lookup 9 vs SQLite 10 (VM-steps 10/7), Pune scan 5245 insns vs SQLite VM-steps 3247, users app 10 insns lookup, 6 miss, 69 rows, row 1 after 6 insns, 4004 for the full scan, SQLite CREATE TABLE 31 instructions; native and wasm32-wasip2 story both 99 lines (cksum 4058109236), same users.sql; suite 22 files 294 cases all pass, transcript 1024 lines crc32c d31a05be, native = wasm. Chapter 11 verdicts on this build: 192 damaged load, 43 rejected, 149 verified, 10493 lines crc32c bae26a44, native = wasm byte-identical. Pass 3: the suite without sql/ (17 files, 193 cases) on this build gives the chapter 12 transcript, 482 lines, crc32c 7236b85a. README by-hand commands all ran as the chapter shows (CREATE TABLE, social.sql, EXPLAIN, FORM, catalog, EXPLAIN CREATE TABLE, unterminated string, the two-row INSERT 23505 at instruction 15 with Kay's insert at instruction 8 and rolled back, ?column? names); platodb-sql/src is 2923 lines. pg.sql on PostgreSQL 19.0: all 333 lines identical to results/raw/ch13-pg-db13pg.txt apart from its header; the chapter's own unterminated 'Pune statement gives the same message, LINE and caret as platodb. check-listings.py on the Mac, ch13-sql.md against the ch13 tree: 0 problems. PostgreSQL REL_19_0 source checked: gram.y (20077 lines) a_expr rule '-' a_expr %prec UMINUS calls doNegate (gram.y:15253), which negates an A_Const Integer or Float in place and otherwise builds a unary minus (gram.y:19459); tcop/postgres.c pg_plan_queries: "Utility commands require no planning" for CMD_UTILITY; pquery.c PortalRunUtility calls ProcessUtility (utility.c:501, "general utility function invoker"), which reaches ProcessUtilitySlow (utility.c:1091), case T_CreateStmt (utility.c:1135). No code fix needed.
+# VM dbv8, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-07 03:29 UTC
+#### pass 1: ~/ch13.log (tag ch13 = 8cf5647, pushed with push.sh dbv8 platodb ch13-sql from a worktree of the tag; push.sh added ch02-lab..ch12-catalog itself)
+== machine
+$ nproc; free -g | head -2; lsb_release -ds; uname -m
+4
+               total        used        free      shared  buff/cache   available
+Mem:              15           0          12           0           2          14
+Ubuntu 24.04.5 LTS
+x86_64
+[exit 0]
+== tools
+$ rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr "
+" " "; echo; wasmtime --version; sqlite3 --version | cut -d" " -f1-2; psql --version; ldd --version | head -1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/home/user/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy (native)
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded libc v0.2.191
+    Checking platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+   Compiling libc v0.2.191
+    Checking platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/home/user/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/home/user/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.87s
+[exit 0]
+== cargo clippy (wasm32-wasip2)
+$ cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings
+    Checking platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/home/user/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/home/user/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 4.32s
+[exit 0]
+== ./build.sh (cargo build + cargo test)
+$ cd ../ch13-sql && ./build.sh
+   Compiling libc v0.2.191
+   Compiling platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+   Compiling platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+   Compiling platodb-sql v0.1.0 (/home/user/code/platodb/platodb-sql)
+   Compiling platodb v0.1.0 (/home/user/code/platodb/platodb)
+   Compiling platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.71s
+   Compiling platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+   Compiling platodb-sql v0.1.0 (/home/user/code/platodb/platodb-sql)
+   Compiling platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+   Compiling platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+   Compiling platodb v0.1.0 (/home/user/code/platodb/platodb)
+   Compiling platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.02s
+     Running unittests src/lib.rs (target/debug/build/platodb/c0bf4d7aa442e0dc/out/platodb-c0bf4d7aa442e0dc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/api.rs (target/debug/build/platodb/fb5e0e53afbed747/out/api-fb5e0e53afbed747)
+
+running 8 tests
+test a_limited_scan_has_a_static_bound ... ok
+test errors_name_the_keyspace ... ok
+test every_program_the_front_end_makes_is_verified ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test prepare_bind_step_column ... ok
+test put_get_delete_through_the_api ... ok
+test the_text_form_runs_commands ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/sql.rs (target/debug/build/platodb/748549032c0bafc4/out/sql-748549032c0bafc4)
+
+running 5 tests
+test errors_point_into_the_text ... ok
+test a_failed_insert_changes_nothing ... ok
+test parameters_take_their_types_from_where_they_stand ... ok
+test a_statement_in_its_run_holds_the_database ... ok
+test step_stops_at_each_row ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+
+     Running unittests src/main.rs (target/debug/build/platodb-cli/410e88bc5b71fe11/out/platodb-410e88bc5b71fe11)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::version_flags ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/316a9b66264f7b90/out/format-316a9b66264f7b90)
+
+running 3 tests
+test key_bytes ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+test init_then_inspect ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/front.rs (target/debug/build/platodb-cli/642e5f939b4be511/out/front-642e5f939b4be511)
+
+running 1 test
+test keyspaces_requests_and_check ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/ac870dc4c8000573/out/pool-ac870dc4c8000573)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/stored.rs (target/debug/build/platodb-cli/dd17811bf6e5e049/out/stored-dd17811bf6e5e049)
+
+running 2 tests
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/2a9cc77b7a7fab54/out/tree-2a9cc77b7a7fab54)
+
+running 3 tests
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test kv_put_get_scan_delete ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/f1204e8ac7a5eb47/out/txn-f1204e8ac7a5eb47)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/22ab46f336526944/out/version-22ab46f336526944)
+
+running 2 tests
+test rejects_an_unknown_argument ... ok
+test prints_its_version ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vm.rs (target/debug/build/platodb-cli/f562099107a93404/out/vm-f562099107a93404)
+
+running 1 test
+test scan_insert_rotate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-conformance/c93cbd684c8a4632/out/platodb_conformance-c93cbd684c8a4632)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/platodb-conformance/98ea3e239b0bf7d2/out/platodb_conformance-98ea3e239b0bf7d2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/suite.rs (target/debug/build/platodb-conformance/c97ab35c858746cf/out/suite-c97ab35c858746cf)
+
+running 1 test
+test every_case_gives_the_expected_bytes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 20 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test value::tests::type_order ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test single_terminator_breaks_descending ... ok
+test byte_exact_vectors ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 1 test
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-sql/ee7ebc275db40d8a/out/platodb_sql-ee7ebc275db40d8a)
+
+running 8 tests
+test bind::tests::timestamps_from_text ... ok
+test lexer::tests::a_select_in_tokens ... ok
+test lexer::tests::errors_point_at_the_token ... ok
+test parser::tests::a_bare_alias_moves_the_error ... ok
+test lexer::tests::longest_symbol_quotes_and_comments ... ok
+test parser::tests::comparisons_do_not_chain ... ok
+test parser::tests::statements_split_at_semicolons_outside_strings ... ok
+test parser::tests::precedence_and_associativity ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-sql/831a21cc8d89f7cd/out/roundtrip-831a21cc8d89f7cd)
+
+running 2 tests
+test printed_statements_parse_back_to_the_same_tree ... ok
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/01b1195d05ecf12a/out/platodb_store-01b1195d05ecf12a)
+
+running 13 tests
+test btree::tests::separators ... ok
+test btree::tests::balance_finds_the_middle ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::spill_rule ... ok
+test node::tests::insert_remove_and_compact ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/39030757a7cef53c/out/crash-39030757a7cef53c)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.88s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/cac08292261d3ad0/out/damaged-cac08292261d3ad0)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.42s
+
+     Running tests/model.rs (target/debug/build/platodb-store/b4e424d6ba626dba/out/model-b4e424d6ba626dba)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.96s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/177ca076de71f69d/out/pool-177ca076de71f69d)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test page_numbers_are_checked ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test a_real_file ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+     Running tests/sync.rs (target/debug/build/platodb-store/012efe7bbd327df3/out/sync-012efe7bbd327df3)
+
+running 4 tests
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.20s
+
+     Running tests/txn.rs (target/debug/build/platodb-store/f22aadebdbf811e3/out/txn-f22aadebdbf811e3)
+
+running 8 tests
+test begin_twice_is_an_error ... ok
+test a_stale_snapshot_cannot_write ... ok
+test one_writer_at_a_time ... ok
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.29s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/41c63607c443a245/out/wal_bytes-41c63607c443a245)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-vm/360c1e77df33c041/out/platodb_vm-360c1e77df33c041)
+
+running 5 tests
+test asm::tests::errors_name_the_line ... ok
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test host::tests::splitmix64_reference_values ... ok
+test op::tests::table_is_consistent ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/conformance.rs (target/debug/build/platodb-vm/f37dca0598215648/out/conformance-f37dca0598215648)
+
+running 1 test
+test conformance_cases ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-vm/9a6ec368bfb5c8d3/out/roundtrip-9a6ec368bfb5c8d3)
+
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.91s
+
+     Running tests/verifier.rs (target/debug/build/platodb-vm/55276386606cb821/out/verifier-55276386606cb821)
+
+running 2 tests
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+   Doc-tests platodb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_conformance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_sql
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests platodb_vm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit 0]
+== tests passed, summed
+$ cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6} END {print p\" passed, \"f\" failed\"}"
+123 passed, 0 failed
+[exit 0]
+== the parser round trip
+$ cargo test --locked -p platodb-sql --test roundtrip -- --nocapture 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+10000 statements, 1183541 bytes, all parsed back the same
+test printed_statements_parse_back_to_the_same_tree ... ok
+20000 damaged statements: 2710 parsed, 17290 refused; 745 compiled, all verified
+errors by SQLSTATE: {"22007": 375, "22008": 13, "22P02": 282, "42601": 17011, "42703": 676, "42704": 154, "42804": 16, "42883": 89, "42P01": 463, "42P02": 3, "42P18": 15}
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s
+[exit 0]
+== ./run.sh
+$ cd ../ch13-sql && SQLITE3=sqlite3 ./run.sh
+== native build
+-- a table, made with CREATE TABLE
+created social.db: 1 page of 4096 bytes
+created table users (int) -> (text, text, timestamp)
+('keyspace', 'users') => (2, 'int', 'text text timestamp', 'CREATE TABLE users (id int, name text, city text, joined timestamp, PRIMARY KEY (id))')
+1 key
+-- rows and queries
+0 rows, 5 changes, 38 instructions
+columns: name text
+('Ada')
+('Alan')
+('Barbara')
+3 rows, 0 changes, 36 instructions
+columns: id int, name text, city text, joined timestamp
+(3, 'Alan', 'Pune', ts:1772480700000000)
+1 row, 0 changes, 13 instructions
+columns: name text, late bool
+('Ada', false)
+('Alan', true)
+('Edsger', NULL)
+('Barbara', true)
+4 rows, 0 changes, 47 instructions
+-- the programs they compile to
+.program select.users
+.reg r0 text
+.reg r1 text
+.reg r2 text
+.reg r3 bytes
+.reg r4 bool
+.const k0 'Pune'
+.cursor c0 users read
+.result name text
+
+        load r2, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        first c0, L11                ; 3
+L4:     value r3, c0                 ; 4
+        column r1, r3, 1             ; 5
+        eq r4, r1, r2                ; 6
+        jump_if_not r4, L10          ; 7
+        column r0, r3, 0             ; 8
+        emit r0..r0                  ; 9
+L10:    next c0, L4                  ; 10
+L11:    halt                         ; 11
+
+        load r1, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        make_key r2, r1..r1          ; 3
+        seek_eq c0, r2, L8           ; 4
+        value r3, c0                 ; 5
+        column r0, r3, 0             ; 6
+        emit r0..r0                  ; 7
+L8:     halt                         ; 8
+-- errors
+error 42601: syntax error at or near "users"
+LINE 1: SELECT name FORM users
+                         ^
+platodb: 1 statement failed
+error 42703: column "nmae" does not exist
+LINE 1: SELECT nmae FROM users
+               ^
+platodb: 1 statement failed
+error 42883: operator does not exist: text = int
+LINE 1: SELECT name FROM users WHERE city = 1
+                                          ^
+platodb: 1 statement failed
+error 22007: invalid input syntax for type timestamp: "soon"
+LINE 1: INSERT INTO users VALUES (3, 'Kay', 'Pune', 'soon')
+                                                    ^
+platodb: 1 statement failed
+error 23505: instruction 15 (insert c0, r4, r5): duplicate key value violates unique constraint "users": key (3) already exists
+columns: name text
+0 rows, 0 changes, 6 instructions
+platodb: 1 statement failed
+social.db: ok, 6 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+-- the users app
+-- 1000 users, one prepared INSERT
+4 parameters, 10 instructions in the program
+-- a lookup by primary key
+columns: name text, city text
+('Ansu', 'Lisbon')
+1 row, 10 instructions
+columns: name text, city text
+0 rows, 6 instructions
+-- a scan with a WHERE clause
+columns: id int, name text
+(6, 'Zuan')
+(33, 'Orel')
+(61, 'Kazu')
+69 rows, 6522 instructions
+-- step stops at each row
+row 1: 'Ubub' after 6 instructions
+row 2: 'Rava' after 10 instructions
+row 3: 'Vape' after 14 instructions
+columns: name text
+1000 rows, 4004 instructions
+120 rows, 0 changes, 5245 instructions
+app.db: ok, 1001 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 99 lines
+and wrote the same users.sql
+== the conformance suite
+  sql/create.sql        16 statements pass
+  sql/errors.sql        27 statements pass
+  sql/explain.sql       11 statements pass
+  sql/insert.sql        25 statements pass
+  sql/select.sql        22 statements pass
+22 files, 294 cases: all pass
+transcript: 1024 lines, crc32c d31a05be
+== the same, wasm32-wasip2 build
+22 files, 294 cases: all pass
+transcript: 1024 lines, crc32c d31a05be
+suite: native and wasm identical, 1024 lines
+== the same 1,000 users in SQLite
+3.54.1 2026-10-16 14
+VM-steps: 3247
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     9     0                    0   Start at 9
+1     OpenRead       0     2     0     3              0   root=2 iDb=0; users
+2     Rewind         0     8     0                    0   
+3       Column         0     2     1                    0   r[1]= cursor 0 column 2
+4       Ne             2     7     1     BINARY-8       82  if r[1]!=r[2] goto 7
+5       Column         0     1     3                    0   r[3]= cursor 0 column 1
+6       ResultRow      3     1     0                    0   output=r[3]
+7     Next           0     3     0                    1   
+8     Halt           0     0     0                    0   
+9     Transaction    0     0     1     0              1   usesStmtJournal=0
+10    String8        0     2     0     Pune           0   r[2]='Pune'
+11    Goto           0     1     0                    0   
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     8     0                    0   Start at 8
+1     OpenRead       0     2     0     3              0   root=2 iDb=0; users
+2     Integer        42    1     0                    0   r[1]=42
+3     SeekRowid      0     7     1                    0   intkey=r[1]
+4     Column         0     1     2                    0   r[2]= cursor 0 column 1
+5     Column         0     2     3                    0   r[3]= cursor 0 column 2
+6     ResultRow      2     2     0                    0   output=r[2..3]
+7     Halt           0     0     0                    0   
+8     Transaction    0     0     1     0              1   usesStmtJournal=0
+9     Goto           0     1     0                    0   
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     29    0                    0   Start at 29
+1     ReadCookie     0     3     2                    0   
+2     If             3     5     0                    0   
+3     SetCookie      0     2     4                    0   
+4     SetCookie      0     5     1                    0   
+5     CreateBtree    0     2     1                    0   r[2]=root iDb=0 flags=1
+6     OpenWrite      0     1     0     5              0   root=1 iDb=0
+7     NewRowid       0     1     0                    0   r[1]=rowid
+8     Blob           6     3     0                   0   r[3]= (len=6
+9     Insert         0     3     1                    8   intkey=r[1] data=r[3]
+10    Close          0     0     0                    0   
+11    Close          0     0     0                    0   
+12    Null           0     4     5                    0   r[4..5]=NULL
+13    Noop           2     0     4                    0   
+14    OpenWrite      1     1     0     5              0   root=1 iDb=0; sqlite_master
+15    SeekRowid      1     17    1                    0   intkey=r[1]
+16    Rowid          1     5     0                    0   r[5]= rowid of 1
+17    IsNull         5     26    0                    0   if r[5]==NULL goto 26
+18    String8        0     6     0     table          0   r[6]='table'
+19    String8        0     7     0     posts          0   r[7]='posts'
+20    String8        0     8     0     posts          0   r[8]='posts'
+21    Copy           2     9     0                    0   r[9]=r[2]
+22    String8        0     10    0     CREATE TABLE posts (id INTEGER PRIMARY KEY, author INT, body TEXT) 0   r[10]='CREATE TABLE posts (id INTEGER PRIMARY KEY, author INT, body TEXT)'
+23    MakeRecord     6     5     4     BBBDB          0   r[4]=mkrec(r[6..10])
+24    Delete         1     68    5                    0   
+25    Insert         1     4     5                    0   intkey=r[5] data=r[4]
+26    SetCookie      0     1     2                    0   
+27    ParseSchema    0     0     0     tbl_name='posts' AND type!='trigger' 0   
+28    Halt           0     0     0                    0   
+29    Transaction    0     1     1     0              1   usesStmtJournal=1
+30    Goto           0     1     0                    0   
+Ansu|Lisbon
+VM-steps: 10
+VM-steps: 7
+Parse error near line 14: near "users": syntax error
+  SELECT name FORM users;
+                   ^--- error here
+Parse error near line 15: near ";": syntax error
+  SELECT name FROM users WHERE;
+                error here ---^
+1000
+Parse error near line 17: no such column: nmae
+  SELECT nmae FROM users;
+         ^--- error here
+Parse error near line 18: no such table: user
+Parse error near line 19: no such column: users.name
+  SELECT users.name FROM users u;
+         ^--- error here
+0
+1
+Parse error near line 22: table users already exists
+  CREATE TABLE users (id INTEGER PRIMARY KEY);
+               ^--- error here
+Error near line 23: UNIQUE constraint failed: users.id
+Parse error near line 24: table users has 4 columns but 5 values were supplied
+[exit 0]
+== story and suite files
+$ wc -l /home/user/code/ch13-sql/work/story-native.txt /home/user/code/ch13-sql/work/story-wasm.txt /home/user/code/ch13-sql/work/suite-native.txt /home/user/code/ch13-sql/work/suite-wasm.txt; cksum /home/user/code/ch13-sql/work/story-native.txt /home/user/code/ch13-sql/work/story-wasm.txt /home/user/code/ch13-sql/work/suite-native.txt /home/user/code/ch13-sql/work/suite-wasm.txt /home/user/code/ch13-sql/work/native/users.sql /home/user/code/ch13-sql/work/wasm/users.sql
+   99 /home/user/code/ch13-sql/work/story-native.txt
+   99 /home/user/code/ch13-sql/work/story-wasm.txt
+ 1024 /home/user/code/ch13-sql/work/suite-native.txt
+ 1024 /home/user/code/ch13-sql/work/suite-wasm.txt
+ 2246 total
+4058109236 3287 /home/user/code/ch13-sql/work/story-native.txt
+4058109236 3287 /home/user/code/ch13-sql/work/story-wasm.txt
+601085007 34912 /home/user/code/ch13-sql/work/suite-native.txt
+601085007 34912 /home/user/code/ch13-sql/work/suite-wasm.txt
+2352952426 67380 /home/user/code/ch13-sql/work/native/users.sql
+2352952426 67380 /home/user/code/ch13-sql/work/wasm/users.sql
+[exit 0]
+== chapter 11 verdicts on this build (native)
+$ rm -rf ~/vd && mkdir -p ~/vd && cd ~/code/ch09-bytecode && /home/user/code/platodb/target/release/platodb-conformance --verdicts ~/vd/verdicts.txt insert.pasm rotate.pasm scan.pasm
+build x86_64-linux
+damaged: 10000 programs, 192 load; the verifier rejects 43, verifies 149
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 30, 42846 1, 42883 4, 42P13 4
+  the rejected ones, run without the verifier:
+       18  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 149 of 149 the same, 105 with a static bound, all within it
+  their 849 steps made 2140 checks unverified, 608 verified (252 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9943, verifies 57
+  rejected, by code: 24000 709, 25001 34, 25006 13, 25P01 716, 42804 6413, 42846 127, 42883 1805, 42P13 126
+  verified ones run both ways: 57 of 57 the same, 56 with a static bound, all within it
+  their 69 steps made 246 checks unverified, 144 verified (1 of the fuel)
+verdicts: 10493 lines, crc32c bae26a44
+[exit 0]
+== the same, wasm32-wasip2
+$ cd ~/code/ch09-bytecode && wasmtime run --dir . --dir ~/vd::out /home/user/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm --verdicts out/verdicts-wasm.txt insert.pasm rotate.pasm scan.pasm
+build wasm32-wasi
+damaged: 10000 programs, 192 load; the verifier rejects 43, verifies 149
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 30, 42846 1, 42883 4, 42P13 4
+  the rejected ones, run without the verifier:
+       18  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 149 of 149 the same, 105 with a static bound, all within it
+  their 849 steps made 2140 checks unverified, 608 verified (252 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9943, verifies 57
+  rejected, by code: 24000 709, 25001 34, 25006 13, 25P01 716, 42804 6413, 42846 127, 42883 1805, 42P13 126
+  verified ones run both ways: 57 of 57 the same, 56 with a static bound, all within it
+  their 69 steps made 246 checks unverified, 144 verified (1 of the fuel)
+verdicts: 10493 lines, crc32c bae26a44
+[exit 0]
+== verdict files
+$ cmp ~/vd/verdicts.txt ~/vd/verdicts-wasm.txt && echo identical; wc -l ~/vd/verdicts.txt; cksum ~/vd/verdicts.txt
+identical
+10493 /home/user/vd/verdicts.txt
+698742678 969573 /home/user/vd/verdicts.txt
+[exit 0]
+== README by-hand commands
+$ rm -rf ~/hand && mkdir ~/hand && cd ~/hand && P=/home/user/code/platodb/target/release/platodb && $P init s.db && $P sql s.db "CREATE TABLE users (id int PRIMARY KEY, name text, city text, joined timestamp)" && $P sql s.db < ~/code/ch13-sql/social.sql && $P sql s.db "EXPLAIN SELECT name FROM users WHERE city = 'Pune'"; $P sql s.db "SELECT name FORM users"; $P catalog s.db && $P sql s.db "EXPLAIN CREATE TABLE posts (id int PRIMARY KEY, author int, body text)" && $P sql s.db "SELECT name FROM users WHERE city = 'Pune"; $P sql s.db "INSERT INTO users VALUES (7, 'Kay', 'Pune', NULL), (1, 'Twice', 'Pune', NULL)"; $P sql s.db "SELECT name FROM users WHERE id = 7"; $P sql s.db "SELECT 1 + 2 * 3, (1 + 2) * 3"; cd /home/user/code/platodb && cargo run -q --locked --release --example users ~/hand/app.db ~/hand/users.sql | tail -3 && cargo run -q --locked --release -p platodb-conformance -- --sql conformance/sql/errors.sql | tail -4
+created s.db: 1 page of 4096 bytes
+created table users (int) -> (text, text, timestamp)
+0 rows, 5 changes, 38 instructions
+columns: name text
+('Ada')
+('Alan')
+('Barbara')
+3 rows, 0 changes, 36 instructions
+columns: id int, name text, city text, joined timestamp
+(3, 'Alan', 'Pune', ts:1772480700000000)
+1 row, 0 changes, 13 instructions
+columns: name text, late bool
+('Ada', false)
+('Alan', true)
+('Edsger', NULL)
+('Barbara', true)
+4 rows, 0 changes, 47 instructions
+.program select.users
+.reg r0 text
+.reg r1 text
+.reg r2 text
+.reg r3 bytes
+.reg r4 bool
+.const k0 'Pune'
+.cursor c0 users read
+.result name text
+
+        load r2, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        first c0, L11                ; 3
+L4:     value r3, c0                 ; 4
+        column r1, r3, 1             ; 5
+        eq r4, r1, r2                ; 6
+        jump_if_not r4, L10          ; 7
+        column r0, r3, 0             ; 8
+        emit r0..r0                  ; 9
+L10:    next c0, L4                  ; 10
+L11:    halt                         ; 11
+error 42601: syntax error at or near "users"
+LINE 1: SELECT name FORM users
+                         ^
+platodb: 1 statement failed
+('keyspace', 'users') => (2, 'int', 'text text timestamp', 'CREATE TABLE users (id int, name text, city text, joined timestamp, PRIMARY KEY (id))')
+1 key
+; CREATE TABLE is a host operation, not a program:
+; create keyspace posts (int) -> (int, text)
+; definition: CREATE TABLE posts (id int, author int, body text, PRIMARY KEY (id))
+error 42601: unterminated quoted string at or near "'Pune"
+LINE 1: SELECT name FROM users WHERE city = 'Pune
+                                            ^
+platodb: 1 statement failed
+error 23505: instruction 15 (insert c0, r4, r5): duplicate key value violates unique constraint "users": key (1) already exists
+platodb: 1 statement failed
+columns: name text
+0 rows, 0 changes, 6 instructions
+columns: ?column? int, ?column? int
+(7, 9)
+1 row, 0 changes, 12 instructions
+row 3: 'Vape' after 14 instructions
+columns: name text
+1000 rows, 4004 instructions
+> SELECT x'4g'
+error 22P02: "g" is not a valid hexadecimal digit
+LINE 1: SELECT x'4g'
+               ^
+[exit 0]
+== line count of platodb-sql/src
+$ cat /home/user/code/platodb/platodb-sql/src/*.rs | wc -l
+2923
+[exit 0]
+== done
+#### pass 2: ~/pg.log (code/ch13-sql/pg.sql on this VM s PostgreSQL 19 as /tmp/pg.sql, psql -X -a, scratch database ch13; then psql -c for the unterminated cases; then one platodb EXPLAIN)
+-- Chapter 13's statements and errors in PostgreSQL 19, for the wording,
+-- the SQLSTATEs and the carets platodb's messages are compared with.
+-- Run as: psql -X -a -f pg.sql (code/ch13-sql/README.md). bigint stands
+-- for platodb's int (64 bits); PostgreSQL's int is 32. The unterminated
+-- string and comment are run with psql -c: in a file, psql's own lexer
+-- keeps reading the next lines into the open string.
+\set VERBOSITY verbose
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+DROP TABLE IF EXISTS users, t;
+psql:/tmp/pg.sql:9: NOTICE:  00000: table "users" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:/tmp/pg.sql:9: NOTICE:  00000: table "t" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+DROP TABLE
+CREATE TABLE users (id bigint PRIMARY KEY, name text, city text,
+  joined timestamp);
+CREATE TABLE
+INSERT INTO users VALUES (1, 'Ada', 'Pune', '2026-01-05 10:00:00'),
+  (2, 'Grace', 'Lisbon', '2026-02-11 08:30:00'),
+  (3, 'Alan', 'Pune', '2026-03-02 19:45:00'), (4, 'Edsger', 'Austin', NULL),
+  (5, 'Barbara', NULL, '2026-03-20 07:00:00');
+INSERT 0 5
+-- syntax errors
+SELECT name FORM users;
+psql:/tmp/pg.sql:17: ERROR:  42601: syntax error at or near "users"
+LINE 1: SELECT name FORM users;
+                         ^
+LOCATION:  scanner_yyerror, scan.l:1211
+SELECT name FROM users WHERE;
+psql:/tmp/pg.sql:18: ERROR:  42601: syntax error at or near ";"
+LINE 1: SELECT name FROM users WHERE;
+                                    ^
+LOCATION:  scanner_yyerror, scan.l:1211
+SELECT name FROM users WHERE 1 < 2 < 3;
+psql:/tmp/pg.sql:19: ERROR:  42601: syntax error at or near "<"
+LINE 1: SELECT name FROM users WHERE 1 < 2 < 3;
+                                           ^
+LOCATION:  scanner_yyerror, scan.l:1211
+SELECT name, FROM users;
+psql:/tmp/pg.sql:20: ERROR:  42601: syntax error at or near "FROM"
+LINE 1: SELECT name, FROM users;
+                     ^
+LOCATION:  scanner_yyerror, scan.l:1211
+SELEC name FROM users;
+psql:/tmp/pg.sql:21: ERROR:  42601: syntax error at or near "SELEC"
+LINE 1: SELEC name FROM users;
+        ^
+LOCATION:  scanner_yyerror, scan.l:1211
+SELECT name FROM users WHERE id = 1 junk;
+psql:/tmp/pg.sql:22: ERROR:  42601: syntax error at or near "junk"
+LINE 1: SELECT name FROM users WHERE id = 1 junk;
+                                            ^
+LOCATION:  scanner_yyerror, scan.l:1211
+SELECT "" FROM users;
+psql:/tmp/pg.sql:23: ERROR:  42601: zero-length delimited identifier at or near """"
+LINE 1: SELECT "" FROM users;
+               ^
+LOCATION:  scanner_yyerror, scan.l:1211
+SELECT x'4g';
+psql:/tmp/pg.sql:24: ERROR:  22P02: "g" is not a valid hexadecimal digit
+LINE 1: SELECT x'4g';
+               ^
+LOCATION:  bit_in, varbit.c:257
+SELECT *;
+psql:/tmp/pg.sql:25: ERROR:  42601: SELECT * with no tables specified is not valid
+LINE 1: SELECT *;
+               ^
+LOCATION:  ExpandAllTables, parse_target.c:1329
+-- names
+SELECT nmae FROM users;
+psql:/tmp/pg.sql:27: ERROR:  42703: column "nmae" does not exist
+LINE 1: SELECT nmae FROM users;
+               ^
+HINT:  Perhaps you meant to reference the column "users.name".
+LOCATION:  errorMissingColumn, parse_relation.c:3852
+SELECT name FROM "user";
+psql:/tmp/pg.sql:28: ERROR:  42P01: relation "user" does not exist
+LINE 1: SELECT name FROM "user";
+                         ^
+LOCATION:  parserOpenTable, parse_relation.c:1490
+SELECT x.name FROM users;
+psql:/tmp/pg.sql:29: ERROR:  42P01: missing FROM-clause entry for table "x"
+LINE 1: SELECT x.name FROM users;
+               ^
+LOCATION:  errorMissingRTE, parse_relation.c:3780
+SELECT users.name FROM users u;
+psql:/tmp/pg.sql:30: ERROR:  42P01: invalid reference to FROM-clause entry for table "users"
+LINE 1: SELECT users.name FROM users u;
+               ^
+HINT:  Perhaps you meant to reference the table alias "u".
+LOCATION:  errorMissingRTE, parse_relation.c:3760
+SELECT u.nmae FROM users u;
+psql:/tmp/pg.sql:31: ERROR:  42703: column u.nmae does not exist
+LINE 1: SELECT u.nmae FROM users u;
+               ^
+HINT:  Perhaps you meant to reference the column "u.name".
+LOCATION:  errorMissingColumn, parse_relation.c:3852
+-- types
+SELECT name FROM users WHERE city = 1;
+psql:/tmp/pg.sql:33: ERROR:  42883: operator does not exist: text = integer
+LINE 1: SELECT name FROM users WHERE city = 1;
+                                          ^
+DETAIL:  No operator of that name accepts the given argument types.
+HINT:  You might need to add explicit type casts.
+LOCATION:  op_error, parse_oper.c:648
+SELECT name FROM users WHERE id;
+psql:/tmp/pg.sql:34: ERROR:  42804: argument of WHERE must be type boolean, not type bigint
+LINE 1: SELECT name FROM users WHERE id;
+                                     ^
+LOCATION:  coerce_to_boolean, parse_coerce.c:1178
+SELECT name FROM users WHERE id = 1 AND city;
+psql:/tmp/pg.sql:35: ERROR:  42804: argument of AND must be type boolean, not type text
+LINE 1: SELECT name FROM users WHERE id = 1 AND city;
+                                                ^
+LOCATION:  coerce_to_boolean, parse_coerce.c:1178
+SELECT name + 1 FROM users;
+psql:/tmp/pg.sql:36: ERROR:  42883: operator does not exist: text + integer
+LINE 1: SELECT name + 1 FROM users;
+                    ^
+DETAIL:  No operator of that name accepts the given argument types.
+HINT:  You might need to add explicit type casts.
+LOCATION:  op_error, parse_oper.c:648
+SELECT -name FROM users;
+psql:/tmp/pg.sql:37: ERROR:  42883: operator does not exist: - text
+LINE 1: SELECT -name FROM users;
+               ^
+DETAIL:  No operator of that name accepts the given argument type.
+HINT:  You might need to add an explicit type cast.
+LOCATION:  op_error, parse_oper.c:648
+SELECT strlen(name) FROM users;
+psql:/tmp/pg.sql:38: ERROR:  42883: function strlen(text) does not exist
+LINE 1: SELECT strlen(name) FROM users;
+               ^
+DETAIL:  There is no function of that name.
+LOCATION:  ParseFuncOrColumn, parse_func.c:649
+SELECT joined::bool FROM users;
+psql:/tmp/pg.sql:39: ERROR:  42846: cannot cast type timestamp without time zone to boolean
+LINE 1: SELECT joined::bool FROM users;
+                     ^
+LOCATION:  transformTypeCast, parse_expr.c:2783
+SELECT 'x'::bigint;
+psql:/tmp/pg.sql:40: ERROR:  22P02: invalid input syntax for type bigint: "x"
+LINE 1: SELECT 'x'::bigint;
+               ^
+LOCATION:  pg_strtoint64_safe, numutils.c:875
+PREPARE p1 AS SELECT $1;
+PREPARE
+PREPARE p3 AS SELECT $1 IS NULL;
+psql:/tmp/pg.sql:42: ERROR:  42P18: could not determine data type of parameter $1
+LOCATION:  pg_analyze_and_rewrite_varparams, postgres.c:749
+PREPARE p2 AS SELECT name FROM users WHERE id = $1 AND name = $1;
+psql:/tmp/pg.sql:43: ERROR:  42883: operator does not exist: text = bigint
+LINE 1: ...RE p2 AS SELECT name FROM users WHERE id = $1 AND name = $1;
+                                                                  ^
+DETAIL:  No operator of that name accepts the given argument types.
+HINT:  You might need to add explicit type casts.
+LOCATION:  op_error, parse_oper.c:648
+SELECT 9223372036854775807 + 1;
+psql:/tmp/pg.sql:44: ERROR:  22003: bigint out of range
+LOCATION:  int84pl, int8.c:936
+SELECT 1 / 0;
+psql:/tmp/pg.sql:45: ERROR:  22012: division by zero
+LOCATION:  int4div, int.c:870
+-- CREATE TABLE and INSERT
+CREATE TABLE users (id bigint PRIMARY KEY);
+psql:/tmp/pg.sql:47: ERROR:  42P07: relation "users" already exists
+LOCATION:  heap_create_with_catalog, heap.c:1489
+CREATE TABLE t (a bigint PRIMARY KEY, b text PRIMARY KEY);
+psql:/tmp/pg.sql:48: ERROR:  42P16: multiple primary keys for table "t" are not allowed
+LINE 1: CREATE TABLE t (a bigint PRIMARY KEY, b text PRIMARY KEY);
+                                                     ^
+LOCATION:  transformIndexConstraint, parse_utilcmd.c:2374
+CREATE TABLE t (a bigint PRIMARY KEY, a text);
+psql:/tmp/pg.sql:49: ERROR:  42701: column "a" specified more than once
+LOCATION:  MergeAttributes, tablecmds.c:2674
+CREATE TABLE t (a bigint, PRIMARY KEY (b));
+psql:/tmp/pg.sql:50: ERROR:  42703: column "b" named in key does not exist
+LINE 1: CREATE TABLE t (a bigint, PRIMARY KEY (b));
+                                  ^
+LOCATION:  transformIndexConstraint, parse_utilcmd.c:2757
+CREATE TABLE t (a bigint, PRIMARY KEY (a, a));
+psql:/tmp/pg.sql:51: ERROR:  42701: column "a" appears twice in primary key constraint
+LINE 1: CREATE TABLE t (a bigint, PRIMARY KEY (a, a));
+                                  ^
+LOCATION:  transformIndexConstraint, parse_utilcmd.c:2769
+CREATE TABLE t (a moneybag PRIMARY KEY);
+psql:/tmp/pg.sql:52: ERROR:  42704: type "moneybag" does not exist
+LINE 1: CREATE TABLE t (a moneybag PRIMARY KEY);
+                          ^
+LOCATION:  typenameType, parse_type.c:270
+CREATE TABLE select (a bigint PRIMARY KEY);
+psql:/tmp/pg.sql:53: ERROR:  42601: syntax error at or near "select"
+LINE 1: CREATE TABLE select (a bigint PRIMARY KEY);
+                     ^
+LOCATION:  scanner_yyerror, scan.l:1211
+INSERT INTO users VALUES (7, 'Kay', 'Pune', NULL), (1, 'Twice', 'Pune', NULL);
+psql:/tmp/pg.sql:54: ERROR:  23505: duplicate key value violates unique constraint "users_pkey"
+DETAIL:  Key (id)=(1) already exists.
+SCHEMA NAME:  public
+TABLE NAME:  users
+CONSTRAINT NAME:  users_pkey
+LOCATION:  _bt_check_unique, nbtinsert.c:669
+INSERT INTO users VALUES (8, 'Liskov', 'Boston', '2026-01-01', 'extra');
+psql:/tmp/pg.sql:55: ERROR:  42601: INSERT has more expressions than target columns
+LINE 1: ...users VALUES (8, 'Liskov', 'Boston', '2026-01-01', 'extra');
+                                                              ^
+LOCATION:  transformInsertRow, analyze.c:1106
+INSERT INTO users (id, name) VALUES (8);
+psql:/tmp/pg.sql:56: ERROR:  42601: INSERT has more target columns than expressions
+LINE 1: INSERT INTO users (id, name) VALUES (8);
+                               ^
+LOCATION:  transformInsertRow, analyze.c:1124
+INSERT INTO users (id, nmae) VALUES (8, 'x');
+psql:/tmp/pg.sql:57: ERROR:  42703: column "nmae" of relation "users" does not exist
+LINE 1: INSERT INTO users (id, nmae) VALUES (8, 'x');
+                               ^
+LOCATION:  checkInsertTargets, parse_target.c:1069
+INSERT INTO users (id, id) VALUES (8, 9);
+psql:/tmp/pg.sql:58: ERROR:  42701: column "id" specified more than once
+LINE 1: INSERT INTO users (id, id) VALUES (8, 9);
+                               ^
+LOCATION:  checkInsertTargets, parse_target.c:1085
+INSERT INTO users VALUES ('eight', 'x', 'y', NULL);
+psql:/tmp/pg.sql:59: ERROR:  22P02: invalid input syntax for type bigint: "eight"
+LINE 1: INSERT INTO users VALUES ('eight', 'x', 'y', NULL);
+                                  ^
+LOCATION:  pg_strtoint64_safe, numutils.c:875
+INSERT INTO users VALUES (8, 'x', 'y', 42);
+psql:/tmp/pg.sql:60: ERROR:  42804: column "joined" is of type timestamp without time zone but expression is of type integer
+LINE 1: INSERT INTO users VALUES (8, 'x', 'y', 42);
+                                               ^
+HINT:  You will need to rewrite or cast the expression.
+LOCATION:  transformAssignedExpr, parse_target.c:589
+INSERT INTO users VALUES (8, 'x', 'y', '2026-02-30');
+psql:/tmp/pg.sql:61: ERROR:  22008: date/time field value out of range: "2026-02-30"
+LINE 1: INSERT INTO users VALUES (8, 'x', 'y', '2026-02-30');
+                                               ^
+LOCATION:  DateTimeParseError, datetime.c:4248
+INSERT INTO users VALUES (8, 'x', 'y', 'soon');
+psql:/tmp/pg.sql:62: ERROR:  22007: invalid input syntax for type timestamp: "soon"
+LINE 1: INSERT INTO users VALUES (8, 'x', 'y', 'soon');
+                                               ^
+LOCATION:  DateTimeParseError, datetime.c:4289
+INSERT INTO nobody VALUES (1);
+psql:/tmp/pg.sql:63: ERROR:  42P01: relation "nobody" does not exist
+LINE 1: INSERT INTO nobody VALUES (1);
+                    ^
+LOCATION:  parserOpenTable, parse_relation.c:1490
+INSERT INTO users VALUES (7, 'Short');
+INSERT 0 1
+INSERT INTO users VALUES (8, 'a'), (9);
+psql:/tmp/pg.sql:65: ERROR:  42601: VALUES lists must all be the same length
+LINE 1: INSERT INTO users VALUES (8, 'a'), (9);
+                                            ^
+LOCATION:  transformInsertStmt, analyze.c:895
+SELECT * FROM users WHERE id = 7;
+ id | name  | city | joined 
+----+-------+------+--------
+  7 | Short |      | 
+(1 row)
+
+-- result column names
+SELECT 1 + 2 * 3, (1 + 2) * 3, 7 / 2, 7.0 / 2, -2 * -3;
+ ?column? | ?column? | ?column? |      ?column?      | ?column? 
+----------+----------+----------+--------------------+----------
+        7 |        9 |        3 | 3.5000000000000000 |        6
+(1 row)
+
+SELECT length(name), id::text, CAST('2.5' AS float), timestamp '2026-12-02'
+  FROM users WHERE id = 2;
+ length | id | float8 |      timestamp      
+--------+----+--------+---------------------
+      5 | 2  |    2.5 | 2026-12-02 00:00:00
+(1 row)
+
+SELECT 'a' = 'a', NULL = NULL, NULL IS NULL, true AND NULL, false AND NULL;
+ ?column? | ?column? | ?column? | ?column? | ?column? 
+----------+----------+----------+----------+----------
+ t        |          | t        |          | f
+(1 row)
+
+SELECT NULL, 'x';
+ ?column? | ?column? 
+----------+----------
+          | x
+(1 row)
+
+-- plans: the scan with a filter, and the lookup by primary key
+ANALYZE users;
+ANALYZE
+EXPLAIN (VERBOSE, COSTS OFF) SELECT name FROM users WHERE city = 'Pune';
+              QUERY PLAN               
+---------------------------------------
+ Seq Scan on public.users
+   Output: name
+   Filter: (users.city = 'Pune'::text)
+(3 rows)
+
+EXPLAIN (VERBOSE, COSTS OFF) SELECT name FROM users WHERE id = 7;
+        QUERY PLAN        
+--------------------------
+ Seq Scan on public.users
+   Output: name
+   Filter: (users.id = 7)
+(3 rows)
+
+SET enable_seqscan = off;
+SET
+EXPLAIN (VERBOSE, COSTS OFF) SELECT name FROM users WHERE id = 7;
+                 QUERY PLAN                  
+---------------------------------------------
+ Index Scan using users_pkey on public.users
+   Output: name
+   Index Cond: (users.id = 7)
+(3 rows)
+
+DROP TABLE users;
+DROP TABLE
+$ psql -c "SELECT name FROM pg_class WHERE relname = 'Pune"
+ERROR:  42601: unterminated quoted string at or near "'Pune"
+LINE 1: SELECT name FROM pg_class WHERE relname = 'Pune
+                                                  ^
+LOCATION:  scanner_yyerror, scan.l:1211
+$ psql -c "SELECT 1 /* never closed"
+ERROR:  42601: unterminated /* comment at or near "/* never closed"
+LINE 1: SELECT 1 /* never closed
+                 ^
+LOCATION:  scanner_yyerror, scan.l:1211
+$ psql -c "SELECT name FROM users WHERE city = 'Pune"
+ERROR:  42601: unterminated quoted string at or near "'Pune"
+LINE 1: SELECT name FROM users WHERE city = 'Pune
+                                            ^
+LOCATION:  scanner_yyerror, scan.l:1211
+== platodb: EXPLAIN of the two-row INSERT of section 13.8
+$ platodb sql s.db "EXPLAIN INSERT INTO users VALUES (7, 'Kay', 'Pune', NULL), (1, 'Twice', 'Pune', NULL)"
+.program insert.users
+.reg r0 int
+.reg r1 text
+.reg r2 text
+.reg r3 timestamp
+.reg r4 bytes
+.reg r5 bytes
+.const k0 7
+.const k1 'Kay'
+.const k2 'Pune'
+.const k3 NULL
+.const k4 1
+.const k5 'Twice'
+.cursor c0 users write
+
+        begin write                  ; 0
+        open c0                      ; 1
+        load r0, k0                  ; 2
+        load r1, k1                  ; 3
+        load r2, k2                  ; 4
+        load r3, k3                  ; 5
+        make_key r4, r0..r0          ; 6
+        make_row r5, r1..r3          ; 7
+        insert c0, r4, r5            ; 8
+        load r0, k4                  ; 9
+        load r1, k5                  ; 10
+        load r2, k2                  ; 11
+        load r3, k3                  ; 12
+        make_key r4, r0..r0          ; 13
+        make_row r5, r1..r3          ; 14
+        insert c0, r4, r5            ; 15
+        halt                         ; 16
+# VM dbv8, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-07 03:33 UTC
+#### pass 3: the 193 pre-chapter-13 cases (the suite without sql/) on the chapter 13 build
+$ platodb-conformance ~/c193 --transcript ~/c193.txt | tail -2
+17 files, 193 cases: all pass
+transcript: 482 lines, crc32c 7236b85a
+[exit 0]
+482 /home/user/c193.txt
