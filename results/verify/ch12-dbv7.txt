@@ -1,0 +1,632 @@
+# Verification of chapter 12 on lab VM dbv7 (fresh e2-standard-4, x86-64, made with code/lab/free-vm.sh dbv7 e2-standard-4 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f), and copied to the VM first with copy-to.sh). Tag ch12 (03ac65f) checked out in a worktree and pushed fresh with code/lab/push.sh dbv7 platodb ch12-catalog alone: the tag's push.sh now adds every chapter folder when platodb is named, so ch09-bytecode, ch10-semantics, ch11-verifier and the rest arrived without being listed (the tests that read them passed). One script ran under flock on the VM's lock (setsid nohup into ~/ch12.log), saved here with record.sh dbv7 ... 'cat ~/ch12.log'. Result: fmt and clippy -D warnings clean (native and wasm32-wasip2); build.sh 108 tests pass, 0 fail (as on the Mac); SQLITE3=sqlite3 run.sh: its 141 output lines identical to results/raw/ch12-run-mac.txt (no line differs): root pages 2 and 3 (platodb catalog and SQLite sqlite_schema), get 9 instructions vs SQLite EXPLAIN 13 / VM-steps 12, put 6, del 5, batch 10, prefix scan 12, 42804, 42P01, catalog.pasm rejected 42501, 1 free page after drop, sessions app 604 insns / 500 params, user 38 14 sessions in 108 insns, expire 968 changes in 8426 insns, 516 keys left in each keyspace, check 1035 keys / 30 tree pages; native and wasm32-wasip2 story both 82 lines (cksum 630874689); suite 17 files 193 cases all pass, transcript 482 lines crc32c 7236b85a, native = wasm (cksum 3587383762). Chapter 11 verdicts on this build: 192 damaged load, 43 rejected, 149 verified, 10493 lines crc32c bae26a44, native = wasm byte-identical, 15 lines with 42P01 (all as results/raw/ch12-verdicts-mac.txt). The 54000 batch rollback, 42501 and 42P01 programs, 23505 naming "sessions" and the wrong_row 42804 are in the conformance transcript (kv/*.kv pass). README by-hand commands all ran; platodb inspect app.db shows kv root 0 (warstories-ch12.md). check-listings.py on the Mac, ch12-catalog.md against the ch12 tree: 0 problems. PostgreSQL REL_19_0 source checked: tablecmds.c raises "permission denied: \"%s\" is a system catalog" with ERRCODE_INSUFFICIENT_PRIVILEGE in 7 places (RangeVarCallbackForDropRelation, truncate_check_rel, renameatt_check, ATSimplePermissions, ATAddForeignKeyConstraint, RangeVarCallbackOwnsRelation, RangeVarCallbackForAlterRelation); tcop/utility.c ProcessUtility ("general utility function invoker") reaches ProcessUtilitySlow, whose case T_CreateStmt runs CREATE TABLE; errcodes.txt 42501 insufficient_privilege, 42P01, 42P07, 42602 as quoted. No fix needed.
+# VM dbv7, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-07 01:56 UTC
+#### pass 1: ~/ch12.log (tag ch12 = 03ac65f, pushed with push.sh dbv7 platodb ch12-catalog from a worktree of the tag; push.sh added ch02-lab..ch11-verifier itself)
+== machine
+$ nproc; free -g | head -2; lsb_release -ds; uname -m
+4
+               total        used        free      shared  buff/cache   available
+Mem:              15           0          12           0           2          14
+Ubuntu 24.04.5 LTS
+x86_64
+[exit 0]
+== tools
+$ rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr "
+" " "; echo; wasmtime --version; sqlite3 --version | cut -d" " -f1-2; ldd --version | head -1
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/home/user/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+3.54.1 2026-10-16
+ldd (Ubuntu GLIBC 2.39-0ubuntu8.12) 2.39
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy (native)
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded libc v0.2.191
+    Checking platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+   Compiling libc v0.2.191
+    Checking platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+    Checking platodb v0.1.0 (/home/user/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 5.06s
+[exit 0]
+== cargo clippy (wasm32-wasip2)
+$ cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings
+    Checking platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+    Checking platodb v0.1.0 (/home/user/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.39s
+[exit 0]
+== ./build.sh (cargo build + cargo test)
+$ cd ../ch12-catalog && ./build.sh
+   Compiling libc v0.2.191
+   Compiling platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+   Compiling platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+   Compiling platodb v0.1.0 (/home/user/code/platodb/platodb)
+   Compiling platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 6.88s
+   Compiling platodb-store v0.1.0 (/home/user/code/platodb/platodb-store)
+   Compiling platodb-conformance v0.1.0 (/home/user/code/platodb/platodb-conformance)
+   Compiling platodb-vm v0.1.0 (/home/user/code/platodb/platodb-vm)
+   Compiling platodb v0.1.0 (/home/user/code/platodb/platodb)
+   Compiling platodb-cli v0.1.0 (/home/user/code/platodb/platodb-cli)
+   Compiling platodb-format v0.1.0 (/home/user/code/platodb/platodb-format)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.10s
+     Running unittests src/lib.rs (target/debug/build/platodb/7e767ff996b34bc1/out/platodb-7e767ff996b34bc1)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/api.rs (target/debug/build/platodb/9d8aabbcc1ce7d8c/out/api-9d8aabbcc1ce7d8c)
+
+running 8 tests
+test every_program_the_front_end_makes_is_verified ... ok
+test a_limited_scan_has_a_static_bound ... ok
+test errors_name_the_keyspace ... ok
+test prepare_bind_step_column ... ok
+test the_text_form_runs_commands ... ok
+test put_get_delete_through_the_api ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running unittests src/main.rs (target/debug/build/platodb-cli/7476dcd8e3c08169/out/platodb-7476dcd8e3c08169)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/92c812e81f6770f0/out/format-92c812e81f6770f0)
+
+running 3 tests
+test key_bytes ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+test init_then_inspect ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/front.rs (target/debug/build/platodb-cli/0e7e1309e5adde7a/out/front-0e7e1309e5adde7a)
+
+running 1 test
+test keyspaces_requests_and_check ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/6918867f244ecac5/out/pool-6918867f244ecac5)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+     Running tests/stored.rs (target/debug/build/platodb-cli/1449f2e68794ea5f/out/stored-1449f2e68794ea5f)
+
+running 2 tests
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/4723f951a486d1c6/out/tree-4723f951a486d1c6)
+
+running 3 tests
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test kv_put_get_scan_delete ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.92s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/91c87ed7d7b86188/out/txn-91c87ed7d7b86188)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.70s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/f7896beb1944c77f/out/version-f7896beb1944c77f)
+
+running 2 tests
+test rejects_an_unknown_argument ... ok
+test prints_its_version ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vm.rs (target/debug/build/platodb-cli/94dcf4334ad357f1/out/vm-94dcf4334ad357f1)
+
+running 1 test
+test scan_insert_rotate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-conformance/30dc47321052c5db/out/platodb_conformance-30dc47321052c5db)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/platodb-conformance/7b53fb75fa197f83/out/platodb_conformance-7b53fb75fa197f83)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/suite.rs (target/debug/build/platodb-conformance/64226ceb478fe1d6/out/suite-64226ceb478fe1d6)
+
+running 1 test
+test every_case_gives_the_expected_bytes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 20 tests
+test crc32c::tests::rfc3720_vectors ... ok
+test crc32c::tests::check_value ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test literal::tests::key_parts ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test value::tests::literals ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 20 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test single_terminator_breaks_descending ... ok
+test byte_exact_vectors ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 1 test
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/01b1195d05ecf12a/out/platodb_store-01b1195d05ecf12a)
+
+running 13 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test node::tests::insert_remove_and_compact ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::spill_rule ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/39030757a7cef53c/out/crash-39030757a7cef53c)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.05s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/cac08292261d3ad0/out/damaged-cac08292261d3ad0)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.58s
+
+     Running tests/model.rs (target/debug/build/platodb-store/b4e424d6ba626dba/out/model-b4e424d6ba626dba)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.42s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/177ca076de71f69d/out/pool-177ca076de71f69d)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_real_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/sync.rs (target/debug/build/platodb-store/012efe7bbd327df3/out/sync-012efe7bbd327df3)
+
+running 4 tests
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.08s
+
+     Running tests/txn.rs (target/debug/build/platodb-store/f22aadebdbf811e3/out/txn-f22aadebdbf811e3)
+
+running 8 tests
+test begin_twice_is_an_error ... ok
+test a_stale_snapshot_cannot_write ... ok
+test one_writer_at_a_time ... ok
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/41c63607c443a245/out/wal_bytes-41c63607c443a245)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-vm/98ac45cd9316684d/out/platodb_vm-98ac45cd9316684d)
+
+running 5 tests
+test host::tests::splitmix64_reference_values ... ok
+test asm::tests::errors_name_the_line ... ok
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test op::tests::table_is_consistent ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/conformance.rs (target/debug/build/platodb-vm/b7a59ce3ace93690/out/conformance-b7a59ce3ace93690)
+
+running 1 test
+test conformance_cases ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-vm/e3c0d9b42d7ff9a0/out/roundtrip-e3c0d9b42d7ff9a0)
+
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+
+     Running tests/verifier.rs (target/debug/build/platodb-vm/19f990f19d1a9829/out/verifier-19f990f19d1a9829)
+
+running 2 tests
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.12s
+
+   Doc-tests platodb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_conformance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests platodb_vm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit 0]
+== ./run.sh
+$ cd ../ch12-catalog && SQLITE3=sqlite3 ./run.sh
+== native build
+-- keyspaces in the catalog
+created social.db: 1 page of 4096 bytes
+created sessions (text) -> (int, timestamp)
+created user_sessions (int, text) -> ()
+sessions (text) -> (int, timestamp), root page 2
+user_sessions (int, text) -> (), root page 3
+2 keyspaces
+('keyspace', 'sessions') => (2, 'text', 'int timestamp')
+('keyspace', 'user_sessions') => (3, 'int text', '')
+2 keys
+-- requests of the key-value front end
+0 rows, 2 changes, 10 instructions
+0 rows, 1 change, 6 instructions
+(42, ts:1796515200000000)
+1 row, 0 changes, 9 instructions
+(42, 'QaZ_4Y7kvR2OljSc6BiXEs')
+1 row, 0 changes, 12 instructions
+0 rows, 1 change, 5 instructions
+platodb: error 42804: r0 is text, the value is int
+platodb: error 42P01: keyspace "orders" does not exist
+-- the programs they compile to
+.program get.sessions
+.param r0 text
+.reg r1 bytes
+.reg r2 bytes
+.reg r3 int
+.reg r4 timestamp
+.cursor c0 sessions read
+
+        begin read                   ; 0
+        open c0                      ; 1
+        make_key r1, r0..r0          ; 2
+        seek_eq c0, r1, L8           ; 3
+        value r2, c0                 ; 4
+        column r3, r2, 0             ; 5
+        column r4, r2, 1             ; 6
+        emit r3..r4                  ; 7
+L8:     halt                         ; 8
+
+        begin write                  ; 0
+        open c0                      ; 1
+        make_key r3, r0..r0          ; 2
+        make_row r4, r1..r2          ; 3
+        put c0, r3, r4               ; 4
+        halt                         ; 5
+.cursor c0 user_sessions read
+
+        begin read                   ; 0
+        open c0                      ; 1
+        load r7, k0                  ; 2
+        make_key r1, r0..r0          ; 3
+        seek_ge c0, r1, L14          ; 4
+L5:     key r2, c0                   ; 5
+        key_column r4, r2, 0         ; 6
+        key_column r5, r2, 1         ; 7
+        is_distinct r6, r4, r0       ; 8
+        jump_if r6, L14              ; 9
+        emit r4..r5                  ; 10
+        next c0, L13                 ; 11
+        jump L14                     ; 12
+L13:    loop r7, L5                  ; 13
+L14:    halt                         ; 14
+-- the catalog is read-only to programs
+catalog.pasm: rejected 42501: permission denied: "catalog" is a system catalog (c0 is a write cursor)
+platodb: 1 program rejected
+-- a keyspace dropped
+dropped user_sessions
+sessions (text) -> (int, timestamp), root page 2
+1 keyspace
+social.db: ok, 2 keys, height 1; pages: 2 tree, 0 overflow, 1 free
+-- the sessions app
+batch: 604 instructions, 500 parameters
+last batch: 200 changes, 604 instructions
+D8o3Zyf-_QXRKqdaiqACub: user 38, expires ts:1796960239411054
+user 38: 14 sessions, 108 instructions
+expire at 2026-12-17: 968 changes, 8426 instructions
+sessions: 516 keys left
+user_sessions: 516 keys left
+sessions (text) -> (int, timestamp), root page 2
+user_sessions (int, text) -> (), root page 3
+2 keyspaces
+app.db: ok, 1035 keys, height 2; pages: 30 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 82 lines
+== the conformance suite
+  kv/keyspaces.kv       30 commands  pass
+  kv/programs.kv        16 commands  pass
+  kv/requests.kv        29 commands  pass
+17 files, 193 cases: all pass
+transcript: 482 lines, crc32c 7236b85a
+== the same, wasm32-wasip2 build
+17 files, 193 cases: all pass
+transcript: 482 lines, crc32c 7236b85a
+suite: native and wasm identical, 482 lines
+== the same keyspaces as SQLite tables
+3.54.1 2026-10-16 14
+table|sessions|2|CREATE TABLE sessions(token TEXT PRIMARY KEY, user INT, expires INT)
+  WITHOUT ROWID
+table|user_sessions|3|CREATE TABLE user_sessions(user INT, token TEXT, PRIMARY KEY (user, token))
+  WITHOUT ROWID
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     11    0                    0   Start at 11
+1     OpenRead       1     2     0     k(1,)          2   root=2 iDb=0; sqlite_autoindex_sessions_1
+2     Variable       1     1     0                    0   r[1]=parameter(1)
+3     IsNull         1     10    0                    0   if r[1]==NULL goto 10
+4     Affinity       1     1     0     B              0   affinity(r[1])
+5     SeekGE         1     10    1     1              0   key=r[1]
+6     IdxGT          1     10    1     1              0   key=r[1]
+7     Column         1     1     2                    0   r[2]= cursor 1 column 1
+8     Column         1     2     3                    0   r[3]= cursor 1 column 2
+9     ResultRow      2     2     0                    0   output=r[2..3]
+10    Halt           0     0     0                    0   
+11    Transaction    0     0     2     0              1   usesStmtJournal=0
+12    Goto           0     1     0                    0   
+38|1796960239411054
+VM-steps: 12
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     19    0                    0   Start at 19
+1     OpenWrite      1     2     0     k(1,)          0   root=2 iDb=0; sqlite_autoindex_sessions_1
+2     Variable       1     2     0                    0   r[2]=parameter(1)
+3     Variable       2     3     0                    0   r[3]=parameter(2)
+4     Variable       3     4     0                    0   r[4]=parameter(3)
+5     Null           0     1     0                    0   r[1]=NULL
+6     HaltIfNull     1299  2     2     sessions.token 1   if r[2]=null halt
+7     Affinity       2     3     0     BDD            0   affinity(r[2..4])
+8     Noop           0     0     0                    0   prep index sqlite_autoindex_sessions_1
+9     SCopy          2     6     0                    0   r[6]=r[2]; token
+10    SCopy          3     7     0                    0   r[7]=r[3]; user
+11    SCopy          4     8     0                    0   r[8]=r[4]; expires
+12    MakeRecord     6     3     5                    0   r[5]=mkrec(r[6..8]); for sqlite_autoindex_sessions_1
+13    NoConflict     1     15    6     1              0   key=r[6]
+14    Delete         1     0     0     sessions       0   
+15    Integer        0     10    0                    0   r[10]=0
+16    Insert         1     5     10    sessions       64  intkey=r[10] data=r[5]
+17    IdxInsert      1     5     6     1              17  key=r[5]
+18    Halt           0     0     0                    0   
+19    Transaction    0     1     2     0              1   usesStmtJournal=0
+20    Goto           0     1     0                    0   
+[exit 0]
+== story and suite files
+$ wc -l /home/user/code/ch12-catalog/work/story-native.txt /home/user/code/ch12-catalog/work/story-wasm.txt /home/user/code/ch12-catalog/work/suite-native.txt /home/user/code/ch12-catalog/work/suite-wasm.txt; cksum /home/user/code/ch12-catalog/work/story-native.txt /home/user/code/ch12-catalog/work/story-wasm.txt /home/user/code/ch12-catalog/work/suite-native.txt /home/user/code/ch12-catalog/work/suite-wasm.txt
+   82 /home/user/code/ch12-catalog/work/story-native.txt
+   82 /home/user/code/ch12-catalog/work/story-wasm.txt
+  482 /home/user/code/ch12-catalog/work/suite-native.txt
+  482 /home/user/code/ch12-catalog/work/suite-wasm.txt
+ 1128 total
+630874689 2988 /home/user/code/ch12-catalog/work/story-native.txt
+630874689 2988 /home/user/code/ch12-catalog/work/story-wasm.txt
+3587383762 15180 /home/user/code/ch12-catalog/work/suite-native.txt
+3587383762 15180 /home/user/code/ch12-catalog/work/suite-wasm.txt
+[exit 0]
+== chapter 11 verdicts on this build (native)
+$ mkdir -p ~/vd && cd ~/code/ch09-bytecode && /home/user/code/platodb/target/release/platodb-conformance --verdicts ~/vd/verdicts.txt insert.pasm rotate.pasm scan.pasm
+build x86_64-linux
+damaged: 10000 programs, 192 load; the verifier rejects 43, verifies 149
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 30, 42846 1, 42883 4, 42P13 4
+  the rejected ones, run without the verifier:
+       18  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 149 of 149 the same, 105 with a static bound, all within it
+  their 849 steps made 2140 checks unverified, 608 verified (252 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9943, verifies 57
+  rejected, by code: 24000 709, 25001 34, 25006 13, 25P01 716, 42804 6413, 42846 127, 42883 1805, 42P13 126
+  verified ones run both ways: 57 of 57 the same, 56 with a static bound, all within it
+  their 69 steps made 246 checks unverified, 144 verified (1 of the fuel)
+verdicts: 10493 lines, crc32c bae26a44
+[exit 0]
+== the same, wasm32-wasip2
+$ cd ~/code/ch09-bytecode && wasmtime run --dir . --dir ~/vd::out /home/user/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm --verdicts out/verdicts-wasm.txt insert.pasm rotate.pasm scan.pasm
+build wasm32-wasi
+damaged: 10000 programs, 192 load; the verifier rejects 43, verifies 149
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 30, 42846 1, 42883 4, 42P13 4
+  the rejected ones, run without the verifier:
+       18  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 149 of 149 the same, 105 with a static bound, all within it
+  their 849 steps made 2140 checks unverified, 608 verified (252 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9943, verifies 57
+  rejected, by code: 24000 709, 25001 34, 25006 13, 25P01 716, 42804 6413, 42846 127, 42883 1805, 42P13 126
+  verified ones run both ways: 57 of 57 the same, 56 with a static bound, all within it
+  their 69 steps made 246 checks unverified, 144 verified (1 of the fuel)
+verdicts: 10493 lines, crc32c bae26a44
+[exit 0]
+== verdict files
+$ cmp ~/vd/verdicts.txt ~/vd/verdicts-wasm.txt && echo identical; wc -l ~/vd/verdicts.txt; cksum ~/vd/verdicts.txt; grep -c 42P01 ~/vd/verdicts.txt
+identical
+10493 /home/user/vd/verdicts.txt
+698742678 969573 /home/user/vd/verdicts.txt
+15
+[exit 0]
+== README by-hand commands
+$ rm -rf ~/hand && mkdir ~/hand && cd ~/hand && P=/home/user/code/platodb/target/release/platodb && $P init s.db && $P keyspace create s.db sessions key=text value=int,timestamp && $P keyspace create s.db user_sessions key=int,text && $P kv batch s.db put sessions "'Qa'" 42 ts:1796515200000000 \; put user_sessions 42 "'Qa'" && $P kv get s.db sessions "'Qa'" && $P kv scan s.db user_sessions prefix 42 && $P kv scan s.db sessions from "'Q'" limit 3 && $P explain s.db get sessions | tail -3 && $P catalog s.db && $P keyspaces s.db && $P check s.db && $P keyspace drop s.db user_sessions && cd ~/code/platodb && cargo run -q --release --example sessions ~/hand/app.db && /home/user/code/platodb/target/release/platodb inspect ~/hand/app.db | head -20
+created s.db: 1 page of 4096 bytes
+created sessions (text) -> (int, timestamp)
+created user_sessions (int, text) -> ()
+0 rows, 2 changes, 10 instructions
+(42, ts:1796515200000000)
+1 row, 0 changes, 9 instructions
+(42, 'Qa')
+1 row, 0 changes, 12 instructions
+('Qa', 42, ts:1796515200000000)
+1 row, 0 changes, 14 instructions
+        column r4, r2, 1             ; 6
+        emit r3..r4                  ; 7
+L8:     halt                         ; 8
+('keyspace', 'sessions') => (2, 'text', 'int timestamp')
+('keyspace', 'user_sessions') => (3, 'int text', '')
+2 keys
+sessions (text) -> (int, timestamp), root page 2
+user_sessions (int, text) -> (), root page 3
+2 keyspaces
+s.db: wal empty (seq 5, scan stopped: end of file)
+s.db: ok, 4 keys, height 1; pages: 3 tree, 0 overflow, 0 free
+dropped user_sessions
+batch: 604 instructions, 500 parameters
+last batch: 200 changes, 604 instructions
+D8o3Zyf-_QXRKqdaiqACub: user 38, expires ts:1796960239411054
+user 38: 14 sessions, 108 instructions
+expire at 2026-12-17: 968 changes, 8426 instructions
+sessions: 516 keys left
+user_sessions: 516 keys left
+file            /home/user/hand/app.db, 126976 bytes
+magic           platodb format 1
+page size       4096
+read version    1
+write version   1
+change counter  13
+page count      31
+free list       head 0, 0 pages
+catalog root    1
+kv root         0
+application id  0
+user version    0
+writer version  1000 (platodb 0.1.0)
+header crc32c   0xe468f702 ok
+wal             empty (seq 1, scan stopped: end of file)
+[exit 0]
+== done
