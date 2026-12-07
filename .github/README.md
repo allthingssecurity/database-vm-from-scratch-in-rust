@@ -11,7 +11,7 @@ Windows.
 the virtual machine with its verifier, and key-value and SQL with indexes, sorting, joins and a planner); the rest
 land here as they are written. Each chapter's code is a git tag `chNN` (`ch02` to `ch15` so far), built and tested
 on macOS and on a fresh Linux VM; the logs are in `results/raw/` and `results/verify/`. Windows comes in a later
-pass (`.github/workflows/ci.yml` holds the cross-OS workflow).
+pass.
 
 Every program here ran for real; `results/raw/` holds the outputs the book quotes.
 
