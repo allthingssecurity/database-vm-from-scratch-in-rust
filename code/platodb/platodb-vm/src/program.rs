@@ -12,6 +12,7 @@
 
 use crate::op::{Arg, Instr, Op};
 use platodb_format::{FormatError, Value, crc32c, row, varint};
+use platodb_store::catalog;
 use std::fmt;
 
 pub const MAGIC: &[u8; 4] = b"\0pbc";
@@ -99,7 +100,8 @@ impl Mode {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CursorDecl {
-    /// Until chapter 12 a file has one keyspace, `kv`.
+    /// The keyspace's name: `kv`, `catalog`, or one the file's catalog
+    /// names (chapter 12), looked up when a transaction begins.
     pub keyspace: String,
     pub mode: Mode,
 }
@@ -305,11 +307,10 @@ impl Program {
             let what = "a program name is 1 to 64 of A-Z a-z 0-9 _ . -";
             return Err((0, what.to_string()));
         }
+        // Only the name's spelling: whether the keyspace exists is a
+        // question for the file's catalog, when the program runs (12).
         for c in &self.cursors {
-            if c.keyspace != "kv" {
-                let k = &c.keyspace;
-                return Err((0, format!("unknown keyspace '{k}'")));
-            }
+            catalog::check_name(&c.keyspace).map_err(|e| (0, e))?;
         }
         for (i, ins) in self.code.iter().enumerate() {
             self.check_operands(ins).map_err(|e| (i, e))?;

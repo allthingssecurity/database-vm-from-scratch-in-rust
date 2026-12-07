@@ -11,6 +11,7 @@ name = "platodb"
 path = "src/main.rs"
 
 [dependencies]
+platodb = { path = "../platodb" }
 platodb-format = { path = "../platodb-format" }
 platodb-store = { path = "../platodb-store" }
 platodb-vm = { path = "../platodb-vm" }

@@ -1,0 +1,20 @@
+# Programs on named keyspaces (spec 2.3, 5.1, 10.4): the catalog is a
+# keyspace programs can read and none can write, a missing keyspace is
+# an error at open, and a keyspace's schema is kept by the front end's
+# programs, not by the store.
+create sessions key=text value=int,timestamp
+create user_sessions key=int,text
+put sessions 'Qa' 1 ts:10
+run read_catalog
+run write_catalog
+run missing
+run two_keyspaces 'Qa' 'Qz'
+get sessions 'Qz'
+scan user_sessions
+run duplicate
+run wrong_row
+get sessions 'Qw'
+scan sessions from 'Qw'
+store two_keyspaces
+call two_keyspaces 'Qz' 'Qy'
+run read_catalog

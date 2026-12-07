@@ -1,0 +1,63 @@
+> keyspaces
+> create sessions key=text value=int,timestamp
+created sessions (text) -> (int, timestamp)
+> create user_sessions key=int,text
+created user_sessions (int, text) -> ()
+> keyspaces
+sessions (text) -> (int, timestamp)
+user_sessions (int, text) -> ()
+> create sessions key=int
+error 42P07: keyspace "sessions" already exists
+> create kv key=int
+error 42P07: keyspace "kv" already exists
+> create catalog key=int
+error 42P07: keyspace "catalog" already exists
+> create Sessions key=int
+error 42602: invalid keyspace name "Sessions": a name is 1 to 64 of a-z, 0-9 and _, starting with a letter
+> create 9lives key=int
+error 42602: invalid keyspace name "9lives": a name is 1 to 64 of a-z, 0-9 and _, starting with a letter
+> create notes key=decimal
+no type decimal
+> drop catalog
+error 42939: keyspace "catalog" is built in
+> drop kv
+error 42939: keyspace "kv" is built in
+> drop nosuch
+error 42P01: keyspace "nosuch" does not exist
+> get nosuch 'Qa'
+error 42P01: keyspace "nosuch" does not exist
+> put sessions 'Qa' 42 ts:1796515200000000
+0 rows, 1 change
+> put sessions 'Qb' 7 ts:1796169600000001
+0 rows, 1 change
+> get sessions 'Qa'
+(42, ts:1796515200000000)
+1 row, 0 changes
+> get sessions 'Qz'
+0 rows, 0 changes
+> put sessions 'Qa' 43 ts:1796601600000000
+0 rows, 1 change
+> get sessions 'Qa'
+(43, ts:1796601600000000)
+1 row, 0 changes
+> put sessions 1 2 ts:3
+error 42804: r0 is text, the value is int
+> put sessions 'Qc' 1
+the program takes 3 arguments, found 2
+> del sessions 'Qb'
+0 rows, 1 change
+> del sessions 'Qb'
+0 rows, 0 changes
+> scan sessions
+('Qa', 43, ts:1796601600000000)
+1 row, 0 changes
+> drop sessions
+dropped sessions
+> get sessions 'Qa'
+error 42P01: keyspace "sessions" does not exist
+> keyspaces
+user_sessions (int, text) -> ()
+> create sessions key=text value=int,timestamp
+created sessions (text) -> (int, timestamp)
+> scan sessions
+0 rows, 0 changes

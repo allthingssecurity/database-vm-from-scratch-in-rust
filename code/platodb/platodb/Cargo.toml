@@ -1,0 +1,16 @@
+[package]
+name = "platodb"
+description = "platodb as a library: open a database, prepare, bind, step"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+platodb-format = { path = "../platodb-format" }
+platodb-store = { path = "../platodb-store" }
+platodb-vm = { path = "../platodb-vm" }
+
+[dev-dependencies]
+platodb-vm = { path = "../platodb-vm" }
+platodb-store = { path = "../platodb-store" }

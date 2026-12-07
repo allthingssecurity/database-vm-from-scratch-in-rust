@@ -87,6 +87,75 @@ impl<'p> BTree<'p> {
         self.pager
     }
 
+    /// Gives every page of the tree back to the free list: its interior
+    /// pages, its leaves, their overflow chains and the root (chapter 12:
+    /// dropping a keyspace). Returns the number of pages freed. The tree
+    /// must not be used afterwards.
+    pub fn destroy(self) -> Result<u32, StoreError> {
+        let mut freed = 0;
+        let mut todo = vec![(self.root, 0usize)];
+        while let Some((pgno, depth)) = todo.pop() {
+            if depth > MAX_DEPTH {
+                return Err(corrupt(pgno, "tree deeper than 20 levels"));
+            }
+            let (children, chains) = {
+                let page = self.pager.get(pgno)?;
+                let n = Node::read(&page[..], pgno)?;
+                if n.is_leaf() {
+                    let chains: Vec<(u32, usize)> = (0..n.cells())
+                        .map(|i| {
+                            n.leaf(i).map(|c| {
+                                (c.overflow, c.value_len - c.local.len())
+                            })
+                        })
+                        .collect::<Result<_, _>>()?;
+                    (Vec::new(), chains)
+                } else {
+                    let kids: Vec<u32> = (0..=n.cells())
+                        .map(|i| n.child(i))
+                        .collect::<Result<_, _>>()?;
+                    (kids, Vec::new())
+                }
+            };
+            for (first, len) in chains {
+                freed += self.free_chain(pgno, first, len)?;
+            }
+            todo.extend(children.into_iter().map(|c| (c, depth + 1)));
+            self.pager.free(pgno)?;
+            freed += 1;
+        }
+        Ok(freed)
+    }
+
+    /// Frees an overflow chain of `len` bytes that starts at `next`.
+    fn free_chain(
+        &self,
+        leaf: u32,
+        mut next: u32,
+        len: usize,
+    ) -> Result<u32, StoreError> {
+        let pages = len.div_ceil(OVERFLOW_DATA);
+        // Exactly this many pages: a longer chain is corrupt, and must
+        // not make us free pages that belong to someone else.
+        for _ in 0..pages {
+            if next == 0 {
+                return Err(corrupt(leaf, "overflow chain ends early"));
+            }
+            let link = {
+                let page = self.pager.get(next)?;
+                let h = PageHeader::read(&page[..], next)?;
+                if h.ty != PageType::Overflow {
+                    let what = format!("{} page in a chain", h.ty.name());
+                    return Err(corrupt(next, what));
+                }
+                h.link
+            };
+            self.pager.free(next)?;
+            next = link;
+        }
+        Ok(pages as u32)
+    }
+
     /// Walks from the root to the leaf that covers `key`. Returns the
     /// interior pages passed (with the child taken) and the leaf.
     pub(crate) fn descend(
@@ -234,7 +303,7 @@ impl<'p> BTree<'p> {
 
     /// Removes leaf cell `i` and frees its overflow chain.
     fn remove_cell(&self, leaf: u32, i: usize) -> Result<(), StoreError> {
-        let (mut next, len) = {
+        let (next, len) = {
             let page = self.pager.get(leaf)?;
             let c = Node::read(&page[..], leaf)?.leaf(i)?;
             (c.overflow, c.value_len - c.local.len())
@@ -242,25 +311,7 @@ impl<'p> BTree<'p> {
         let mut page = self.pager.get_mut(leaf)?;
         node::remove(&mut page[..], leaf, i)?;
         drop(page);
-        // The chain has exactly this many pages; a longer one is corrupt
-        // and must not make us free pages that belong to someone else.
-        for _ in 0..len.div_ceil(OVERFLOW_DATA) {
-            if next == 0 {
-                return Err(corrupt(leaf, "overflow chain ends early"));
-            }
-            let link = {
-                let page = self.pager.get(next)?;
-                let h = PageHeader::read(&page[..], next)?;
-                if h.ty != PageType::Overflow {
-                    let what = format!("{} page in a chain", h.ty.name());
-                    return Err(corrupt(next, what));
-                }
-                h.link
-            };
-            self.pager.free(next)?;
-            next = link;
-        }
-        Ok(())
+        self.free_chain(leaf, next, len).map(|_| ())
     }
 
     /// The child at the end of `path` has been freed: takes it out of its

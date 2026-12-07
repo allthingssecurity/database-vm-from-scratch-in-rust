@@ -1,0 +1,32 @@
+# Keyspaces and the catalog (spec 5.1, 5.4): names, schemas, the two
+# built-in keyspaces, and the errors of each catalog operation.
+keyspaces
+create sessions key=text value=int,timestamp
+create user_sessions key=int,text
+keyspaces
+create sessions key=int
+create kv key=int
+create catalog key=int
+create Sessions key=int
+create 9lives key=int
+create notes key=decimal
+drop catalog
+drop kv
+drop nosuch
+get nosuch 'Qa'
+put sessions 'Qa' 42 ts:1796515200000000
+put sessions 'Qb' 7 ts:1796169600000001
+get sessions 'Qa'
+get sessions 'Qz'
+put sessions 'Qa' 43 ts:1796601600000000
+get sessions 'Qa'
+put sessions 1 2 ts:3
+put sessions 'Qc' 1
+del sessions 'Qb'
+del sessions 'Qb'
+scan sessions
+drop sessions
+get sessions 'Qa'
+keyspaces
+create sessions key=text value=int,timestamp
+scan sessions

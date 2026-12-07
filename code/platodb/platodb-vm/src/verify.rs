@@ -26,6 +26,7 @@ use crate::eval::{self, Fault, fault};
 use crate::op::{Instr, Op};
 use crate::program::{Mode, Program, Type};
 use platodb_format::Value;
+use platodb_store::catalog::CATALOG;
 use std::collections::VecDeque;
 use std::fmt;
 
@@ -55,6 +56,42 @@ impl fmt::Display for Rejected {
 }
 
 impl std::error::Error for Rejected {}
+
+/// A verified program that owns its code: what a prepared statement
+/// keeps between runs (chapter 12), so it is verified once, not at each
+/// run. Like `Verified`, only the verifier makes one.
+#[derive(Debug, Clone)]
+pub struct VerifiedProgram {
+    program: Program,
+    bound: Option<u64>,
+    loops: Vec<(usize, usize, Back)>,
+}
+
+impl VerifiedProgram {
+    pub fn new(p: Program) -> Result<VerifiedProgram, Rejected> {
+        let (bound, loops) = {
+            let v = verify(&p)?;
+            (v.bound, v.loops)
+        };
+        Ok(VerifiedProgram {
+            program: p,
+            bound,
+            loops,
+        })
+    }
+
+    pub fn program(&self) -> &Program {
+        &self.program
+    }
+
+    pub fn verified(&self) -> Verified<'_> {
+        Verified {
+            program: &self.program,
+            bound: self.bound,
+            loops: self.loops.clone(),
+        }
+    }
+}
 
 /// How a loop's backward jump is bounded (spec 10.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +169,18 @@ impl State {
 /// breaks a rule, and at one instruction the first rule in the order of
 /// spec 10.3 to 10.6.
 pub fn verify(p: &Program) -> Result<Verified<'_>, Rejected> {
+    // Spec 10.4 (chapter 12): the catalog is read-only to programs. A
+    // rule about a declaration, so it names no instruction.
+    for (i, c) in p.cursors.iter().enumerate() {
+        if c.keyspace == CATALOG && c.mode == Mode::Write {
+            let f = crate::interp::system_catalog();
+            return Err(Rejected {
+                code: "42501",
+                at: None,
+                msg: format!("{} (c{i} is a write cursor)", f.msg),
+            });
+        }
+    }
     let mut v = Verifier::new(p);
     let loops = v.loops()?;
     let states = v.states()?;

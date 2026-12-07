@@ -58,7 +58,7 @@ pub fn disasm(args: &[String]) -> Result<(), String> {
 /// The command line's host (spec 13.2): the system clock and a seed from
 /// the operating system's randomness, unless PLATODB_NOW (a timestamp
 /// literal) and PLATODB_SEED (a number) fix them, which replays a run.
-struct System {
+pub(crate) struct System {
     now: Option<i64>,
     seed: Option<u64>,
     fuel: u64,
@@ -69,7 +69,7 @@ struct System {
 const FUEL: u64 = 100_000_000;
 
 impl System {
-    fn from_env() -> Result<System, String> {
+    pub(crate) fn from_env() -> Result<System, String> {
         let now = match std::env::var("PLATODB_NOW") {
             Ok(s) => match parse_value(&s)? {
                 Value::Timestamp(t) => Some(t),

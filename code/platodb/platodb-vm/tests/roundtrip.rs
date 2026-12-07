@@ -24,7 +24,9 @@ fn known_sources() -> Vec<String> {
     for dir in [
         "../../ch09-bytecode",
         "../../ch10-semantics",
+        "../../ch12-catalog",
         "../conformance/vm",
+        "../conformance/kv",
     ] {
         let mut files: Vec<_> = std::fs::read_dir(base.join(dir))
             .unwrap()

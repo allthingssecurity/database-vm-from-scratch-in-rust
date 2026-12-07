@@ -9,8 +9,10 @@
 //! `format/rows.txt`: values on the left, the bytes on the right) and VM
 //! programs (`vm/*.pasm`, with the output in `vm/*.expected`). Chapter 11
 //! verifies every program before it runs, and adds `verdicts`: the
-//! verifier on thousands of generated programs. Chapter 13 adds `.sql`
-//! cases.
+//! verifier on thousands of generated programs. Chapter 12 adds
+//! `kv/*.kv`: scripts of the library's text form (keyspaces, requests of
+//! the key-value front end, programs run and stored), each line with
+//! what it must print. Chapter 13 adds `.sql` cases.
 #![forbid(unsafe_code)]
 
 pub mod corpus;
@@ -92,7 +94,99 @@ pub fn run_suite(root: &Path) -> Result<Report, String> {
         // files themselves must be the same bytes on every build.
         report.transcript.push_str(&files);
     }
+    let kv_dir = root.join("kv");
+    let mut scripts: Vec<String> = match std::fs::read_dir(&kv_dir) {
+        Ok(d) => d
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".kv"))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    scripts.sort();
+    for file in scripts {
+        let path = kv_dir.join(&file);
+        let src = read(&path)?;
+        let want = read(&path.with_extension("expected"))?;
+        let asm = read(&path.with_extension("pasm")).unwrap_or_default();
+        let (got, cases, files) = run_script(&src, &asm)?;
+        let name = format!("kv/{file}");
+        add(&mut report, &name, cases, "commands", &got, &want);
+        report.transcript.push_str(&files);
+    }
     Ok(report)
+}
+
+/// The lines of a script that are commands: not empty, not comments.
+fn commands(src: &str) -> impl Iterator<Item = &str> {
+    src.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+}
+
+/// Runs a `kv/*.kv` script on one new database in memory (spec 14.2):
+/// each command is printed after `> `, then what it printed, then, for a
+/// run, its counts, or its error. Programs that `run` and `store` name
+/// come from the `.pasm` file beside the script.
+fn run_script(src: &str, asm: &str) -> Result<(String, usize, String), String> {
+    let vfs = MemVfs::new();
+    let path = Path::new("case.db");
+    let db = platodb::Database::open_with(
+        &vfs,
+        path,
+        Options::default(),
+        Box::new(HOST),
+    )
+    .map_err(|e| e.to_string())?;
+    let progs = programs(asm);
+    let source = |name: &str| {
+        let head = format!(".program {name}\n");
+        progs.iter().find(|p| p.starts_with(&head)).cloned()
+    };
+    let (mut out, mut n) = (String::new(), 0);
+    for line in commands(src) {
+        n += 1;
+        out.push_str(&format!("> {line}\n"));
+        let words = platodb::kv::words(line);
+        match platodb::script::command(&db, &words, &source) {
+            Ok(o) => {
+                for l in o.lines {
+                    out.push_str(&format!("{l}\n"));
+                }
+                if let Some(s) = o.stats {
+                    out.push_str(&format!(
+                        "{}, {}\n",
+                        count(s.rows, "row"),
+                        count(s.changes, "change")
+                    ));
+                }
+            }
+            Err(e) => out.push_str(&format!("{e}\n")),
+        }
+    }
+    db.close().map_err(|e| e.to_string())?;
+    Ok((out, n, file_lines(&vfs, path)?))
+}
+
+/// The length and CRC32C of a case's database file and WAL: not expected
+/// output, but part of the transcript (spec 14.6).
+fn file_lines(vfs: &MemVfs, path: &Path) -> Result<String, String> {
+    let mut files = String::new();
+    for p in [path.to_path_buf(), wal_path(path)] {
+        let Ok(f) = vfs.open(&p, false) else {
+            files.push_str(&format!("file {}: none\n", p.display()));
+            continue;
+        };
+        let mut b = vec![0u8; f.size().map_err(|e| e.to_string())? as usize];
+        f.read_at(&mut b, 0).map_err(|e| e.to_string())?;
+        files.push_str(&format!(
+            "file {}: {} bytes, crc32c {:08x}\n",
+            p.display(),
+            b.len(),
+            crc32c::checksum(&b)
+        ));
+    }
+    Ok(files)
 }
 
 fn read(path: &Path) -> Result<String, String> {
@@ -283,20 +377,6 @@ fn run_programs(src: &str) -> Result<(String, String), String> {
         }
         pager.close().map_err(e)?;
     }
-    let mut files = String::new();
-    for p in [path.to_path_buf(), wal_path(path)] {
-        let Ok(f) = vfs.open(&p, false) else {
-            files.push_str(&format!("file {}: none\n", p.display()));
-            continue;
-        };
-        let mut b = vec![0u8; f.size().map_err(|e| e.to_string())? as usize];
-        f.read_at(&mut b, 0).map_err(|e| e.to_string())?;
-        files.push_str(&format!(
-            "file {}: {} bytes, crc32c {:08x}\n",
-            p.display(),
-            b.len(),
-            crc32c::checksum(&b)
-        ));
-    }
+    let files = file_lines(&vfs, path)?;
     Ok((out, files))
 }
