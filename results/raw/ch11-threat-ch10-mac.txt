@@ -1,0 +1,59 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 00:53 UTC. The chapter 10 build (tag ch10, 8d86954, release), which has no verifier and no fuel, given this chapter's hostile programs (code/ch11-verifier) and a 10-instruction program that deletes the key under its cursor (del.pasm, printed below). orders.pasm uses the loop instruction, so it ran on the chapter 11 build. Runs that never end were stopped by an alarm after 10 seconds (exit 142).
+$ platodb init social.db; platodb debug load social.db 10000
+created social.db: 1 page of 4096 bytes
+10000 sessions put (random order, seed 1): file has 159 pages
+$ platodb run social.db peek.pasm "'QaZ_4Y7kvR2OljSc6BiXEs'" true
+(x'020307e0ec67e4cadecb82f0b006')
+platodb: error 24000: instruction 7 (key r2, c1): cursor c1 is not open
+(exit 1)
+$ platodb run social.db sneak.pasm ts:1796428800000000
+platodb: error 25006: instruction 8 (open c1): cannot open a write cursor in a read-only transaction
+(exit 1)
+$ PLATODB_TRACE=vm platodb run social.db sneak.pasm ts:1796428800000000 2>&1 | grep -c 'next c0'
+9
+$ platodb run social.db spin.pasm "'nobody'"    (stopped by SIGALRM after 10 s)
+(alarm after 10 s)
+(exit 142)
+$ PLATODB_TRACE=vm platodb run social.db spin.pasm "'nobody'" 2>&1 | head -6
+vm:    0  begin read
+vm:    1  open c0
+vm:    2  make_key r1, r0..r0         r1 = x'306e6f626f64790001'
+vm:    3  seek_eq c0, r1, L3          jump to 3
+vm:    3  seek_eq c0, r1, L3          jump to 3
+vm:    3  seek_eq c0, r1, L3          jump to 3
+$ platodb init orders.db; (chapter 11 build) platodb run orders.db orders.pasm
+created orders.db: 1 page of 4096 bytes
+0 rows, 10 changes, 56 instructions
+8192 orders.db
+32 orders.db-wal
+$ platodb run orders.db grow.pasm    (stopped by SIGALRM after 10 s)
+(alarm after 10 s)
+(exit 142)
+8192 orders.db
+32 orders.db-wal
+$ platodb kv scan orders.db | tail -1; platodb check orders.db | tail -1
+10 keys
+orders.db: ok, 10 keys, height 1; pages: 1 tree, 0 overflow, 0 free
+$ cat del.pasm
+.program del
+.reg r0 int
+.reg r1 bytes
+.reg r2 bytes
+.cursor c0 kv write
+        begin write
+        open c0
+        load r0, 1
+        make_key r1, r0..r0
+        put c0, r1, r1
+        first c0, done
+        delete c0, r1
+        value r2, c0
+        emit r2..r2
+done:   halt
+$ platodb init d.db; platodb run d.db del.pasm
+created d.db: 1 page of 4096 bytes
+
+thread 'main' panicked at platodb-store/src/cursor.rs:69:44:
+cursor is positioned
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+(exit 101)

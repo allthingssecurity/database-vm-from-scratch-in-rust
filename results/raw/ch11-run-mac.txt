@@ -1,0 +1,89 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 01:06 UTC. Builds niced (-j4). Counts, no timings.
+$ code/ch11-verifier/run.sh
+== native build
+-- the verifier's verdicts
+peek.pasm: rejected 24000: instruction 7 (key r2, c1): cursor c1 is not open
+sneak.pasm: rejected 25006: instruction 8 (open c1): cannot open a write cursor in a read-only transaction
+spin.pasm: rejected 42P13: instruction 3 (seek_eq c0, r1, L3): a jump back to instruction 3 must be a cursor step (next, prev) or a counted loop (loop)
+grow.pasm: verified, 13 instructions; loop 4..11: next c0; bound: none, fuel meters every run
+count.pasm: verified, 12 instructions; loop 5..10: loop r4, at most 2 times; bound: 22 instructions
+orders.pasm: verified, 11 instructions; loop 5..9: loop r1, at most 9 times; bound: 56 instructions
+del.pasm: verified, 10 instructions; no loop; bound: 10 instructions
+scan.pasm: verified, 17 instructions; loop 5..15: next c0; bound: none, fuel meters every run
+insert.pasm: verified, 7 instructions; no loop; bound: 7 instructions
+rotate.pasm: verified, 16 instructions; no loop; bound: 16 instructions
+add.pasm: verified, 2 instructions; no loop; bound: 2 instructions
+platodb: 3 programs rejected
+created social.db: 1 page of 4096 bytes
+10000 sessions put (random order, seed 1): file has 159 pages
+-- the hostile programs, without the verifier
+(x'020307e0ec67e4cadecb82f0b006')
+1 row, 0 changes, 8 instructions
+(x'020307e0ec67e4cadecb82f0b006')
+platodb: error 24000: instruction 7 (key r2, c1): cursor c1 is not open
+platodb: error 25006: instruction 8 (open c1): cannot open a write cursor in a read-only transaction
+platodb: error 54000: instruction 3 (seek_eq c0, r1, L3): the run used up its fuel of 1000000 instructions
+-- fuel: grow, verified, on ten orders
+created orders.db: 1 page of 4096 bytes
+0 rows, 10 changes, 56 instructions
+platodb: error 54000: instruction 8 (make_key r4, r2..r2): the run used up its fuel of 100000 instructions
+(10) => (10)
+10 keys
+-- a value read after its key was deleted
+created d.db: 1 page of 4096 bytes
+(NULL)
+1 row, 2 changes, 10 instructions
+-- the checks of a run, unverified (off) and verified (on)
+7 rows, 0 changes, 1374 instructions
+stats: unverified, 1374 instructions, 2744 checks (1374 of the fuel)
+7 rows, 0 changes, 1374 instructions
+stats: verified, 1374 instructions, 1559 checks (1374 of the fuel)
+0 rows, 1 change, 7 instructions
+stats: unverified, 7 instructions, 19 checks (7 of the fuel)
+0 rows, 1 change, 7 instructions
+stats: verified, 7 instructions, 3 checks (0 of the fuel)
+1 row, 2 changes, 14 instructions
+stats: unverified, 14 instructions, 35 checks (14 of the fuel)
+1 row, 2 changes, 14 instructions
+stats: verified, 14 instructions, 4 checks (0 of the fuel)
+-- stored programs
+stored scan: 100 bytes, verified, 17 instructions; loop 5..15: next c0; bound: none, fuel meters every run
+stored count: 76 bytes, verified, 12 instructions; loop 5..10: loop r4, at most 2 times; bound: 22 instructions
+('Q-x1VulSBpwagtHtcEomZh')
+('Q0NMn4LskDkGHq8FjpHqsd')
+('Q0XpFGvmDvndCtu5GlDyg6')
+3 rows, 0 changes, 21 instructions
+planted peek: 70 bytes, not verified
+count  76 bytes
+peek  70 bytes
+scan  100 bytes
+3 stored programs
+platodb: rejected 24000: instruction 7 (key r2, c1): cursor c1 is not open
+social.db: ok, 10005 keys, height 2; pages: 159 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 59 lines
+== the conformance suite
+14 files, 118 cases: all pass
+transcript: 287 lines, crc32c bc98a1c1
+== the verifier on damaged and random programs
+build aarch64-macos
+damaged: 10000 programs, 177 load; the verifier rejects 43, verifies 134
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 30, 42846 1, 42883 4, 42P13 4
+  the rejected ones, run without the verifier:
+       18  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 134 of 134 the same, 92 with a static bound, all within it
+  their 849 steps made 2140 checks unverified, 608 verified (252 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9943, verifies 57
+  rejected, by code: 24000 709, 25001 34, 25006 13, 25P01 716, 42804 6413, 42846 127, 42883 1805, 42P13 126
+  verified ones run both ways: 57 of 57 the same, 56 with a static bound, all within it
+  their 69 steps made 246 checks unverified, 144 verified (1 of the fuel)
+verdicts: 10463 lines, crc32c 98196a21
+== the same two, wasm32-wasip2 build
+14 files, 118 cases: all pass
+transcript: 287 lines, crc32c bc98a1c1
+verdicts: 10463 lines, crc32c 98196a21
+suite: native and wasm identical, 287 lines
+verdicts: native and wasm identical, 10463 lines

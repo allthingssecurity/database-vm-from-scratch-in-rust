@@ -1,0 +1,13 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 01:05 UTC. Chapter 9's round-trip test (10,000 damaged programs, seed 11) on the chapter 10 build (tag ch10, 8d86954), for the count of programs that load before chapter 11 adds opcode 0x06. Chapter 9's text reports 167 for the chapter 9 build; chapter 11's build loads 177 (ch11-run-mac.txt).
+$ cargo test --release --locked -p platodb-vm --test roundtrip -- --nocapture
+66 hand-written programs round-trip
+.10000 damaged programs: 10000 rejected by the checksum alone; with the checksum fixed, 9827 rejected, 173 loaded
+   1454  a name, register or cursor declaration
+    601  a number or a constant
+    721  magic
+    634  operand out of range
+   4877  section order or length
+   1178  unknown opcode
+    362  version or flags
+.2000 random programs (40502 instructions) round-trip
+.
