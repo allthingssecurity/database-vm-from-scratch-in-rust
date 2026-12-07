@@ -1,0 +1,106 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text, city text, joined timestamp)
+created table users (int) -> (text, text, timestamp)
+> SELECT name FORM users
+error 42601: syntax error at or near "users"
+LINE 1: SELECT name FORM users
+                         ^
+> SELECT name FROM users WHERE
+error 42601: syntax error at end of input
+LINE 1: SELECT name FROM users WHERE
+                                    ^
+> SELECT name FROM users WHERE city = 'Pune
+error 42601: unterminated quoted string at or near "'Pune"
+LINE 1: SELECT name FROM users WHERE city = 'Pune
+                                            ^
+> SELECT name FROM users WHERE 1 < 2 < 3
+error 42601: syntax error at or near "<"
+LINE 1: SELECT name FROM users WHERE 1 < 2 < 3
+                                           ^
+> SELECT name, FROM users
+error 42601: syntax error at or near "FROM"
+LINE 1: SELECT name, FROM users
+                     ^
+> SELEC name FROM users
+error 42601: syntax error at or near "SELEC"
+LINE 1: SELEC name FROM users
+        ^
+> SELECT name FROM users WHERE id = 1 junk
+error 42601: syntax error at or near "junk"
+LINE 1: SELECT name FROM users WHERE id = 1 junk
+                                            ^
+> SELECT nmae FROM users
+error 42703: column "nmae" does not exist
+LINE 1: SELECT nmae FROM users
+               ^
+> SELECT name FROM user
+error 42P01: table "user" does not exist
+LINE 1: SELECT name FROM user
+                         ^
+> SELECT x.name FROM users
+error 42P01: missing FROM-clause entry for table "x"
+LINE 1: SELECT x.name FROM users
+               ^
+> SELECT users.name FROM users u
+error 42P01: invalid reference to FROM-clause entry for table "users"
+LINE 1: SELECT users.name FROM users u
+               ^
+> SELECT u.nmae FROM users u
+error 42703: column u.nmae does not exist
+LINE 1: SELECT u.nmae FROM users u
+                 ^
+> SELECT name FROM users WHERE city = 1
+error 42883: operator does not exist: text = int
+LINE 1: SELECT name FROM users WHERE city = 1
+                                          ^
+> SELECT name FROM users WHERE id
+error 42804: argument of WHERE must be type bool, not type int
+LINE 1: SELECT name FROM users WHERE id
+                                     ^
+> SELECT name FROM users WHERE id = 1 AND city
+error 42804: argument of AND must be type bool, not type text
+LINE 1: SELECT name FROM users WHERE id = 1 AND city
+                                            ^
+> SELECT name + 1 FROM users
+error 42883: operator does not exist: text + int
+LINE 1: SELECT name + 1 FROM users
+                    ^
+> SELECT -name FROM users
+error 42883: operator does not exist: - text
+LINE 1: SELECT -name FROM users
+               ^
+> SELECT strlen(name) FROM users
+error 42883: function strlen(text) does not exist
+LINE 1: SELECT strlen(name) FROM users
+               ^
+> SELECT joined::bool FROM users
+error 42846: cannot cast type timestamp to bool
+LINE 1: SELECT joined::bool FROM users
+                     ^
+> SELECT 'x'::int
+error 22P02: invalid input syntax for type int: "x"
+LINE 1: SELECT 'x'::int
+               ^
+> SELECT $1 IS NULL
+error 42P18: could not determine data type of parameter $1
+LINE 1: SELECT $1 IS NULL
+               ^
+> SELECT name FROM users WHERE id = $1 AND name = $1
+error 42883: operator does not exist: text = int
+LINE 1: SELECT name FROM users WHERE id = $1 AND name = $1
+                                                      ^
+> SELECT *
+error 42601: SELECT * with no tables specified is not valid
+LINE 1: SELECT *
+               ^
+> SELECT 1 /* never closed
+error 42601: unterminated /* comment at or near "/* never closed"
+LINE 1: SELECT 1 /* never closed
+                 ^
+> SELECT "" FROM users
+error 42601: zero-length delimited identifier at or near """"
+LINE 1: SELECT "" FROM users
+               ^
+> SELECT x'4g'
+error 22P02: "g" is not a valid hexadecimal digit
+LINE 1: SELECT x'4g'
+               ^

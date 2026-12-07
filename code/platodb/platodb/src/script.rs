@@ -13,9 +13,13 @@
 //! run NAME [ARG...] | call NAME [ARG...]       run a program, by source
 //!                                              or stored
 //! ```
+//!
+//! Chapter 13 adds `sql`: one SQL statement, printed as the shell and the
+//! conformance suite's `sql/` cases show it.
 
 use crate::{Database, Error, Result, Source, Stats, Type, Value, kv};
 use platodb_format::literal::parse_value;
+use std::fmt::Write;
 
 /// What a command printed: lines, and the counts of a run, if it ran a
 /// program.
@@ -23,6 +27,45 @@ use platodb_format::literal::parse_value;
 pub struct Out {
     pub lines: Vec<String>,
     pub stats: Option<Stats>,
+}
+
+/// One SQL statement: for a query, its result columns (`columns: name
+/// text`) and its rows; for CREATE TABLE, the table made; for EXPLAIN,
+/// the program's lines. Lines printed before an error stay in `out`.
+pub fn sql(db: &Database, text: &str, out: &mut Out) -> Result<()> {
+    let mut st = db.prepare(Source::sql(text))?;
+    if let Some(t) = st.creates().cloned() {
+        st.step()?;
+        let list = |s: &str| s.replace(' ', ", ");
+        out.lines.push(format!(
+            "created table {} ({}) -> ({})",
+            t.name,
+            list(&t.key_types),
+            list(&t.value_types)
+        ));
+        return Ok(());
+    }
+    if st.is_explain() {
+        while st.step()? {
+            if let Value::Text(l) = st.column(0) {
+                out.lines.push(l.clone());
+            }
+        }
+        return Ok(());
+    }
+    if !st.columns().is_empty() {
+        let mut l = String::from("columns:");
+        for (i, c) in st.columns().iter().enumerate() {
+            let sep = if i == 0 { " " } else { ", " };
+            let _ = write!(l, "{sep}{} {}", c.name, c.ty.name());
+        }
+        out.lines.push(l);
+    }
+    while st.step()? {
+        out.lines.push(row_text(st.row()));
+    }
+    out.stats = st.stats();
+    Ok(())
 }
 
 fn row_text(row: &[Value]) -> String {

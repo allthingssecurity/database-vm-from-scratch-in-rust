@@ -127,6 +127,14 @@ jobs:
       - name: Chapter 12 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch12-catalog\run.ps1
+      # SQL: CREATE TABLE, INSERT, SELECT, EXPLAIN, errors with carets,
+      # the users app, and the suite's sql/ cases.
+      - name: Chapter 13 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch13-sql/run.sh
+      - name: Chapter 13 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch13-sql\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7
@@ -214,6 +222,9 @@ jobs:
       # The story and the sessions app native and under wasmtime, compared.
       - name: Chapter 12
         run: ../ch12-catalog/run.sh
+      # The SQL story and the users app native and under wasmtime.
+      - name: Chapter 13
+        run: ../ch13-sql/run.sh
       - name: Keep the files the wasm build wrote
         uses: actions/upload-artifact@v7
         with:

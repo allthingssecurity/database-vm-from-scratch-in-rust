@@ -1,0 +1,53 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text, city text, joined timestamp)
+created table users (int) -> (text, text, timestamp)
+> CREATE TABLE follows (follower int, followee int, since timestamp, PRIMARY KEY (follower, followee))
+created table follows (int, int) -> (timestamp)
+> CREATE TABLE tags (tag text PRIMARY KEY)
+created table tags (text) -> ()
+> CREATE TABLE Mixed (ID integer PRIMARY KEY, "Score" double precision, ok boolean, raw bytea, label varchar)
+created table mixed (int) -> (float, bool, bytes, text)
+> EXPLAIN CREATE TABLE posts (id int PRIMARY KEY, author int, body text)
+; CREATE TABLE is a host operation, not a program:
+; create keyspace posts (int) -> (int, text)
+; definition: CREATE TABLE posts (id int, author int, body text, PRIMARY KEY (id))
+> SELECT * FROM mixed
+columns: id int, Score float, ok bool, raw bytes, label text
+0 rows, 0 changes
+> CREATE TABLE users (id int PRIMARY KEY)
+error 42P07: table "users" already exists
+LINE 1: CREATE TABLE users (id int PRIMARY KEY)
+                     ^
+> CREATE TABLE t (a int, b text)
+error 42P16: table "t" has no primary key
+LINE 1: CREATE TABLE t (a int, b text)
+                     ^
+> CREATE TABLE t (a int PRIMARY KEY, b text PRIMARY KEY)
+error 42P16: multiple primary keys for table "t" are not allowed
+LINE 1: CREATE TABLE t (a int PRIMARY KEY, b text PRIMARY KEY)
+                                           ^
+> CREATE TABLE t (a int PRIMARY KEY, a text)
+error 42701: column "a" specified more than once
+LINE 1: CREATE TABLE t (a int PRIMARY KEY, a text)
+                                           ^
+> CREATE TABLE t (a int, PRIMARY KEY (b))
+error 42703: column "b" named in key does not exist
+LINE 1: CREATE TABLE t (a int, PRIMARY KEY (b))
+                                            ^
+> CREATE TABLE t (a int, PRIMARY KEY (a, a))
+error 42701: column "a" appears twice in primary key constraint
+LINE 1: CREATE TABLE t (a int, PRIMARY KEY (a, a))
+                                               ^
+> CREATE TABLE t (a money PRIMARY KEY)
+error 42704: type "money" does not exist
+LINE 1: CREATE TABLE t (a money PRIMARY KEY)
+                          ^
+> CREATE TABLE t (a int PRIMARY KEY,)
+error 42601: syntax error at or near ")"
+LINE 1: CREATE TABLE t (a int PRIMARY KEY,)
+                                          ^
+> CREATE TABLE select (a int PRIMARY KEY)
+error 42601: syntax error at or near "select"
+LINE 1: CREATE TABLE select (a int PRIMARY KEY)
+                     ^
+> CREATE TABLE "select" (a int PRIMARY KEY)
+created table select (int) -> ()

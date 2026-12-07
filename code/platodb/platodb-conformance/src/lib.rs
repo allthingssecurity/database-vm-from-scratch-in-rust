@@ -12,7 +12,8 @@
 //! verifier on thousands of generated programs. Chapter 12 adds
 //! `kv/*.kv`: scripts of the library's text form (keyspaces, requests of
 //! the key-value front end, programs run and stored), each line with
-//! what it must print. Chapter 13 adds `.sql` cases.
+//! what it must print. Chapter 13 adds `sql/*.sql`: SQL statements, each
+//! with what it must print, errors and their carets included.
 #![forbid(unsafe_code)]
 
 pub mod corpus;
@@ -114,7 +115,79 @@ pub fn run_suite(root: &Path) -> Result<Report, String> {
         add(&mut report, &name, cases, "commands", &got, &want);
         report.transcript.push_str(&files);
     }
+    let sql_dir = root.join("sql");
+    let mut sql: Vec<String> = match std::fs::read_dir(&sql_dir) {
+        Ok(d) => d
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".sql"))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    sql.sort();
+    for file in sql {
+        let path = sql_dir.join(&file);
+        let src = read(&path)?;
+        let want = read(&path.with_extension("expected"))?;
+        let (got, cases, files) = run_sql(&src)?;
+        let name = format!("sql/{file}");
+        add(&mut report, &name, cases, "statements", &got, &want);
+        report.transcript.push_str(&files);
+    }
     Ok(report)
+}
+
+/// Runs a `sql/*.sql` file on one new database in memory (spec 14.2),
+/// one statement per line (`--` lines are comments). Each is printed
+/// after `> `, then what it printed (result columns, rows, a table made,
+/// an EXPLAIN's lines), then, for a program, its counts, or its error
+/// with psql's caret lines.
+pub fn run_sql(src: &str) -> Result<(String, usize, String), String> {
+    let vfs = MemVfs::new();
+    let path = Path::new("case.db");
+    let db = platodb::Database::open_with(
+        &vfs,
+        path,
+        Options::default(),
+        Box::new(HOST),
+    )
+    .map_err(|e| e.to_string())?;
+    // One statement per line, so that a statement the lexer rejects (an
+    // unterminated string) is a case like any other.
+    let stmts: Vec<&str> = src
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("--"))
+        .map(|l| l.strip_suffix(';').unwrap_or(l).trim_end())
+        .collect();
+    let mut out = String::new();
+    for text in &stmts {
+        out.push_str(&format!("> {text}\n"));
+        let mut o = platodb::script::Out::default();
+        let r = platodb::script::sql(&db, text, &mut o);
+        for l in &o.lines {
+            out.push_str(&format!("{l}\n"));
+        }
+        match r {
+            Ok(()) => {
+                if let Some(s) = o.stats {
+                    out.push_str(&format!(
+                        "{}, {}\n",
+                        count(s.rows, "row"),
+                        count(s.changes, "change")
+                    ));
+                }
+            }
+            Err(e) => {
+                out.push_str(&format!("{e}\n"));
+                if let Some(c) = e.caret(text) {
+                    out.push_str(&format!("{c}\n"));
+                }
+            }
+        }
+    }
+    db.close().map_err(|e| e.to_string())?;
+    Ok((out, stmts.len(), file_lines(&vfs, path)?))
 }
 
 /// The lines of a script that are commands: not empty, not comments.

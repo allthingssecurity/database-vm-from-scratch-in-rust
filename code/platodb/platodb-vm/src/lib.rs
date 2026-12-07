@@ -6,6 +6,8 @@
 //! (`host`). Chapter 11: the verifier (`verify`), which proves the
 //! rules a run would otherwise check, and fuel for every run. Chapter
 //! 12: cursors on named keyspaces, looked up in the file's catalog.
+//! Chapter 13: runs that pause at each row (`Run`), and programs that
+//! declare their results (`.result`), which the verifier checks.
 #![forbid(unsafe_code)]
 
 pub mod asm;
@@ -21,9 +23,9 @@ pub mod verify;
 pub use asm::{AsmError, assemble};
 pub use disasm::disassemble;
 pub use host::{Fixed, Host};
-pub use interp::{Stats, VmError, run, run_unverified};
+pub use interp::{Run, Stats, VmError, run, run_unverified};
 pub use op::{Instr, Op};
-pub use program::{LoadError, Program};
+pub use program::{LoadError, Program, ResultCol};
 pub use verify::{Rejected, Verified, VerifiedProgram, verify};
 
 /// A program from a file's bytes: a `.pbc` if they start with the
@@ -36,4 +38,21 @@ pub fn load(bytes: &[u8]) -> Result<Program, String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "neither a program nor UTF-8 assembly".to_string())?;
     assemble(text).map_err(|e| e.to_string())
+}
+
+/// The `cast` instruction's rule (spec 11.6), for a compiler that folds
+/// a cast of a constant: the same function the interpreter calls, so a
+/// folded value and a computed one cannot differ. The error is the
+/// SQLSTATE and message the instruction would raise.
+pub fn cast(
+    v: &platodb_format::Value,
+    to: program::Type,
+) -> Result<platodb_format::Value, (Option<&'static str>, String)> {
+    eval::cast(v, to).map_err(|f| (f.code, f.msg))
+}
+
+/// Whether `cast` converts values of type `from` to `to` at all (spec
+/// 11.6): what the verifier asks of a `cast` instruction.
+pub fn can_cast(from: program::Type, to: program::Type) -> bool {
+    eval::cast(&verify::witness(from), to).is_ok()
 }

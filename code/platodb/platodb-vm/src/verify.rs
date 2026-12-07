@@ -787,6 +787,32 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
             bytes(b, "a key")?;
             None
         }
+        // Spec 10.3 (chapter 13): a program that declares its results
+        // emits exactly those columns, each from a register of the
+        // declared type, so a client can trust the metadata.
+        Op::Emit if !p.results.is_empty() => {
+            let n = p.results.len();
+            if b != n {
+                return Err(fault(
+                    "42804",
+                    format!("emit gives {b} columns, the results are {n}"),
+                ));
+            }
+            for (i, r) in p.results.iter().enumerate() {
+                if ty(a + i) != r.ty {
+                    let (t, d) = (ty(a + i).name(), r.ty.name());
+                    return Err(fault(
+                        "42804",
+                        format!(
+                            "r{} is {t}, result {i} ({}) is {d}",
+                            a + i,
+                            r.name
+                        ),
+                    ));
+                }
+            }
+            None
+        }
         Op::Put | Op::Insert | Op::Delete => {
             bytes(b, "a key")?;
             if ins.op != Op::Delete {

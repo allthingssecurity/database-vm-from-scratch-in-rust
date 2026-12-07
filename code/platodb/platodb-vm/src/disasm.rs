@@ -20,6 +20,10 @@ pub fn disassemble(p: &Program) -> String {
     for (i, c) in p.cursors.iter().enumerate() {
         let _ = writeln!(out, ".cursor c{i} {} {}", c.keyspace, c.mode.name());
     }
+    for r in &p.results {
+        let _ =
+            writeln!(out, ".result {} {}", result_name(&r.name), r.ty.name());
+    }
     out.push('\n');
     let mut target = vec![false; p.code.len()];
     for ins in &p.code {
@@ -37,6 +41,21 @@ pub fn disassemble(p: &Program) -> String {
         let _ = writeln!(out, "{label:<7} {text:<28} ; {i}");
     }
     out
+}
+
+/// A result's name as `.result` writes it: a plain word as it is,
+/// anything else as a quoted text literal.
+fn result_name(n: &str) -> String {
+    let mut b = n.bytes();
+    let word = b
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+        && b.all(|c| c.is_ascii_alphanumeric() || c == b'_');
+    if word {
+        n.to_string()
+    } else {
+        platodb_format::Value::Text(n.into()).to_string()
+    }
 }
 
 /// One instruction as assembly: `seek_ge c0, r3, L16`.

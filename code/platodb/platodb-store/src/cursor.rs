@@ -24,6 +24,18 @@ pub struct Cursor<'t> {
     once: bool,
 }
 
+/// A cursor without its tree: where it was, as page numbers and its
+/// key, and nothing borrowed. A paused program keeps one per cursor
+/// between two calls of `step` (chapter 13), and `Cursor::resume` puts
+/// it back on its tree. Since a cursor pins no page between calls, and
+/// seeks to its key again if any page changed, this costs a move.
+pub struct Parked {
+    stack: Vec<(u32, usize)>,
+    key: Vec<u8>,
+    generation: u64,
+    once: bool,
+}
+
 /// Which way `seek` lands when the key is not in the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Seek {
@@ -51,6 +63,28 @@ impl<'t> Cursor<'t> {
         Cursor {
             once: true,
             ..Cursor::new(tree)
+        }
+    }
+
+    /// Lets go of the tree, keeping the position (chapter 13).
+    pub fn park(self) -> Parked {
+        Parked {
+            stack: self.stack,
+            key: self.key,
+            generation: self.generation,
+            once: self.once,
+        }
+    }
+
+    /// A parked cursor back on its tree: the same tree it was parked
+    /// from, opened again in the same transaction.
+    pub fn resume(tree: &'t BTree<'t>, p: Parked) -> Cursor<'t> {
+        Cursor {
+            tree,
+            stack: p.stack,
+            key: p.key,
+            generation: p.generation,
+            once: p.once,
         }
     }
 

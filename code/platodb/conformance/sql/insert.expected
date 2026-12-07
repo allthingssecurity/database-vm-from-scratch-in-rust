@@ -1,0 +1,86 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text, city text, joined timestamp)
+created table users (int) -> (text, text, timestamp)
+> INSERT INTO users VALUES (1, 'Ada', 'Pune', '2026-01-05 10:00:00')
+0 rows, 1 change
+> INSERT INTO users VALUES (2, 'Grace', 'Lisbon', '2026-02-11 08:30:00'), (3, 'Alan', 'Pune', timestamp '2026-03-02 19:45:00')
+0 rows, 2 changes
+> INSERT INTO users (name, id) VALUES ('Barbara', 5)
+0 rows, 1 change
+> INSERT INTO users (id, city, name, joined) VALUES (4, 'Austin', 'Edsger', NULL)
+0 rows, 1 change
+> INSERT INTO users VALUES (6, 'O''Neil', 'Cork', '2026-04-01')
+0 rows, 1 change
+> SELECT * FROM users
+columns: id int, name text, city text, joined timestamp
+(1, 'Ada', 'Pune', ts:1767607200000000)
+(2, 'Grace', 'Lisbon', ts:1770798600000000)
+(3, 'Alan', 'Pune', ts:1772480700000000)
+(4, 'Edsger', 'Austin', NULL)
+(5, 'Barbara', NULL, NULL)
+(6, 'O''Neil', 'Cork', ts:1775001600000000)
+6 rows, 0 changes
+> INSERT INTO users VALUES (7, 'Kay', 'Pune', NULL), (1, 'Twice', 'Pune', NULL)
+error 23505: instruction 15 (insert c0, r4, r5): duplicate key value violates unique constraint "users": key (1) already exists
+> SELECT name FROM users WHERE id = 7
+columns: name text
+0 rows, 0 changes
+> INSERT INTO users VALUES (8, 'Liskov', 'Boston', '2026-01-01', 'extra')
+error 42601: INSERT has more expressions than target columns
+LINE 1: INSERT INTO users VALUES (8, 'Liskov', 'Boston', '2026-01-01', 'extra')
+                                                                       ^
+> INSERT INTO users (id, name) VALUES (8)
+error 42601: INSERT has more target columns than expressions
+LINE 1: INSERT INTO users (id, name) VALUES (8)
+                               ^
+> INSERT INTO users (id, nmae) VALUES (8, 'x')
+error 42703: column "nmae" of table "users" does not exist
+LINE 1: INSERT INTO users (id, nmae) VALUES (8, 'x')
+                               ^
+> INSERT INTO users (id, id) VALUES (8, 9)
+error 42701: column "id" specified more than once
+LINE 1: INSERT INTO users (id, id) VALUES (8, 9)
+                               ^
+> INSERT INTO users VALUES ('eight', 'x', 'y', NULL)
+error 22P02: invalid input syntax for type int: "eight"
+LINE 1: INSERT INTO users VALUES ('eight', 'x', 'y', NULL)
+                                  ^
+> INSERT INTO users VALUES (8, 'x', 'y', 42)
+error 42804: column "joined" is of type timestamp but expression is of type int
+LINE 1: INSERT INTO users VALUES (8, 'x', 'y', 42)
+                                               ^
+> INSERT INTO users VALUES (8, 'x', 'y', '2026-02-30')
+error 22008: date/time field value out of range: "2026-02-30"
+LINE 1: INSERT INTO users VALUES (8, 'x', 'y', '2026-02-30')
+                                               ^
+> INSERT INTO users VALUES (8, 'x', 'y', 'soon')
+error 22007: invalid input syntax for type timestamp: "soon"
+LINE 1: INSERT INTO users VALUES (8, 'x', 'y', 'soon')
+                                               ^
+> INSERT INTO users VALUES (9223372036854775808, 'x', 'y', NULL)
+error 22003: integer out of range
+LINE 1: INSERT INTO users VALUES (9223372036854775808, 'x', 'y', NULL)
+                                  ^
+> INSERT INTO nobody VALUES (1)
+error 42P01: table "nobody" does not exist
+LINE 1: INSERT INTO nobody VALUES (1)
+                    ^
+> INSERT INTO users VALUES (7, 'Short')
+0 rows, 1 change
+> INSERT INTO users VALUES (8, 'a'), (9)
+error 42601: VALUES lists must all be the same length
+LINE 1: INSERT INTO users VALUES (8, 'a'), (9)
+                                            ^
+> SELECT id, name FROM users WHERE id >= 6
+columns: id int, name text
+(6, 'O''Neil')
+(7, 'Short')
+2 rows, 0 changes
+> CREATE TABLE tags (tag text PRIMARY KEY)
+created table tags (text) -> ()
+> INSERT INTO tags VALUES ('rust'), ('sql')
+0 rows, 2 changes
+> SELECT tag FROM tags
+columns: tag text
+('rust')
+('sql')
+2 rows, 0 changes

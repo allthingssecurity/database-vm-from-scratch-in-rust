@@ -7,6 +7,11 @@
 //! ('keyspace', NAME) -> (root, key types, value types)
 //! ```
 //!
+//! Chapter 13 gives a keyspace that is a SQL table a fourth column, the
+//! table's definition: its `CREATE TABLE` statement as platodb prints it,
+//! which the SQL front end parses again to learn the column names, as
+//! SQLite reads the `sql` column of `sqlite_schema`.
+//!
 //! A keyspace is one B+tree, found by its root page; the two text
 //! columns are its schema, the types of its key's parts and of its
 //! value's columns, as type names separated by spaces ('text',
@@ -38,6 +43,8 @@ pub struct Keyspace {
     /// The type names of the key's parts and of the value's columns;
     /// None for the two built-in keyspaces, whose keys and rows are any.
     pub schema: Option<(String, String)>,
+    /// For a SQL table (chapter 13): its `CREATE TABLE` statement.
+    pub table: Option<String>,
 }
 
 /// Spec 5.1: 1 to 64 bytes of a-z, 0-9 and `_`, starting with a letter.
@@ -109,6 +116,7 @@ pub fn lookup(
             name: name.into(),
             root,
             schema: None,
+            table: None,
         }))
     };
     match name {
@@ -125,19 +133,31 @@ pub fn lookup(
     }
 }
 
-/// A catalog row back into a keyspace: (root int, key text, value text).
+/// A catalog row back into a keyspace: (root int, key text, value text),
+/// and for a table (chapter 13) its definition, a fourth text column.
 /// Anything else is a damaged catalog, reported on its root page.
 fn decode(cat: u32, name: &str, v: &[u8]) -> Result<Keyspace, StoreError> {
-    match row::decode(v).as_deref() {
-        Ok([Value::Int(r), Value::Text(k), Value::Text(v)])
-            if *r > 0 && *r <= u32::MAX as i64 =>
-        {
-            Ok(Keyspace {
-                name: name.into(),
-                root: *r as u32,
-                schema: Some((k.clone(), v.clone())),
-            })
+    let (r, k, v, table) = match row::decode(v).as_deref() {
+        Ok([Value::Int(r), Value::Text(k), Value::Text(v)]) => {
+            (*r, k.clone(), v.clone(), None)
         }
+        Ok(
+            [
+                Value::Int(r),
+                Value::Text(k),
+                Value::Text(v),
+                Value::Text(t),
+            ],
+        ) => (*r, k.clone(), v.clone(), Some(t.clone())),
+        _ => (0, String::new(), String::new(), None),
+    };
+    match r {
+        1.. if r <= u32::MAX as i64 => Ok(Keyspace {
+            name: name.into(),
+            root: r as u32,
+            schema: Some((k, v)),
+            table,
+        }),
         _ => Err(StoreError::Corrupt {
             page: cat,
             what: format!("catalog entry of keyspace \"{name}\" is not a row"),
@@ -154,6 +174,27 @@ pub fn create(
     key_types: &str,
     value_types: &str,
 ) -> Result<Keyspace, StoreError> {
+    create_with(pager, name, (key_types, value_types), None)
+}
+
+/// Makes a SQL table (chapter 13): a keyspace whose catalog row also
+/// keeps the table's definition, the `CREATE TABLE` text.
+pub fn create_table(
+    pager: &Pager,
+    name: &str,
+    key_types: &str,
+    value_types: &str,
+    definition: &str,
+) -> Result<Keyspace, StoreError> {
+    create_with(pager, name, (key_types, value_types), Some(definition))
+}
+
+fn create_with(
+    pager: &Pager,
+    name: &str,
+    (key_types, value_types): (&str, &str),
+    definition: Option<&str>,
+) -> Result<Keyspace, StoreError> {
     check_name(name).map_err(|_| bad_name(name))?;
     if lookup(pager, name)?.is_some() {
         return Err(StoreError::Catalog {
@@ -163,16 +204,18 @@ pub fn create(
     }
     let cat = tree_for_write(pager)?;
     let t = BTree::create(pager)?;
-    let row = row::encode(&[
+    let mut cols = vec![
         Value::Int(t.root() as i64),
         Value::Text(key_types.into()),
         Value::Text(value_types.into()),
-    ]);
-    cat.put(&entry_key("keyspace", name), &row)?;
+    ];
+    cols.extend(definition.map(|d| Value::Text(d.into())));
+    cat.put(&entry_key("keyspace", name), &row::encode(&cols))?;
     Ok(Keyspace {
         name: name.into(),
         root: t.root(),
         schema: Some((key_types.into(), value_types.into())),
+        table: definition.map(str::to_string),
     })
 }
 
@@ -202,6 +245,7 @@ pub fn list(pager: &Pager) -> Result<Vec<Keyspace>, StoreError> {
             name: KV.into(),
             root: pager.header().kv_root,
             schema: None,
+            table: None,
         });
     }
     let Some(t) = tree(pager) else {

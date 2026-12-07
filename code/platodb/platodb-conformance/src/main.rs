@@ -11,9 +11,12 @@
 //! programs in the files 10,000 times and makes N random programs (10,000
 //! unless given), gives each to the verifier, runs it, and writes every
 //! verdict and run to OUT.
+//!
+//! `--sql FILE` (chapter 13) prints what the statements of a `sql/` case
+//! file print, the text its `.expected` file holds once checked by hand.
 #![forbid(unsafe_code)]
 
-use platodb_conformance::run_suite;
+use platodb_conformance::{run_sql, run_suite};
 use platodb_format::crc32c;
 use platodb_format::value::canonical_float;
 use std::hint::black_box;
@@ -44,6 +47,13 @@ fn main() -> ExitCode {
             libm_diff(Path::new(a), Path::new(b)).map(|()| true)
         }
         ["--verdicts", out, ref files @ ..] => verdicts(out, files),
+        ["--sql", file] => std::fs::read_to_string(file)
+            .map_err(|e| format!("{file}: {e}"))
+            .and_then(|src| run_sql(&src))
+            .map(|(out, _, _)| {
+                print!("{out}");
+                true
+            }),
         _ => suite(&args),
     };
     match result {

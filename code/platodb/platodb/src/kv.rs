@@ -215,6 +215,7 @@ impl Gen {
                 regs: Vec::new(),
                 cursors: Vec::new(),
                 code: Vec::new(),
+                results: Vec::new(),
             },
         }
     }

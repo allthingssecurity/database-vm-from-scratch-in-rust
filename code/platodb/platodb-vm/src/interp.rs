@@ -17,6 +17,12 @@
 //! transaction's own snapshot. A keyspace the catalog does not have is an
 //! error at the first `open` of a cursor on it (42P01), since only the
 //! data can say whether it exists.
+//!
+//! Chapter 13: a run can stop after each row and go on later. `emit`
+//! hands control back with the row, and the machine's state (counter,
+//! registers, transaction, and each cursor's position without its tree)
+//! waits in a `Run` until the caller asks for the next row: SQLite's
+//! `sqlite3_step`. `run` is that loop, to the end.
 
 use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
@@ -28,7 +34,7 @@ use platodb_format::key::MAX_KEY_LEN;
 use platodb_format::value::canonical_float;
 use platodb_format::{Value, key, row};
 use platodb_store::catalog::{self, CATALOG, KV};
-use platodb_store::{BTree, Cursor, Pager, Seek, StoreError, Txn};
+use platodb_store::{BTree, Cursor, Pager, Parked, Seek, StoreError, Txn};
 use std::fmt;
 
 /// Spec 3.5: the longest value a register may hold as a row.
@@ -84,10 +90,13 @@ impl From<StoreError> for Fault {
     }
 }
 
-/// Why `exec` handed control back to `run`: the instructions that need
-/// the pager for themselves, beyond the cursors.
+/// Why `exec` handed control back to `drive`: the instructions that
+/// need the pager for themselves, beyond the cursors, and `emit`, which
+/// hands a row to the caller (chapter 13).
 enum Stop {
     Halt,
+    /// `emit` of registers `a` to `a + n - 1`.
+    Row(usize, usize),
     Begin(Mode),
     Commit,
     Rollback,
@@ -102,15 +111,45 @@ enum Cur<'t> {
     Open(Cursor<'t>),
 }
 
+/// A cursor while the run waits between two rows: `Cur` without the
+/// tree it borrows.
+enum Slot {
+    Closed,
+    Empty,
+    Parked(Parked),
+}
+
 /// Where a cursor's keyspace is, as the catalog said when the
 /// transaction began (spec 5.1).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Root {
     /// No keyspace of that name: `open` fails with 42P01.
     Missing,
     /// A built-in keyspace with no tree yet.
     Empty,
     At(u32),
+}
+
+/// One run of one program, paused between rows (chapter 13): everything
+/// the machine needs to go on, and nothing borrowed, so the caller can
+/// keep it while it does other things with the row.
+pub struct Run {
+    /// The program it runs: its name and the sizes of its arrays, to
+    /// catch a caller that resumes it with another one.
+    shape: (String, usize, usize, usize),
+    checked: bool,
+    fuel: Option<u64>,
+    budget: u64,
+    regs: Vec<Value>,
+    pc: usize,
+    txn: Option<Mode>,
+    roots: Vec<Root>,
+    /// Each cursor's state between two calls; empty while none is open.
+    parked: Vec<Slot>,
+    stats: Stats,
+    now: Option<i64>,
+    rng: Option<u64>,
+    ended: bool,
 }
 
 struct Machine<'p, 'h> {
@@ -127,6 +166,7 @@ struct Machine<'p, 'h> {
     txn: Option<Mode>,
     /// Per cursor: its keyspace's tree, looked up at `begin`.
     roots: Vec<Root>,
+    parked: Vec<Slot>,
     stats: Stats,
     trace: bool,
     host: &'h mut dyn Host,
@@ -148,14 +188,22 @@ pub fn run(
     trace: bool,
     out: &mut dyn FnMut(&[Value]),
 ) -> Result<Stats, VmError> {
-    let budget = host.fuel();
-    // A proven bound within the budget: the fuel cannot run out.
-    let fuel = match v.bound() {
-        Some(b) if b <= budget => None,
-        _ => Some(budget),
-    };
-    let m = Machine::new(v.program(), false, budget, fuel, args, host, trace);
-    go(m, pager, out)
+    let mut r = Run::new(v, args, host)?;
+    to_end(&mut r, v.program(), pager, host, trace, out)
+}
+
+fn to_end(
+    r: &mut Run,
+    p: &Program,
+    pager: &mut Pager,
+    host: &mut dyn Host,
+    trace: bool,
+    out: &mut dyn FnMut(&[Value]),
+) -> Result<Stats, VmError> {
+    while let Some(row) = r.resume(p, pager, host, trace)? {
+        out(&row);
+    }
+    Ok(r.stats)
 }
 
 /// Runs a program that was not verified, with chapter 9's checks: a
@@ -168,36 +216,48 @@ pub fn run_unverified(
     trace: bool,
     out: &mut dyn FnMut(&[Value]),
 ) -> Result<Stats, VmError> {
-    let budget = host.fuel();
-    let m = Machine::new(p, true, budget, Some(budget), args, host, trace);
-    go(m, pager, out)
+    let mut r = Run::unverified(p, args, host)?;
+    to_end(&mut r, p, pager, host, trace, out)
 }
 
-fn go(
-    m: Result<Machine<'_, '_>, VmError>,
-    pager: &mut Pager,
-    out: &mut dyn FnMut(&[Value]),
-) -> Result<Stats, VmError> {
-    let mut m = m?;
-    let result = m.drive(pager, out);
-    if result.is_err() && pager.txn() != Txn::None {
-        pager.rollback().map_err(|e| m.error(None, e.into()))?;
+impl Run {
+    /// A run of a verified program, before its first instruction: the
+    /// arguments in their registers, the fuel from the host.
+    pub fn new(
+        v: &Verified<'_>,
+        args: &[Value],
+        host: &mut dyn Host,
+    ) -> Result<Run, VmError> {
+        let budget = host.fuel();
+        // A proven bound within the budget: the fuel cannot run out.
+        let fuel = match v.bound() {
+            Some(b) if b <= budget => None,
+            _ => Some(budget),
+        };
+        Run::start(v.program(), false, budget, fuel, args, host)
     }
-    result.map(|()| m.stats)
-}
 
-impl<'p, 'h> Machine<'p, 'h> {
-    fn new(
-        p: &'p Program,
+    /// A run of a program that was not verified, with chapter 9's
+    /// checks at every step.
+    pub fn unverified(
+        p: &Program,
+        args: &[Value],
+        host: &mut dyn Host,
+    ) -> Result<Run, VmError> {
+        let budget = host.fuel();
+        Run::start(p, true, budget, Some(budget), args, host)
+    }
+
+    fn start(
+        p: &Program,
         checked: bool,
         budget: u64,
         fuel: Option<u64>,
         args: &[Value],
-        host: &'h mut dyn Host,
-        trace: bool,
-    ) -> Result<Self, VmError> {
-        let mut m = Machine {
-            p,
+        host: &mut dyn Host,
+    ) -> Result<Run, VmError> {
+        let r = Run {
+            shape: shape(p),
             checked,
             fuel,
             budget,
@@ -205,12 +265,148 @@ impl<'p, 'h> Machine<'p, 'h> {
             pc: 0,
             txn: None,
             roots: vec![Root::Missing; p.cursors.len()],
+            parked: Vec::new(),
             stats: Stats::default(),
-            trace,
-            host,
             now: None,
             rng: None,
+            ended: false,
         };
+        let mut m = Machine::from_run(r, p, host, false);
+        m.arguments(args)?;
+        Ok(m.into_run())
+    }
+
+    /// Runs on to the next `emit` and returns its row, or None when the
+    /// program has ended. The program, the pager and the host must be
+    /// those the run started with. An error ends the run and rolls its
+    /// open transaction back (spec 11.8); later calls return None.
+    pub fn resume(
+        &mut self,
+        p: &Program,
+        pager: &mut Pager,
+        host: &mut dyn Host,
+        trace: bool,
+    ) -> Result<Option<Vec<Value>>, VmError> {
+        if self.ended {
+            return Ok(None);
+        }
+        assert!(self.shape == shape(p), "a run resumed with another program");
+        let r = std::mem::replace(self, Run::finished());
+        let mut m = Machine::from_run(r, p, host, trace);
+        let result = m.drive(pager);
+        if result.is_err() && pager.txn() != Txn::None {
+            pager.rollback().map_err(|e| m.error(None, e.into()))?;
+        }
+        *self = m.into_run();
+        if !matches!(result, Ok(Some(_))) {
+            self.ended = true;
+            self.parked.clear();
+        }
+        result
+    }
+
+    /// Ends a run before its program did (`reset` or `finalize` of a
+    /// statement in the middle of its rows): its open transaction is
+    /// rolled back, as if the run had failed there (spec 13.3).
+    pub fn abandon(&mut self, pager: &mut Pager) -> Result<(), VmError> {
+        let open = !self.ended && self.txn.is_some();
+        self.ended = true;
+        self.parked.clear();
+        if open && pager.txn() != Txn::None {
+            pager.rollback().map_err(|e| VmError {
+                code: e.sqlstate(),
+                msg: e.to_string(),
+                at: None,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The counts so far: final once the run has ended.
+    pub fn stats(&self) -> Stats {
+        self.stats
+    }
+
+    /// Whether the run is over (it halted, failed or was abandoned).
+    pub fn ended(&self) -> bool {
+        self.ended
+    }
+
+    /// Whether the run holds a transaction open between two rows.
+    pub fn in_transaction(&self) -> bool {
+        !self.ended && self.txn.is_some()
+    }
+
+    fn finished() -> Run {
+        Run {
+            shape: (String::new(), 0, 0, 0),
+            checked: false,
+            fuel: None,
+            budget: 0,
+            regs: Vec::new(),
+            pc: 0,
+            txn: None,
+            roots: Vec::new(),
+            parked: Vec::new(),
+            stats: Stats::default(),
+            now: None,
+            rng: None,
+            ended: true,
+        }
+    }
+}
+
+fn shape(p: &Program) -> (String, usize, usize, usize) {
+    (p.name.clone(), p.code.len(), p.regs.len(), p.cursors.len())
+}
+
+impl<'p, 'h> Machine<'p, 'h> {
+    fn from_run(
+        r: Run,
+        p: &'p Program,
+        host: &'h mut dyn Host,
+        trace: bool,
+    ) -> Machine<'p, 'h> {
+        Machine {
+            p,
+            checked: r.checked,
+            fuel: r.fuel,
+            budget: r.budget,
+            regs: r.regs,
+            pc: r.pc,
+            txn: r.txn,
+            roots: r.roots,
+            parked: r.parked,
+            stats: r.stats,
+            trace,
+            host,
+            now: r.now,
+            rng: r.rng,
+        }
+    }
+
+    fn into_run(self) -> Run {
+        Run {
+            shape: shape(self.p),
+            checked: self.checked,
+            fuel: self.fuel,
+            budget: self.budget,
+            regs: self.regs,
+            pc: self.pc,
+            txn: self.txn,
+            roots: self.roots,
+            parked: self.parked,
+            stats: self.stats,
+            now: self.now,
+            rng: self.rng,
+            ended: false,
+        }
+    }
+
+    /// The arguments into the parameter registers (spec 2.2).
+    fn arguments(&mut self, args: &[Value]) -> Result<(), VmError> {
+        let p = self.p;
+        let m = self;
         let params: Vec<usize> =
             (0..p.regs.len()).filter(|&r| p.regs[r].param).collect();
         if args.len() != params.len() {
@@ -225,7 +421,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         for (r, v) in params.into_iter().zip(args) {
             m.set_data(r, v.clone()).map_err(|f| m.error(None, f))?;
         }
-        Ok(m)
+        Ok(())
     }
 
     fn error(&self, at: Option<usize>, f: Fault) -> VmError {
@@ -239,11 +435,12 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// One transaction at a time: its cursors live in this loop body
     /// and are gone when it ends, so no cursor outlives its transaction
     /// (spec 2.3), and the pager is free again for commit and rollback.
+    /// At an `emit` the cursors are parked and the row goes back to the
+    /// caller; the next call opens the trees again and goes on.
     fn drive(
         &mut self,
         pager: &mut Pager,
-        out: &mut dyn FnMut(&[Value]),
-    ) -> Result<(), VmError> {
+    ) -> Result<Option<Vec<Value>>, VmError> {
         loop {
             let stop = {
                 // One tree per cursor: two cursors on one keyspace share
@@ -258,12 +455,18 @@ impl<'p, 'h> Machine<'p, 'h> {
                         _ => None,
                     })
                     .collect();
-                let mut cursors: Vec<Cur> =
-                    self.p.cursors.iter().map(|_| Cur::Closed).collect();
-                self.exec(&trees, &mut cursors, out)?
+                let mut cursors = self.unpark(&trees);
+                let r = self.exec(&trees, &mut cursors);
+                if let Ok(Stop::Row(..)) = r {
+                    self.parked = cursors.into_iter().map(park).collect();
+                }
+                r?
             };
             let at = Some(self.pc - 1);
             let done = match stop {
+                Stop::Row(a, n) => {
+                    return Ok(Some(self.regs[a..a + n].to_vec()));
+                }
                 Stop::Begin(mode) => self.begin(pager, mode),
                 Stop::Commit => pager.commit().map(|_| ()),
                 Stop::Rollback => pager.rollback(),
@@ -272,11 +475,28 @@ impl<'p, 'h> Machine<'p, 'h> {
             };
             done.map_err(|e| self.error(at, e.into()))?;
             match stop {
-                Stop::Begin(_) => {}
-                Stop::Halt => return Ok(()),
+                Stop::Halt => return Ok(None),
                 Stop::Commit | Stop::Rollback => self.txn = None,
+                _ => {}
             }
         }
+    }
+
+    /// The cursors as the last `emit` left them, back on their trees; all
+    /// closed at the start of a transaction.
+    fn unpark<'t>(&mut self, trees: &'t [Option<BTree<'t>>]) -> Vec<Cur<'t>> {
+        if self.parked.is_empty() {
+            return self.p.cursors.iter().map(|_| Cur::Closed).collect();
+        }
+        self.parked
+            .drain(..)
+            .enumerate()
+            .map(|(i, s)| match (s, trees[i].as_ref()) {
+                (Slot::Parked(pk), Some(t)) => Cur::Open(Cursor::resume(t, pk)),
+                (Slot::Empty, _) => Cur::Empty,
+                _ => Cur::Closed,
+            })
+            .collect()
     }
 
     fn begin(&mut self, pager: &Pager, mode: Mode) -> Result<(), StoreError> {
@@ -312,7 +532,6 @@ impl<'p, 'h> Machine<'p, 'h> {
         &mut self,
         trees: &'t [Option<BTree<'t>>],
         cur: &mut [Cur<'t>],
-        out: &mut dyn FnMut(&[Value]),
     ) -> Result<Stop, VmError> {
         loop {
             // Past the last instruction is the same as halt (spec 11.1).
@@ -338,7 +557,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             self.pc += 1;
             self.stats.steps += 1;
-            let r = self.step(ins, trees, cur, out);
+            let r = self.step(ins, trees, cur);
             if self.trace {
                 self.trace_line(at, &ins);
             }
@@ -357,7 +576,6 @@ impl<'p, 'h> Machine<'p, 'h> {
         ins: Instr,
         trees: &'t [Option<BTree<'t>>],
         cur: &mut [Cur<'t>],
-        out: &mut dyn FnMut(&[Value]),
     ) -> Result<Option<Stop>, Fault> {
         let [a, b, c] = ins.a.map(|x| x as usize);
         // The tree of the cursor operand, for the cursor instructions.
@@ -575,9 +793,11 @@ impl<'p, 'h> Machine<'p, 'h> {
                     Stop::Rollback
                 }));
             }
+            // The row goes to the caller now, and the run waits there
+            // until it is asked for the next one (chapter 13).
             Op::Emit => {
-                out(&self.regs[a..a + b]);
                 self.stats.rows += 1;
+                return Ok(Some(Stop::Row(a, b)));
             }
         }
         Ok(None)
@@ -708,6 +928,14 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
         let line = format!("vm: {at:>4}  {:<28}{effect}", instr_text(ins));
         eprintln!("{}", line.trim_end());
+    }
+}
+
+fn park(c: Cur<'_>) -> Slot {
+    match c {
+        Cur::Closed => Slot::Closed,
+        Cur::Empty => Slot::Empty,
+        Cur::Open(cs) => Slot::Parked(cs.park()),
     }
 }
 
