@@ -1,0 +1,22 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 04:45 UTC. Chapter 11's verdicts rerun on the chapter 14 build: OPS has six more instructions (fail, starts_with, desc_key, concat, like, index_seek) and a cursor mode 2 (sorter), so damaged and random programs land on different instructions than in chapters 12 and 13, and the counts and the CRC change; the native and wasm32-wasip2 builds must still agree byte for byte. Counts, no timings.
+$ platodb-conformance --verdicts verdicts.txt insert.pasm rotate.pasm scan.pasm   (in code/ch09-bytecode)
+build aarch64-macos
+damaged: 10000 programs, 195 load; the verifier rejects 45, verifies 150
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 31, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       21  failed with the code the verifier named
+        2  ran out of fuel
+       22  ran without an error
+  verified ones run both ways: 150 of 150 the same, 105 with a static bound, all within it
+  their 855 steps made 2155 checks unverified, 617 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9948, verifies 52
+  2 of them contain a loop instruction
+  rejected, by code: 24000 731, 25001 23, 25006 25, 25P01 590, 42804 5772, 42846 94, 42883 2570, 42P13 143
+  verified ones run both ways: 52 of 52 the same, 52 with a static bound, all within it
+  their 60 steps made 216 checks unverified, 123 verified (0 of the fuel)
+verdicts: 10494 lines, crc32c c8f1e53a
+$ (the same, wasm32-wasip2 build under wasmtime)
+verdicts: 10494 lines, crc32c c8f1e53a
+$ cmp verdicts-native.txt verdicts-wasm.txt
+(identical)

@@ -1,0 +1,351 @@
+# VM db14pg, e2-small, Ubuntu 24.04, kernel 7.0.0-1021-gcp, 2026-12-07 04:42 UTC. PostgreSQL 19.0 from apt.postgresql.org. users.sql is the users app's file from run.sh (work/native/users.sql).
+$ sed "s/INTEGER/bigint/g" users.sql | psql -X -q -d ch14 && psql -X -a -d ch14 -f pg.sql   (in code/ch14-indexes)
+-- Chapter 14's statements in PostgreSQL 19: the plans its cost-based
+-- planner picks for the same queries, what an index costs a write (and
+-- HOT updates, which skip it), a sort that spills ("external merge"), and
+-- the constraint errors. Load the users app's users first, with bigint
+-- for its INTEGER (code/ch14-indexes/README.md):
+--   sed 's/INTEGER/bigint/g' users.sql | psql -X -q
+--   psql -X -a -f pg.sql
+-- EXPLAIN runs with ANALYZE and BUFFERS (pages: "shared hit" from
+-- memory, "read" from the file) and without costs and timings, so the
+-- output is counts.
+\set VERBOSITY verbose
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+DROP TABLE IF EXISTS posts, accounts;
+psql:pg.sql:13: NOTICE:  00000: table "posts" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:pg.sql:13: NOTICE:  00000: table "accounts" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+DROP TABLE
+DROP INDEX IF EXISTS users_city, users_city_name;
+psql:pg.sql:14: NOTICE:  00000: index "users_city" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:pg.sql:14: NOTICE:  00000: index "users_city_name" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+DROP INDEX
+VACUUM ANALYZE users;
+VACUUM
+-- the Pune query without an index, then with one
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name FROM users WHERE city = 'Pune';
+                   QUERY PLAN                   
+------------------------------------------------
+ Seq Scan on users (actual rows=120.00 loops=1)
+   Filter: (city = 'Pune'::text)
+   Rows Removed by Filter: 880
+   Buffers: shared hit=8
+ Planning:
+   Buffers: shared hit=23
+(6 rows)
+
+CREATE INDEX users_city ON users (city);
+CREATE INDEX
+ANALYZE users;
+ANALYZE
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name FROM users WHERE city = 'Pune';
+                             QUERY PLAN                             
+--------------------------------------------------------------------
+ Bitmap Heap Scan on users (actual rows=120.00 loops=1)
+   Recheck Cond: (city = 'Pune'::text)
+   Heap Blocks: exact=8
+   Buffers: shared hit=8 read=1
+   ->  Bitmap Index Scan on users_city (actual rows=120.00 loops=1)
+         Index Cond: (city = 'Pune'::text)
+         Index Searches: 1
+         Buffers: shared read=1
+ Planning:
+   Buffers: shared hit=9 read=1
+(10 rows)
+
+-- the plan platodb's fixed rule makes, by forbidding the others
+SET enable_seqscan = off;
+SET
+SET enable_bitmapscan = off;
+SET
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name FROM users WHERE city = 'Pune';
+                            QUERY PLAN                             
+-------------------------------------------------------------------
+ Index Scan using users_city on users (actual rows=120.00 loops=1)
+   Index Cond: (city = 'Pune'::text)
+   Index Searches: 1
+   Buffers: shared hit=9
+(4 rows)
+
+RESET enable_seqscan;
+RESET
+RESET enable_bitmapscan;
+RESET
+EXPLAIN (COSTS ON) SELECT name FROM users WHERE city = 'Pune';
+                                QUERY PLAN                                 
+---------------------------------------------------------------------------
+ Bitmap Heap Scan on users  (cost=5.08..14.58 rows=120 width=5)
+   Recheck Cond: (city = 'Pune'::text)
+   ->  Bitmap Index Scan on users_city  (cost=0.00..5.05 rows=120 width=0)
+         Index Cond: (city = 'Pune'::text)
+(4 rows)
+
+-- a covering index (an index-only scan needs the visibility map: VACUUM)
+CREATE INDEX users_city_name ON users (city, name);
+CREATE INDEX
+VACUUM ANALYZE users;
+VACUUM
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name FROM users WHERE city = 'Pune';
+                                 QUERY PLAN                                  
+-----------------------------------------------------------------------------
+ Index Only Scan using users_city_name on users (actual rows=120.00 loops=1)
+   Index Cond: (city = 'Pune'::text)
+   Heap Fetches: 0
+   Index Searches: 1
+   Buffers: shared hit=1 read=2
+ Planning:
+   Buffers: shared hit=10
+(7 rows)
+
+-- 2,000 posts, and the posts of author 42
+\i posts.sql
+-- 2,000 posts for the users app's 1,000 users: each user's id gives one
+-- post and one reply, so authors 1 to 100 have 20 posts each.
+CREATE TABLE posts (id int PRIMARY KEY, author int NOT NULL, title text, likes int);
+CREATE TABLE
+INSERT INTO posts SELECT id, id % 100 + 1, 'post ' || id, id % 7 FROM users;
+INSERT 0 1000
+INSERT INTO posts SELECT id + 1000, id % 100 + 1, 'reply ' || id, id % 5 FROM users;
+INSERT 0 1000
+VACUUM ANALYZE posts;
+VACUUM
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT id, title FROM posts WHERE author = 42;
+                  QUERY PLAN                   
+-----------------------------------------------
+ Seq Scan on posts (actual rows=20.00 loops=1)
+   Filter: (author = 42)
+   Rows Removed by Filter: 1980
+   Buffers: shared hit=13
+ Planning:
+   Buffers: shared hit=23
+(6 rows)
+
+CREATE INDEX posts_author ON posts (author);
+CREATE INDEX
+ANALYZE posts;
+ANALYZE
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT id, title FROM posts WHERE author = 42;
+                             QUERY PLAN                              
+---------------------------------------------------------------------
+ Bitmap Heap Scan on posts (actual rows=20.00 loops=1)
+   Recheck Cond: (author = 42)
+   Heap Blocks: exact=13
+   Buffers: shared hit=13 read=2
+   ->  Bitmap Index Scan on posts_author (actual rows=20.00 loops=1)
+         Index Cond: (author = 42)
+         Index Searches: 1
+         Buffers: shared read=2
+ Planning:
+   Buffers: shared hit=15 read=1
+(10 rows)
+
+-- what each index costs a write; an update of a column no index holds
+-- is HOT (heap-only tuple) and touches no index
+CREATE INDEX posts_likes ON posts (likes);
+CREATE INDEX
+INSERT INTO posts VALUES (2002, 42, 'and another', 0);
+INSERT 0 1
+SELECT pg_stat_force_next_flush();
+ pg_stat_force_next_flush 
+--------------------------
+ 
+(1 row)
+
+SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_user_tables
+  WHERE relname = 'posts';
+ n_tup_upd | n_tup_hot_upd 
+-----------+---------------
+         0 |             0
+(1 row)
+
+UPDATE posts SET title = 'edited' WHERE id = 2002;
+UPDATE 1
+SELECT pg_stat_force_next_flush();
+ pg_stat_force_next_flush 
+--------------------------
+ 
+(1 row)
+
+SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_user_tables
+  WHERE relname = 'posts';
+ n_tup_upd | n_tup_hot_upd 
+-----------+---------------
+         1 |             1
+(1 row)
+
+UPDATE posts SET likes = likes + 1 WHERE id = 2002;
+UPDATE 1
+SELECT pg_stat_force_next_flush();
+ pg_stat_force_next_flush 
+--------------------------
+ 
+(1 row)
+
+SELECT n_tup_upd, n_tup_hot_upd FROM pg_stat_user_tables
+  WHERE relname = 'posts';
+ n_tup_upd | n_tup_hot_upd 
+-----------+---------------
+         2 |             1
+(1 row)
+
+DELETE FROM posts WHERE id > 2000;
+DELETE 1
+-- ORDER BY and LIMIT, in work_mem (4MB), then with 64kB
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT name, city FROM users ORDER BY city DESC, name LIMIT 4;
+                                             QUERY PLAN                                             
+----------------------------------------------------------------------------------------------------
+ Limit (actual rows=4.00 loops=1)
+   Buffers: shared hit=2 read=1
+   ->  Incremental Sort (actual rows=4.00 loops=1)
+         Sort Key: city DESC, name
+         Presorted Key: city
+         Full-sort Groups: 1  Sort Method: top-N heapsort  Average Memory: 25kB  Peak Memory: 25kB
+         Pre-sorted Groups: 1  Sort Method: top-N heapsort  Average Memory: 25kB  Peak Memory: 25kB
+         Buffers: shared hit=2 read=1
+         ->  Index Only Scan Backward using users_city_name on users (actual rows=106.00 loops=1)
+               Heap Fetches: 0
+               Index Searches: 1
+               Buffers: shared hit=2 read=1
+ Planning:
+   Buffers: shared hit=12
+(14 rows)
+
+SHOW work_mem;
+ work_mem 
+----------
+ 4MB
+(1 row)
+
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT title FROM posts ORDER BY title;
+                      QUERY PLAN                       
+-------------------------------------------------------
+ Sort (actual rows=2000.00 loops=1)
+   Sort Key: title
+   Sort Method: quicksort  Memory: 79kB
+   Buffers: shared hit=13
+   ->  Seq Scan on posts (actual rows=2000.00 loops=1)
+         Buffers: shared hit=13
+(6 rows)
+
+SET work_mem = '64kB';
+SET
+EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+  SELECT title FROM posts ORDER BY title;
+                      QUERY PLAN                       
+-------------------------------------------------------
+ Sort (actual rows=2000.00 loops=1)
+   Sort Key: title
+   Sort Method: external merge  Disk: 32kB
+   Buffers: shared hit=13, temp read=4 written=4
+   ->  Seq Scan on posts (actual rows=2000.00 loops=1)
+         Buffers: shared hit=13
+(6 rows)
+
+RESET work_mem;
+RESET
+-- GROUP BY and aggregates
+EXPLAIN (COSTS OFF)
+  SELECT city, count(*), min(name), max(name) FROM users
+  GROUP BY city ORDER BY 2 DESC, city LIMIT 5;
+               QUERY PLAN                
+-----------------------------------------
+ Limit
+   ->  Sort
+         Sort Key: (count(*)) DESC, city
+         ->  HashAggregate
+               Group Key: city
+               ->  Seq Scan on users
+(6 rows)
+
+SELECT city, count(*), min(name), max(name) FROM users
+  GROUP BY city ORDER BY 2 DESC, city LIMIT 5;
+  city   | count | min  | max  
+---------+-------+------+------
+ Cork    |   134 | Anan | Zuzu
+ Lisbon  |   132 | Anis | Zuva
+ Recife  |   129 | Anan | Zuva
+ Nairobi |   128 | Andi | Zuzu
+ Austin  |   126 | Anis | Zuzu
+(5 rows)
+
+SELECT author, count(*), sum(likes), avg(likes) FROM posts
+  WHERE author = 42 GROUP BY author;
+ author | count | sum |        avg         
+--------+-------+-----+--------------------
+     42 |    20 |  41 | 2.0500000000000000
+(1 row)
+
+-- constraints
+\i constraints.sql
+-- NOT NULL, the primary key and a UNIQUE index with NULLs.
+CREATE TABLE accounts (id int PRIMARY KEY, email text, name text NOT NULL);
+CREATE TABLE
+CREATE UNIQUE INDEX accounts_email ON accounts (email);
+CREATE INDEX
+INSERT INTO accounts VALUES (1, 'ada@example.org', 'Ada');
+INSERT 0 1
+INSERT INTO accounts VALUES (2, 'ada@example.org', 'Twin');
+psql:constraints.sql:5: ERROR:  23505: duplicate key value violates unique constraint "accounts_email"
+DETAIL:  Key (email)=(ada@example.org) already exists.
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+CONSTRAINT NAME:  accounts_email
+LOCATION:  _bt_check_unique, nbtinsert.c:669
+INSERT INTO accounts VALUES (2, NULL, 'Nobody'), (3, NULL, 'Nemo');
+INSERT 0 2
+INSERT INTO accounts VALUES (4, 'kay@example.org', NULL);
+psql:constraints.sql:7: ERROR:  23502: null value in column "name" of relation "accounts" violates not-null constraint
+DETAIL:  Failing row contains (4, kay@example.org, null).
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+COLUMN NAME:  name
+LOCATION:  ReportNotNullViolationError, execMain.c:2240
+INSERT INTO accounts VALUES (NULL, 'x@example.org', 'X');
+psql:constraints.sql:8: ERROR:  23502: null value in column "id" of relation "accounts" violates not-null constraint
+DETAIL:  Failing row contains (null, x@example.org, X).
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+COLUMN NAME:  id
+LOCATION:  ReportNotNullViolationError, execMain.c:2240
+UPDATE accounts SET id = id + 1;
+psql:constraints.sql:9: ERROR:  23505: duplicate key value violates unique constraint "accounts_pkey"
+DETAIL:  Key (id)=(2) already exists.
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+CONSTRAINT NAME:  accounts_pkey
+LOCATION:  _bt_check_unique, nbtinsert.c:669
+UPDATE accounts SET id = id + 10;
+UPDATE 3
+SELECT * FROM accounts;
+ id |      email      |  name  
+----+-----------------+--------
+ 11 | ada@example.org | Ada
+ 12 |                 | Nobody
+ 13 |                 | Nemo
+(3 rows)
+
+-- NULLs that do clash: PostgreSQL 15's NULLS NOT DISTINCT
+CREATE UNIQUE INDEX accounts_email_nnd ON accounts (email) NULLS NOT DISTINCT;
+psql:pg.sql:82: ERROR:  23505: could not create unique index "accounts_email_nnd"
+DETAIL:  Key (email)=(null) is duplicated.
+SCHEMA NAME:  public
+TABLE NAME:  accounts
+CONSTRAINT NAME:  accounts_email_nnd
+LOCATION:  comparetup_index_btree_tiebreak, tuplesortvariants.c:1706
