@@ -9,8 +9,8 @@
 //! chapter 11 adds `verify`, the stored programs (`store`, `call`,
 //! `programs`) and fuel (PLATODB_FUEL); chapter 12 adds keyspaces
 //! (`keyspace`, `keyspaces`, `catalog`), the key-value front end (`kv OP
-//! FILE KEYSPACE ...`) and `explain`.
-//! Later chapters add `sql` and `serve`.
+//! FILE KEYSPACE ...`) and `explain`; chapter 13 adds `sql`, statements
+//! of the SQL front end. Later chapters add `serve`.
 #![forbid(unsafe_code)]
 
 mod crash;
@@ -21,6 +21,7 @@ mod inspect;
 mod kv;
 mod pool;
 mod session;
+mod sql;
 mod tree;
 mod vm;
 mod wal;
@@ -48,6 +49,7 @@ usage: platodb [--version | --help]
        platodb kv batch FILE OP KEYSPACE VALUE... [; OP ...]
        platodb explain FILE get|put|del|scan|batch KEYSPACE ...
                                        the program a request compiles to
+       platodb sql FILE [STATEMENTS]   SQL statements, or read from stdin
        platodb session FILE [busy=MS]  transactions, one command a line
        platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
        platodb disasm PROGRAM.pbc      a program as assembly
@@ -101,6 +103,8 @@ enum Command {
     /// Chapter 12: `kv OP FILE KEYSPACE ...`, through the front end.
     Front(String, Vec<String>),
     Session(Vec<String>),
+    /// Chapter 13: `sql FILE [STATEMENTS]`.
+    Sql(Vec<String>),
     /// `asm`, `disasm`, `run`: the virtual machine (chapter 9); `verify`,
     /// `store`, `call`, `programs` (chapter 11).
     Vm(String, Vec<String>),
@@ -126,6 +130,7 @@ fn parse(args: &[String]) -> Command {
             Command::Front(c.to_string(), rest())
         }
         Some("session") if args.len() >= 2 => Command::Session(rest()),
+        Some("sql") if args.len() >= 2 => Command::Sql(rest()),
         Some(
             c @ ("asm" | "disasm" | "run" | "verify" | "store" | "call"
             | "programs"),
@@ -135,7 +140,7 @@ fn parse(args: &[String]) -> Command {
         }
         Some(
             other @ ("init" | "inspect" | "debug" | "kv" | "check" | "wal"
-            | "checkpoint" | "session"),
+            | "checkpoint" | "session" | "sql"),
         ) => Command::Unknown(format!("{other} {}", rest().join(" "))),
         Some(other) => Command::Unknown(other.to_string()),
     }
@@ -172,6 +177,7 @@ fn main() -> ExitCode {
             _ => front::explain(&args),
         },
         Command::Session(args) => session::run(&args),
+        Command::Sql(args) => sql::run(&args),
         Command::Vm(cmd, args) => match cmd.as_str() {
             "asm" => vm::asm(&args),
             "disasm" => vm::disasm(&args),

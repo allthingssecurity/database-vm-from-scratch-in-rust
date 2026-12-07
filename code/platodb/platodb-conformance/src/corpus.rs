@@ -109,6 +109,7 @@ pub fn random_program(r: &mut Rng) -> Program {
         regs,
         cursors,
         code,
+        results: Vec::new(),
     }
 }
 

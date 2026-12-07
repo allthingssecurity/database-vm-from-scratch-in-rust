@@ -13,7 +13,7 @@
 //! where each label is, the second turns names into numbers.
 
 use crate::op::{Arg, Instr, Op};
-use crate::program::{CursorDecl, Mode, Program, RegDecl, Type};
+use crate::program::{CursorDecl, Mode, Program, RegDecl, ResultCol, Type};
 use platodb_format::literal::parse_value;
 use platodb_format::{Value, row};
 use std::collections::HashMap;
@@ -49,6 +49,7 @@ pub fn assemble(src: &str) -> Result<Program, AsmError> {
         regs: Vec::new(),
         cursors: Vec::new(),
         code: Vec::new(),
+        results: Vec::new(),
     };
     let mut labels: HashMap<&str, usize> = HashMap::new();
     let mut pending: Vec<Pending> = Vec::new();
@@ -211,6 +212,19 @@ fn directive(p: &mut Program, text: &str) -> Result<(), String> {
             };
             let keyspace = keyspace.to_string();
             p.cursors.push(CursorDecl { keyspace, mode });
+        }
+        // Chapter 13: a column of the program's results, in order. A
+        // name that is not a plain word is written as a text literal.
+        (".result", [.., ty]) if words.len() >= 2 => {
+            let name_text = rest[..rest.len() - ty.len()].trim();
+            let name = match parse_value(name_text) {
+                Ok(Value::Text(t)) if name_text.starts_with('\'') => t,
+                _ if is_name(name_text) => name_text.to_string(),
+                _ => return Err(format!("bad result name '{name_text}'")),
+            };
+            let ty =
+                Type::from_name(ty).ok_or(format!("unknown type '{ty}'"))?;
+            p.results.push(ResultCol { name, ty });
         }
         _ => return Err(format!("bad directive '{text}'")),
     }

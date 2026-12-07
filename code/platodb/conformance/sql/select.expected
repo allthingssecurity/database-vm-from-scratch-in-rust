@@ -1,0 +1,89 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text, city text, joined timestamp)
+created table users (int) -> (text, text, timestamp)
+> INSERT INTO users VALUES (1, 'Ada', 'Pune', '2026-01-05 10:00:00'), (2, 'Grace', 'Lisbon', '2026-02-11 08:30:00'), (3, 'Alan', 'Pune', '2026-03-02 19:45:00'), (4, 'Edsger', 'Austin', NULL), (5, 'Barbara', NULL, '2026-03-20 07:00:00')
+0 rows, 5 changes
+> SELECT name FROM users WHERE city = 'Pune'
+columns: name text
+('Ada')
+('Alan')
+2 rows, 0 changes
+> SELECT * FROM users WHERE id = 3
+columns: id int, name text, city text, joined timestamp
+(3, 'Alan', 'Pune', ts:1772480700000000)
+1 row, 0 changes
+> SELECT name FROM users WHERE id = 7
+columns: name text
+0 rows, 0 changes
+> SELECT u.name, u.city AS town FROM users u WHERE u.id > 3
+columns: name text, town text
+('Edsger', 'Austin')
+('Barbara', NULL)
+2 rows, 0 changes
+> SELECT name FROM users WHERE city <> 'Pune'
+columns: name text
+('Grace')
+('Edsger')
+2 rows, 0 changes
+> SELECT name FROM users WHERE city IS NULL OR joined IS NULL
+columns: name text
+('Edsger')
+('Barbara')
+2 rows, 0 changes
+> SELECT name, city IS DISTINCT FROM 'Pune' AS elsewhere FROM users
+columns: name text, elsewhere bool
+('Ada', false)
+('Grace', true)
+('Alan', false)
+('Edsger', true)
+('Barbara', true)
+5 rows, 0 changes
+> SELECT name FROM users WHERE joined >= '2026-02-01' AND NOT city = 'Lisbon'
+columns: name text
+('Alan')
+1 row, 0 changes
+> SELECT id * 10 + 1, id / 2, id % 2, -id, id + 0.5 FROM users WHERE id <= 2
+columns: ?column? int, ?column? int, ?column? int, ?column? int, ?column? float
+(11, 0, 1, -1, 1.5)
+(21, 1, 0, -2, 2.5)
+2 rows, 0 changes
+> SELECT length(name), name FROM users WHERE id = 2 AND name = 'Grace'
+columns: length int, name text
+(5, 'Grace')
+1 row, 0 changes
+> SELECT name FROM users WHERE id = 1 + 1
+columns: name text
+('Grace')
+1 row, 0 changes
+> SELECT name FROM users WHERE 2 = id
+columns: name text
+('Grace')
+1 row, 0 changes
+> SELECT name FROM users WHERE id = NULL
+columns: name text
+0 rows, 0 changes
+> SELECT CAST(id AS float), id::text, joined::int FROM users WHERE id = 1
+columns: id float, id text, joined int
+(1.0, '1', 1767607200000000)
+1 row, 0 changes
+> SELECT 1 + 2 * 3, (1 + 2) * 3, 7 / 2, 7.0 / 2, -2 * -3
+columns: ?column? int, ?column? int, ?column? int, ?column? float, ?column? int
+(7, 9, 3, 3.5, 6)
+1 row, 0 changes
+> SELECT 'a' = 'a', NULL = NULL, NULL IS NULL, true AND NULL, false AND NULL
+columns: ?column? bool, ?column? bool, ?column? bool, ?column? bool, ?column? bool
+(true, NULL, true, NULL, false)
+1 row, 0 changes
+> SELECT '42'::int + 1, CAST('2.5' AS float), timestamp '2026-12-02 00:00:00'
+columns: ?column? int, float float, timestamp timestamp
+(43, 2.5, ts:1796169600000000)
+1 row, 0 changes
+> SELECT NULL, $1
+columns: ?column? text, ?column? text
+(NULL, NULL)
+1 row, 0 changes
+> SELECT -9223372036854775808, 9223372036854775807 + 1
+columns: ?column? int, ?column? int
+error 22003: instruction 3 (add r1, r2, r3): integer out of range
+> SELECT 1 / 0
+columns: ?column? int
+error 22012: instruction 2 (div r0, r1, r2): division by zero

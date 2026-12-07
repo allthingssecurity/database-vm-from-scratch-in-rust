@@ -1,0 +1,581 @@
+//! The parser: tokens in, a tree out. Statements are parsed by
+//! **recursive descent**: one function per piece of the grammar
+//! (`select`, `insert`, `create_table`), each reading the tokens it
+//! expects and calling the function for each piece inside it.
+//!
+//! Expressions are parsed by **Pratt parsing** (Vaughan Pratt, "Top Down
+//! Operator Precedence", 1973): one loop that reads an operand, then,
+//! while the next operator binds at least as tightly as the caller
+//! allows, reads that operator and its right operand. Each operator has
+//! a **binding power** (`ast::bp`), so `1 + 2 * 3` groups the `2 * 3`
+//! first because `*` binds more tightly than `+`.
+
+use crate::SqlError;
+use crate::ast::*;
+use crate::lexer::{Tok, Token, tokens};
+
+pub struct Parser {
+    toks: Vec<Token>,
+    i: usize,
+    /// The highest parameter number seen, for numbering `?`.
+    params: u32,
+}
+
+/// Parses one statement, with an optional `;` after it.
+pub fn parse(src: &str) -> Result<Stmt, SqlError> {
+    let mut p = Parser {
+        toks: tokens(src)?,
+        i: 0,
+        params: 0,
+    };
+    let s = p.statement()?;
+    p.eat_sym(";");
+    if p.peek() != &Tok::End {
+        return Err(p.unexpected());
+    }
+    Ok(s)
+}
+
+/// The statements of a script, split at the `;` that are tokens (not
+/// those inside strings or comments), each with its byte offset.
+pub fn split(src: &str) -> Result<Vec<(usize, &str)>, SqlError> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for t in tokens(src)? {
+        match t.tok {
+            Tok::Sym(";") | Tok::End => {
+                if let Some(s) = start.take() {
+                    out.push((s, src[s..t.pos].trim_end()));
+                }
+            }
+            _ => {
+                start.get_or_insert(t.pos);
+            }
+        }
+    }
+    Ok(out)
+}
+
+impl Parser {
+    fn peek(&self) -> &Tok {
+        &self.toks[self.i].tok
+    }
+
+    fn pos(&self) -> Pos {
+        Pos(self.toks[self.i].pos)
+    }
+
+    fn next(&mut self) -> Token {
+        let t = self.toks[self.i].clone();
+        if self.i + 1 < self.toks.len() {
+            self.i += 1;
+        }
+        t
+    }
+
+    /// PostgreSQL's message for a token the grammar did not expect.
+    fn unexpected(&self) -> SqlError {
+        let t = &self.toks[self.i];
+        match t.tok {
+            Tok::End => {
+                SqlError::new("42601", "syntax error at end of input", t.pos)
+            }
+            _ => SqlError::new(
+                "42601",
+                format!("syntax error at or near \"{}\"", t.text),
+                t.pos,
+            ),
+        }
+    }
+
+    fn is_word(&self, w: &str) -> bool {
+        matches!(self.peek(), Tok::Word(x) if x == w)
+    }
+
+    fn eat_word(&mut self, w: &str) -> bool {
+        let yes = self.is_word(w);
+        if yes {
+            self.next();
+        }
+        yes
+    }
+
+    fn word(&mut self, w: &str) -> Result<(), SqlError> {
+        if self.eat_word(w) {
+            Ok(())
+        } else {
+            Err(self.unexpected())
+        }
+    }
+
+    fn eat_sym(&mut self, s: &str) -> bool {
+        let yes = matches!(self.peek(), Tok::Sym(x) if *x == s);
+        if yes {
+            self.next();
+        }
+        yes
+    }
+
+    fn sym(&mut self, s: &str) -> Result<(), SqlError> {
+        if self.eat_sym(s) {
+            Ok(())
+        } else {
+            Err(self.unexpected())
+        }
+    }
+
+    /// A name: an unreserved word, or anything "quoted".
+    fn ident(&mut self) -> Result<Ident, SqlError> {
+        let pos = self.pos();
+        match self.peek().clone() {
+            Tok::Word(w) if !RESERVED.contains(&w.as_str()) => {
+                self.next();
+                Ok(Ident { name: w, pos })
+            }
+            Tok::Quoted(q) => {
+                self.next();
+                Ok(Ident { name: q, pos })
+            }
+            _ => Err(self.unexpected()),
+        }
+    }
+
+    fn list<T>(
+        &mut self,
+        mut one: impl FnMut(&mut Self) -> Result<T, SqlError>,
+    ) -> Result<Vec<T>, SqlError> {
+        let mut v = vec![one(self)?];
+        while self.eat_sym(",") {
+            v.push(one(self)?);
+        }
+        Ok(v)
+    }
+
+    fn statement(&mut self) -> Result<Stmt, SqlError> {
+        if self.eat_word("explain") {
+            return Ok(Stmt::Explain(Box::new(self.statement()?)));
+        }
+        match self.peek() {
+            Tok::Word(w) if w == "select" => self.select().map(Stmt::Select),
+            Tok::Word(w) if w == "insert" => self.insert().map(Stmt::Insert),
+            Tok::Word(w) if w == "create" => {
+                self.create_table().map(Stmt::CreateTable)
+            }
+            _ => Err(self.unexpected()),
+        }
+    }
+
+    /// `CREATE TABLE name (col type [PRIMARY KEY], ... [, PRIMARY KEY
+    /// (col, ...)])`
+    fn create_table(&mut self) -> Result<CreateTable, SqlError> {
+        self.word("create")?;
+        self.word("table")?;
+        let name = self.ident()?;
+        self.sym("(")?;
+        let (mut columns, mut key) = (Vec::new(), None);
+        loop {
+            if self.is_word("primary") && key.is_none() {
+                self.next();
+                self.word("key")?;
+                self.sym("(")?;
+                key = Some(self.list(Self::ident)?);
+                self.sym(")")?;
+            } else {
+                let name = self.ident()?;
+                let ty = self.type_name()?;
+                let primary_key = self.eat_word("primary");
+                if primary_key {
+                    self.word("key")?;
+                }
+                columns.push(ColumnDef {
+                    name,
+                    ty,
+                    primary_key,
+                });
+            }
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.sym(")")?;
+        Ok(CreateTable { name, columns, key })
+    }
+
+    /// A type name: one word, or `double precision`.
+    fn type_name(&mut self) -> Result<TypeName, SqlError> {
+        let pos = self.pos();
+        let Tok::Word(w) = self.peek().clone() else {
+            return Err(self.unexpected());
+        };
+        self.next();
+        let name = if w == "double" && self.eat_word("precision") {
+            "double precision".to_string()
+        } else {
+            w
+        };
+        Ok(TypeName { name, pos })
+    }
+
+    /// `INSERT INTO t [(col, ...)] VALUES (e, ...), ...`
+    fn insert(&mut self) -> Result<Insert, SqlError> {
+        self.word("insert")?;
+        self.word("into")?;
+        let table = self.ident()?;
+        let columns = if self.eat_sym("(") {
+            let c = self.list(Self::ident)?;
+            self.sym(")")?;
+            c
+        } else {
+            Vec::new()
+        };
+        self.word("values")?;
+        let rows = self.list(|p| {
+            p.sym("(")?;
+            let r = p.list(|p| p.expr(0))?;
+            p.sym(")")?;
+            Ok(r)
+        })?;
+        Ok(Insert {
+            table,
+            columns,
+            rows,
+        })
+    }
+
+    /// `SELECT item, ... [FROM t [[AS] alias]] [WHERE e]`
+    fn select(&mut self) -> Result<Select, SqlError> {
+        self.word("select")?;
+        let items = self.list(Self::item)?;
+        let from = if self.eat_word("from") {
+            let name = self.ident()?;
+            let alias = self.alias()?;
+            Some(TableRef { name, alias })
+        } else {
+            None
+        };
+        let filter = if self.eat_word("where") {
+            Some(self.expr(0)?)
+        } else {
+            None
+        };
+        Ok(Select {
+            items,
+            from,
+            filter,
+        })
+    }
+
+    fn item(&mut self) -> Result<Item, SqlError> {
+        let pos = self.pos();
+        if self.eat_sym("*") {
+            return Ok(Item::Star(pos));
+        }
+        let expr = self.expr(0)?;
+        let alias = self.alias()?;
+        Ok(Item::Expr { expr, alias })
+    }
+
+    /// `AS name`, or a name alone, as PostgreSQL allows: so in `SELECT
+    /// name FORM users` the word `FORM` is an alias, and the error is at
+    /// `users`.
+    fn alias(&mut self) -> Result<Option<Ident>, SqlError> {
+        if self.eat_word("as") {
+            return self.ident().map(Some);
+        }
+        match self.peek() {
+            Tok::Word(w) if !RESERVED.contains(&w.as_str()) => {
+                self.ident().map(Some)
+            }
+            Tok::Quoted(_) => self.ident().map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Pratt's loop: an operand, then operators while they bind at least
+    /// as tightly as `min`.
+    pub fn expr(&mut self, min: u8) -> Result<Expr, SqlError> {
+        let mut lhs = self.prefix()?;
+        // The last operator taken at this level was a comparison: one
+        // more would make a chain, which SQL does not allow.
+        let mut compared = false;
+        loop {
+            let pos = self.pos();
+            let op = match self.peek() {
+                Tok::Word(w) if w == "or" => Some(BinOp::Or),
+                Tok::Word(w) if w == "and" => Some(BinOp::And),
+                Tok::Sym("=") => Some(BinOp::Eq),
+                Tok::Sym("<>" | "!=") => Some(BinOp::Ne),
+                Tok::Sym("<") => Some(BinOp::Lt),
+                Tok::Sym("<=") => Some(BinOp::Le),
+                Tok::Sym(">") => Some(BinOp::Gt),
+                Tok::Sym(">=") => Some(BinOp::Ge),
+                Tok::Sym("+") => Some(BinOp::Add),
+                Tok::Sym("-") => Some(BinOp::Sub),
+                Tok::Sym("*") => Some(BinOp::Mul),
+                Tok::Sym("/") => Some(BinOp::Div),
+                Tok::Sym("%") => Some(BinOp::Rem),
+                _ => None,
+            };
+            if let Some(op) = op {
+                let (l, r) = binding(op);
+                if l < min {
+                    break;
+                }
+                if op.is_comparison() && compared {
+                    return Err(self.unexpected());
+                }
+                self.next();
+                let rhs = self.expr(r)?;
+                compared = op.is_comparison();
+                lhs = Expr {
+                    kind: Kind::Binary(op, Box::new(lhs), Box::new(rhs)),
+                    pos,
+                };
+                continue;
+            }
+            if self.is_word("is") {
+                if bp::IS.0 < min {
+                    break;
+                }
+                self.next();
+                let not = self.eat_word("not");
+                let kind = if self.eat_word("null") {
+                    Kind::IsNull(Box::new(lhs), not)
+                } else if self.eat_word("distinct") {
+                    self.word("from")?;
+                    let rhs = self.expr(bp::IS.1)?;
+                    Kind::IsDistinct(Box::new(lhs), Box::new(rhs), not)
+                } else {
+                    return Err(self.unexpected());
+                };
+                lhs = Expr { kind, pos };
+                compared = false;
+                continue;
+            }
+            if self.peek() == &Tok::Sym("::") {
+                if bp::CAST < min {
+                    break;
+                }
+                self.next();
+                let ty = self.type_name()?;
+                lhs = Expr {
+                    kind: Kind::Cast(Box::new(lhs), ty, true),
+                    pos,
+                };
+                compared = false;
+                continue;
+            }
+            break;
+        }
+        Ok(lhs)
+    }
+
+    /// An operand: a literal, a name, a parameter, a call, a cast, an
+    /// expression in parentheses, or a prefix operator and its operand.
+    fn prefix(&mut self) -> Result<Expr, SqlError> {
+        let pos = self.pos();
+        let at = |kind| Expr { kind, pos };
+        let back = self.i;
+        let t = self.next();
+        Ok(match t.tok {
+            Tok::Number(n) => at(number(&n, false, t.pos)?),
+            Tok::Str(s) => at(Kind::Str(s)),
+            Tok::Bytes(b) => at(Kind::Bytes(b)),
+            Tok::Param(n) => {
+                let n = n.unwrap_or(self.params + 1);
+                self.params = self.params.max(n);
+                at(Kind::Param(n))
+            }
+            Tok::Sym("(") => {
+                let e = self.expr(0)?;
+                self.sym(")")?;
+                e
+            }
+            Tok::Sym(s @ ("-" | "+")) => {
+                // PostgreSQL folds a minus into the number right after
+                // it (gram.y's doNegate), so -9223372036854775808 is one
+                // literal. `-5::int` is not one: the cast binds first.
+                let cast_next = self.toks.get(self.i + 1).map(|t| &t.tok)
+                    == Some(&Tok::Sym("::"));
+                if let Tok::Number(n) = self.peek().clone()
+                    && s == "-"
+                    && !cast_next
+                {
+                    self.next();
+                    return Ok(at(number(&n, true, t.pos)?));
+                }
+                let e = self.expr(bp::NEG)?;
+                let op = if s == "-" { UnOp::Neg } else { UnOp::Plus };
+                at(Kind::Unary(op, Box::new(e)))
+            }
+            Tok::Word(w) => match w.as_str() {
+                "null" => at(Kind::Null),
+                "true" => at(Kind::Bool(true)),
+                "false" => at(Kind::Bool(false)),
+                "not" => {
+                    let e = self.expr(bp::NOT)?;
+                    at(Kind::Unary(UnOp::Not, Box::new(e)))
+                }
+                "cast" => {
+                    self.sym("(")?;
+                    let e = self.expr(0)?;
+                    self.word("as")?;
+                    let ty = self.type_name()?;
+                    self.sym(")")?;
+                    at(Kind::Cast(Box::new(e), ty, false))
+                }
+                // A typed literal: TIMESTAMP '2026-01-05 10:00:00'.
+                "timestamp" if matches!(self.peek(), Tok::Str(_)) => {
+                    let Tok::Str(s) = self.next().tok else {
+                        unreachable!("checked above");
+                    };
+                    let ty = TypeName {
+                        name: w.clone(),
+                        pos,
+                    };
+                    at(Kind::Typed(ty, s))
+                }
+                _ if RESERVED.contains(&w.as_str()) => {
+                    self.i = back;
+                    return Err(self.unexpected());
+                }
+                _ => {
+                    self.i = back;
+                    self.name()?
+                }
+            },
+            Tok::Quoted(_) => {
+                self.i = back;
+                self.name()?
+            }
+            _ => {
+                self.i = back;
+                return Err(self.unexpected());
+            }
+        })
+    }
+
+    /// `col`, `t.col`, or a call `f(e, ...)`.
+    fn name(&mut self) -> Result<Expr, SqlError> {
+        let pos = self.pos();
+        let first = self.ident()?;
+        if self.eat_sym(".") {
+            let col = self.ident()?;
+            return Ok(Expr {
+                kind: Kind::Column(Some(first), col),
+                pos,
+            });
+        }
+        if self.peek() == &Tok::Sym("(") {
+            self.next();
+            let args = if self.eat_sym(")") {
+                Vec::new()
+            } else {
+                let a = self.list(|p| p.expr(0))?;
+                self.sym(")")?;
+                a
+            };
+            return Ok(Expr {
+                kind: Kind::Call(first, args),
+                pos,
+            });
+        }
+        Ok(Expr {
+            kind: Kind::Column(None, first),
+            pos,
+        })
+    }
+}
+
+/// A number token's value: an `int` if it has no point and no exponent
+/// and fits in 64 bits (with the minus, if `neg`), otherwise a `float`.
+fn number(text: &str, neg: bool, at: usize) -> Result<Kind, SqlError> {
+    if !text.contains(['.', 'e', 'E']) {
+        let signed = if neg {
+            format!("-{text}")
+        } else {
+            text.to_string()
+        };
+        return signed
+            .parse::<i64>()
+            .map(Kind::Int)
+            .map_err(|_| SqlError::new("22003", "integer out of range", at));
+    }
+    let x: f64 = text.parse().map_err(|_| {
+        SqlError::new("22P02", format!("bad number \"{text}\""), at)
+    })?;
+    if x.is_infinite() {
+        return Err(SqlError::new(
+            "22003",
+            format!("\"{text}\" is out of range for type float"),
+            at,
+        ));
+    }
+    Ok(Kind::Float(F64(if neg { -x } else { x })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn e(s: &str) -> String {
+        let Stmt::Select(sel) = parse(&format!("SELECT {s}")).unwrap() else {
+            panic!("not a select");
+        };
+        match &sel.items[0] {
+            Item::Expr { expr, .. } => tree(expr),
+            Item::Star(_) => "*".into(),
+        }
+    }
+
+    /// A tree with every operation in brackets, to see its shape.
+    fn tree(x: &Expr) -> String {
+        match &x.kind {
+            Kind::Binary(op, l, r) => {
+                format!("({} {} {})", tree(l), op.symbol(), tree(r))
+            }
+            Kind::Unary(UnOp::Not, a) => format!("(NOT {})", tree(a)),
+            Kind::Unary(_, a) => format!("(-{})", tree(a)),
+            Kind::IsNull(a, _) => format!("({} IS NULL)", tree(a)),
+            Kind::Cast(a, t, _) => format!("({}::{})", tree(a), t.name),
+            _ => x.to_string(),
+        }
+    }
+
+    #[test]
+    fn precedence_and_associativity() {
+        assert_eq!(e("1 + 2 * 3"), "(1 + (2 * 3))");
+        assert_eq!(e("(1 + 2) * 3"), "((1 + 2) * 3)");
+        assert_eq!(e("1 - 2 - 3"), "((1 - 2) - 3)");
+        assert_eq!(e("NOT a = b AND c"), "((NOT (a = b)) AND c)");
+        assert_eq!(e("a OR b AND c"), "(a OR (b AND c))");
+        assert_eq!(e("a = b IS NULL"), "((a = b) IS NULL)");
+        assert_eq!(e("-5::int"), "(-(5::int))");
+        assert_eq!(e("-5 * 2"), "(-5 * 2)");
+        assert_eq!(e("-9223372036854775808"), "-9223372036854775808");
+    }
+
+    #[test]
+    fn comparisons_do_not_chain() {
+        let err = parse("SELECT 1 < 2 < 3").unwrap_err();
+        assert_eq!(err.msg, "syntax error at or near \"<\"");
+        assert_eq!(err.pos, Some(13));
+        assert!(parse("SELECT (1 < 2) < 3").is_ok());
+    }
+
+    #[test]
+    fn a_bare_alias_moves_the_error() {
+        let err = parse("SELECT name FORM users").unwrap_err();
+        assert_eq!(err.msg, "syntax error at or near \"users\"");
+        let err = parse("SELECT name FROM users WHERE").unwrap_err();
+        assert_eq!(err.msg, "syntax error at end of input");
+    }
+
+    #[test]
+    fn statements_split_at_semicolons_outside_strings() {
+        let s =
+            split("SELECT ';'; INSERT INTO t VALUES (1) ;\n -- end\n").unwrap();
+        let texts: Vec<&str> = s.iter().map(|x| x.1).collect();
+        assert_eq!(texts, vec!["SELECT ';'", "INSERT INTO t VALUES (1)"]);
+    }
+}

@@ -1,0 +1,217 @@
+//! A table as the binder sees it: named, typed columns and the columns
+//! of its primary key. A table is a keyspace (chapter 12) whose key is
+//! the primary key's columns and whose value is the other columns, in
+//! order (spec 5.2). The catalog keeps its definition as SQL text, which
+//! `Table::parse` reads back, as SQLite reads `sqlite_schema.sql`.
+
+use crate::SqlError;
+use crate::ast::{ColumnDef, CreateTable, Ident, Pos, Stmt, TypeName};
+use platodb_vm::program::Type;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Column {
+    pub name: String,
+    pub ty: Type,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Table {
+    pub name: String,
+    pub columns: Vec<Column>,
+    /// The primary key's columns, by index into `columns`, in key order.
+    pub key: Vec<usize>,
+}
+
+/// Where a column's value is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// Part `n` of the key.
+    Key(u32),
+    /// Column `n` of the row under the key.
+    Value(u32),
+}
+
+/// SQL's type names to platodb's six types. platodb has one integer and
+/// one floating-point type, so `smallint` and `real` are 64 bits here.
+pub fn sql_type(t: &TypeName) -> Result<Type, SqlError> {
+    Ok(match t.name.as_str() {
+        "int" | "integer" | "bigint" | "smallint" | "int8" => Type::Int,
+        "float" | "double precision" | "float8" | "real" => Type::Float,
+        "text" | "varchar" => Type::Text,
+        "bool" | "boolean" => Type::Bool,
+        "bytes" | "bytea" | "blob" => Type::Bytes,
+        "timestamp" => Type::Timestamp,
+        other => {
+            return Err(SqlError::new(
+                "42704",
+                format!("type \"{other}\" does not exist"),
+                t.pos.0,
+            ));
+        }
+    })
+}
+
+impl Table {
+    /// Checks a `CREATE TABLE` and makes the table it describes.
+    pub fn new(c: &CreateTable) -> Result<Table, SqlError> {
+        let name = c.name.name.clone();
+        let mut columns: Vec<Column> = Vec::new();
+        let mut key: Option<Vec<usize>> = None;
+        let twice = |at: Pos| {
+            SqlError::new(
+                "42P16",
+                format!(
+                    "multiple primary keys for table \"{name}\" are not allowed"
+                ),
+                at.0,
+            )
+        };
+        for d in &c.columns {
+            if columns.iter().any(|x| x.name == d.name.name) {
+                return Err(SqlError::new(
+                    "42701",
+                    format!(
+                        "column \"{}\" specified more than once",
+                        d.name.name
+                    ),
+                    d.name.pos.0,
+                ));
+            }
+            if d.primary_key {
+                if key.is_some() {
+                    return Err(twice(d.name.pos));
+                }
+                key = Some(vec![columns.len()]);
+            }
+            columns.push(Column {
+                name: d.name.name.clone(),
+                ty: sql_type(&d.ty)?,
+            });
+        }
+        if let Some(k) = &c.key {
+            let at = k.first().map_or(c.name.pos, |i| i.pos);
+            if key.is_some() {
+                return Err(twice(at));
+            }
+            let mut idx = Vec::new();
+            for i in k {
+                let n = columns
+                    .iter()
+                    .position(|x| x.name == i.name)
+                    .ok_or_else(|| {
+                        SqlError::new(
+                            "42703",
+                            format!(
+                                "column \"{}\" named in key does not exist",
+                                i.name
+                            ),
+                            i.pos.0,
+                        )
+                    })?;
+                if idx.contains(&n) {
+                    return Err(SqlError::new(
+                        "42701",
+                        format!(
+                            "column \"{}\" appears twice in primary key \
+                             constraint",
+                            i.name
+                        ),
+                        i.pos.0,
+                    ));
+                }
+                idx.push(n);
+            }
+            key = Some(idx);
+        }
+        // Rows live in key order (spec 5.2); a table without a key would
+        // need a hidden one, which platodb does not make.
+        let key = key.ok_or_else(|| {
+            SqlError::new(
+                "42P16",
+                format!("table \"{name}\" has no primary key"),
+                c.name.pos.0,
+            )
+        })?;
+        Ok(Table { name, columns, key })
+    }
+
+    /// A table from the definition the catalog keeps.
+    pub fn parse(definition: &str) -> Result<Table, SqlError> {
+        match crate::parser::parse(definition)? {
+            Stmt::CreateTable(c) => Table::new(&c),
+            _ => Err(SqlError::new(
+                "XX001",
+                format!("not a table definition: {definition}"),
+                0,
+            )),
+        }
+    }
+
+    /// The definition as the catalog keeps it: platodb's type names and
+    /// the key written last, so every way of writing one table gives the
+    /// same text.
+    pub fn definition(&self) -> String {
+        let id = |n: &str| Ident {
+            name: n.to_string(),
+            pos: Pos(0),
+        };
+        let c = CreateTable {
+            name: id(&self.name),
+            columns: self
+                .columns
+                .iter()
+                .map(|c| ColumnDef {
+                    name: id(&c.name),
+                    ty: TypeName {
+                        name: c.ty.name().to_string(),
+                        pos: Pos(0),
+                    },
+                    primary_key: false,
+                })
+                .collect(),
+            key: Some(
+                self.key
+                    .iter()
+                    .map(|&k| id(&self.columns[k].name))
+                    .collect(),
+            ),
+        };
+        Stmt::CreateTable(c).to_string()
+    }
+
+    pub fn place(&self, col: usize) -> Place {
+        match self.key.iter().position(|&k| k == col) {
+            Some(k) => Place::Key(k as u32),
+            None => {
+                let v = (0..col).filter(|c| !self.key.contains(c)).count();
+                Place::Value(v as u32)
+            }
+        }
+    }
+
+    /// The columns stored in the row, in table order.
+    pub fn value_columns(&self) -> Vec<usize> {
+        (0..self.columns.len())
+            .filter(|c| !self.key.contains(c))
+            .collect()
+    }
+
+    /// The keyspace's schema (spec 5.4) as the catalog writes it.
+    pub fn key_types(&self) -> String {
+        let t: Vec<&str> = self
+            .key
+            .iter()
+            .map(|&k| self.columns[k].ty.name())
+            .collect();
+        t.join(" ")
+    }
+
+    pub fn value_types(&self) -> String {
+        let t: Vec<&str> = self
+            .value_columns()
+            .iter()
+            .map(|&k| self.columns[k].ty.name())
+            .collect();
+        t.join(" ")
+    }
+}

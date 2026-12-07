@@ -35,7 +35,7 @@ pub mod vfs;
 pub mod wal;
 
 pub use btree::{BTree, Tuning};
-pub use cursor::{Cursor, Seek};
+pub use cursor::{Cursor, Parked, Seek};
 pub use error::StoreError;
 pub use evict::Policy;
 pub use os::OsVfs;

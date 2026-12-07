@@ -13,6 +13,7 @@ name = "platodb"
 version = "0.1.0"
 dependencies = [
  "platodb-format",
+ "platodb-sql",
  "platodb-store",
  "platodb-vm",
 ]
@@ -23,6 +24,7 @@ version = "0.1.0"
 dependencies = [
  "platodb",
  "platodb-format",
+ "platodb-sql",
  "platodb-store",
  "platodb-vm",
 ]
@@ -40,6 +42,14 @@ dependencies = [
 [[package]]
 name = "platodb-format"
 version = "0.1.0"
+
+[[package]]
+name = "platodb-sql"
+version = "0.1.0"
+dependencies = [
+ "platodb-format",
+ "platodb-vm",
+]
 
 [[package]]
 name = "platodb-store"

@@ -139,7 +139,16 @@ pub fn dump(args: &[String]) -> Result<(), String> {
         c.first().map_err(e)?;
         while c.valid() {
             let v = c.value().map_err(e)?;
-            println!("{} => {}", kv::show_key(c.key()), kv::show_short(&v));
+            // A keyspace's entry in full (chapter 13: a table's has its
+            // definition); a stored program, shortened.
+            let program =
+                c.key() > catalog::entry_key("program", "").as_slice();
+            let shown = if program {
+                kv::show_short(&v)
+            } else {
+                kv::show_value(&v)
+            };
+            println!("{} => {shown}", kv::show_key(c.key()));
             n += 1;
             c.next().map_err(e)?;
         }

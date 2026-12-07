@@ -1,0 +1,11 @@
+[package]
+name = "platodb-sql"
+description = "platodb's SQL front end: lexer, parser, binder, code generator"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+platodb-format = { path = "../platodb-format" }
+platodb-vm = { path = "../platodb-vm" }

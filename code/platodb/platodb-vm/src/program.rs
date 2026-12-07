@@ -7,6 +7,11 @@
 //! section = id:u8  length:varint  body
 //! ```
 //!
+//! Chapter 13 adds a sixth section, present only when the program
+//! declares its results: the name and type of each column it emits, what
+//! SQLite's `sqlite3_column_name` and PostgreSQL's RowDescription tell a
+//! client.
+//!
 //! Loading never trusts the bytes: `Program::decode` returns an error that
 //! says what was wrong and at which offset, and never panics (spec 6.7).
 
@@ -106,6 +111,25 @@ pub struct CursorDecl {
     pub mode: Mode,
 }
 
+/// One column of what a program emits (spec 6.6, chapter 13): a name
+/// for the client and the type of the register each `emit` puts there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResultCol {
+    pub name: String,
+    pub ty: Type,
+}
+
+/// Spec 6.6: a result's name is 1 to 64 bytes of UTF-8 with no control
+/// character, so it fits on one line of assembly.
+pub fn check_result_name(n: &str) -> Result<(), String> {
+    if n.is_empty() || n.len() > 64 || n.chars().any(char::is_control) {
+        return Err(format!(
+            "result name {n:?}: 1 to 64 bytes, no control characters"
+        ));
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 pub struct Program {
     pub name: String,
@@ -113,6 +137,9 @@ pub struct Program {
     pub regs: Vec<RegDecl>,
     pub cursors: Vec<CursorDecl>,
     pub code: Vec<Instr>,
+    /// What each `emit` hands out, if the program says (chapter 13);
+    /// empty for a program that does not, as every program before did.
+    pub results: Vec<ResultCol>,
 }
 
 /// A program that cannot be loaded: what was wrong, and at which offset
@@ -147,6 +174,7 @@ const SEC_CONSTS: u8 = 2;
 const SEC_REGS: u8 = 3;
 const SEC_CURSORS: u8 = 4;
 const SEC_CODE: u8 = 5;
+const SEC_RESULTS: u8 = 6;
 
 fn section(out: &mut Vec<u8>, id: u8, body: &[u8]) {
     out.push(id);
@@ -200,6 +228,18 @@ impl Program {
             encode_instr(&mut b, ins);
         }
         section(&mut out, SEC_CODE, &b);
+        // Only when there are results: a program that declares none has
+        // the bytes it had before chapter 13.
+        if !self.results.is_empty() {
+            b.clear();
+            varint::put(&mut b, self.results.len() as u64);
+            for r in &self.results {
+                b.push(r.ty as u8);
+                varint::put(&mut b, r.name.len() as u64);
+                b.extend_from_slice(r.name.as_bytes());
+            }
+            section(&mut out, SEC_RESULTS, &b);
+        }
         let crc = crc32c::checksum(&out);
         out.extend_from_slice(&crc.to_le_bytes());
         out
@@ -233,43 +273,25 @@ impl Program {
             return Err(bad(6, "flags must be zero"));
         }
         let mut pos = 8;
-        let mut take = |id: u8, name: &str| -> Result<(usize, &[u8]), _> {
-            let start = pos;
-            match body.get(pos) {
-                Some(&got) if got == id => {}
-                Some(&got) => {
-                    return Err(bad(
-                        start,
-                        format!("expected section {id} ({name}), found {got}"),
-                    ));
-                }
-                None => {
-                    return Err(bad(start, format!("missing section {name}")));
-                }
-            }
-            pos += 1;
-            let len =
-                varint::get(body, &mut pos).map_err(|e| from_format(pos, e))?;
-            let end = pos
-                .checked_add(usize::try_from(len).unwrap_or(usize::MAX))
-                .filter(|&e| e <= body.len())
-                .ok_or_else(|| bad(start, format!("section {name} is cut")))?;
-            let s = (pos, &body[pos..end]);
-            pos = end;
-            Ok(s)
-        };
-        let (at, name) = take(SEC_NAME, "name")?;
+        let (at, name) = take(body, &mut pos, SEC_NAME, "name")?;
         let name = std::str::from_utf8(name)
             .map_err(|_| bad(at, "program name is not UTF-8"))?
             .to_string();
-        let (at, c) = take(SEC_CONSTS, "constants")?;
+        let (at, c) = take(body, &mut pos, SEC_CONSTS, "constants")?;
         let consts = row::decode(c).map_err(|e| from_format(at, e))?;
-        let (at, r) = take(SEC_REGS, "registers")?;
+        let (at, r) = take(body, &mut pos, SEC_REGS, "registers")?;
         let regs = decode_regs(at, r)?;
-        let (at, c) = take(SEC_CURSORS, "cursors")?;
+        let (at, c) = take(body, &mut pos, SEC_CURSORS, "cursors")?;
         let cursors = decode_cursors(at, c)?;
-        let (at, c) = take(SEC_CODE, "code")?;
+        let (at, c) = take(body, &mut pos, SEC_CODE, "code")?;
         let code = decode_code(at, c)?;
+        // The one optional section (chapter 13): results.
+        let results = if body.get(pos) == Some(&SEC_RESULTS) {
+            let (at, r) = take(body, &mut pos, SEC_RESULTS, "results")?;
+            decode_results(at, r)?
+        } else {
+            Vec::new()
+        };
         if pos != body.len() {
             return Err(bad(pos, "unexpected bytes after the last section"));
         }
@@ -279,6 +301,7 @@ impl Program {
             regs,
             cursors,
             code,
+            results,
         };
         p.check()
             .map_err(|(i, what)| bad(at, format!("instruction {i}: {what}")))?;
@@ -311,6 +334,10 @@ impl Program {
         // question for the file's catalog, when the program runs (12).
         for c in &self.cursors {
             catalog::check_name(&c.keyspace).map_err(|e| (0, e))?;
+        }
+        limit(self.results.len(), MAX_CONSTS, "results")?;
+        for r in &self.results {
+            check_result_name(&r.name).map_err(|e| (0, e))?;
         }
         for (i, ins) in self.code.iter().enumerate() {
             self.check_operands(ins).map_err(|e| (i, e))?;
@@ -353,6 +380,38 @@ impl Program {
         }
         Ok(())
     }
+}
+
+/// One section: its id must be `id`; returns where its body starts and
+/// the body, and moves `pos` past it.
+fn take<'b>(
+    body: &'b [u8],
+    pos: &mut usize,
+    id: u8,
+    name: &str,
+) -> Result<(usize, &'b [u8]), LoadError> {
+    let start = *pos;
+    match body.get(start) {
+        Some(&got) if got == id => {}
+        Some(&got) => {
+            return Err(bad(
+                start,
+                format!("expected section {id} ({name}), found {got}"),
+            ));
+        }
+        None => {
+            return Err(bad(start, format!("missing section {name}")));
+        }
+    }
+    *pos += 1;
+    let len = varint::get(body, pos).map_err(|e| from_format(*pos, e))?;
+    let end = pos
+        .checked_add(usize::try_from(len).unwrap_or(usize::MAX))
+        .filter(|&e| e <= body.len())
+        .ok_or_else(|| bad(start, format!("section {name} is cut")))?;
+    let s = (*pos, &body[*pos..end]);
+    *pos = end;
+    Ok(s)
 }
 
 fn decode_regs(at: usize, b: &[u8]) -> Result<Vec<RegDecl>, LoadError> {
@@ -407,6 +466,41 @@ fn decode_cursors(at: usize, b: &[u8]) -> Result<Vec<CursorDecl>, LoadError> {
     }
     if pos != b.len() {
         return Err(bad(at + pos, "unexpected bytes after the cursors"));
+    }
+    Ok(out)
+}
+
+fn decode_results(at: usize, b: &[u8]) -> Result<Vec<ResultCol>, LoadError> {
+    let mut pos = 0;
+    let e = |pos: usize| move |e: FormatError| from_format(at + pos, e);
+    let n = varint::get(b, &mut pos).map_err(e(pos))?;
+    // An empty section is not written, so it is not accepted (one
+    // program, one encoding).
+    if n == 0 || n > MAX_CONSTS as u64 {
+        return Err(bad(at, format!("{n} results")));
+    }
+    let mut out = Vec::new();
+    for i in 0..n {
+        let ty = b
+            .get(pos)
+            .and_then(|&t| Type::from_code(t))
+            .ok_or_else(|| bad(at + pos, format!("result {i}: bad type")))?;
+        pos += 1;
+        let len = varint::get(b, &mut pos).map_err(e(pos))?;
+        let len = usize::try_from(len).unwrap_or(usize::MAX);
+        let name = pos
+            .checked_add(len)
+            .and_then(|end| b.get(pos..end))
+            .and_then(|s| std::str::from_utf8(s).ok())
+            .ok_or_else(|| bad(at + pos, format!("result {i}: bad name")))?;
+        pos += len;
+        out.push(ResultCol {
+            name: name.to_string(),
+            ty,
+        });
+    }
+    if pos != b.len() {
+        return Err(bad(at + pos, "unexpected bytes after the results"));
     }
     Ok(out)
 }
