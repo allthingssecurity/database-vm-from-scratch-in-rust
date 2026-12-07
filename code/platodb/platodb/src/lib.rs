@@ -15,6 +15,12 @@
 //! until the next call. While it waits it holds its transaction open, so
 //! the database runs nothing else until the statement reaches its end,
 //! is reset, or is dropped (25001).
+//!
+//! Chapter 14: CREATE INDEX and DROP are host operations, like CREATE
+//! TABLE; a statement prepared before one of them compiles again before
+//! it next runs (the schema version); sorters spill to scratch files
+//! beside the database; and `platodb check` can compare every index with
+//! its table.
 #![forbid(unsafe_code)]
 
 pub mod kv;
@@ -28,13 +34,17 @@ pub use platodb_store::{Options, SyncMode};
 pub use platodb_vm::program::{Program, ResultCol, Type};
 pub use platodb_vm::{Fixed, Host, Stats};
 
-use platodb_sql::{Compiled, Lookup, NewTable};
-use platodb_store::{OsVfs, Pager, StoreError, Vfs, catalog};
+use platodb_sql::{Compiled, Index, Lookup, NewIndex, NewTable, Table};
+use platodb_store::{
+    BTree, Cursor, OsVfs, Pager, StoreError, Vfs, VfsFile, catalog,
+};
 use platodb_vm::{Rejected, Run, VerifiedProgram, VmError, stored};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
+use std::io;
 use std::path::Path;
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -173,6 +183,98 @@ pub struct Database {
     /// The statement in the middle of its run, holding a transaction:
     /// a weak handle on its token, dead once the statement is dropped.
     busy: RefCell<Option<Weak<()>>>,
+    /// Chapter 14: one more each time this connection changes the
+    /// schema; a statement prepared under an older one compiles again.
+    schema: Cell<u64>,
+    /// Where sorters spill: beside the database file, if it is on the
+    /// operating system's file system; else the host's scratch (memory).
+    scratch: Option<(PathBuf, Cell<u64>)>,
+    /// Sort memory chosen by the user, over the host's (13.2.4).
+    sort_memory: Cell<Option<u64>>,
+    /// Run each intrinsic's reference program instead (spec 9.1): for
+    /// tests and for counting what an intrinsic saves.
+    reference: Cell<bool>,
+}
+
+/// A scratch file in the database's folder, removed when dropped.
+struct ScratchFile {
+    file: Option<Box<dyn VfsFile>>,
+    path: PathBuf,
+}
+
+impl VfsFile for ScratchFile {
+    fn read_at(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        self.file.as_ref().expect("open").read_at(buf, off)
+    }
+    fn write_at(&self, buf: &[u8], off: u64) -> io::Result<()> {
+        self.file.as_ref().expect("open").write_at(buf, off)
+    }
+    fn size(&self) -> io::Result<u64> {
+        self.file.as_ref().expect("open").size()
+    }
+    fn set_size(&self, len: u64) -> io::Result<()> {
+        self.file.as_ref().expect("open").set_size(len)
+    }
+    fn sync(&self, _: SyncMode) -> io::Result<()> {
+        // Scratch lives no longer than the run: nothing to make durable.
+        Ok(())
+    }
+}
+
+impl Drop for ScratchFile {
+    fn drop(&mut self) {
+        // Closed first: Windows does not remove an open file.
+        self.file = None;
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// The host a run sees: the database's own, with the database's choices
+/// of sort memory and scratch files on top.
+struct RunHost<'a> {
+    inner: &'a mut dyn Host,
+    db: &'a Database,
+}
+
+impl Host for RunHost<'_> {
+    fn now(&mut self) -> i64 {
+        self.inner.now()
+    }
+    fn seed(&mut self) -> u64 {
+        self.inner.seed()
+    }
+    fn fuel(&mut self) -> u64 {
+        self.inner.fuel()
+    }
+    fn sort_memory(&mut self) -> u64 {
+        match self.db.sort_memory.get() {
+            Some(m) => m,
+            None => self.inner.sort_memory(),
+        }
+    }
+    fn scratch(&mut self) -> io::Result<Box<dyn VfsFile>> {
+        let Some((base, n)) = &self.db.scratch else {
+            return self.inner.scratch();
+        };
+        // A name no other file has: the database's, `-sort`, a number.
+        loop {
+            let i = n.get();
+            n.set(i + 1);
+            let mut name = base.clone().into_os_string();
+            name.push(format!("-sort{i}"));
+            let path = PathBuf::from(name);
+            match OsVfs.open(&path, true) {
+                Ok(f) => {
+                    return Ok(Box::new(ScratchFile {
+                        file: Some(f),
+                        path,
+                    }));
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+            }
+        }
+    }
 }
 
 /// The error for anything the database is asked while a statement waits
@@ -190,12 +292,46 @@ impl Database {
     /// Opens a database file, creating it if there is none, with the
     /// default options and the system's host.
     pub fn open(path: impl AsRef<Path>) -> Result<Database> {
-        Database::open_with(
+        let mut db = Database::open_with(
             &OsVfs,
             path.as_ref(),
             Options::default(),
             Box::new(SystemHost),
-        )
+        )?;
+        db.scratch = Some((path.as_ref().to_path_buf(), Cell::new(0)));
+        Ok(db)
+    }
+
+    /// Opens with a host of the caller's, on the operating system's file
+    /// system, with sorters spilling beside the file.
+    pub fn open_os(
+        path: impl AsRef<Path>,
+        opts: Options,
+        host: Box<dyn Host>,
+    ) -> Result<Database> {
+        let mut db = Database::open_with(&OsVfs, path.as_ref(), opts, host)?;
+        db.scratch = Some((path.as_ref().to_path_buf(), Cell::new(0)));
+        Ok(db)
+    }
+
+    /// The most bytes a sorter keeps in memory before it spills (spec
+    /// 13.2.4); None for the host's choice (4 MiB by default).
+    pub fn set_sort_memory(&self, bytes: Option<u64>) {
+        self.sort_memory.set(bytes);
+    }
+
+    /// Pages fetched from the buffer pool since the database opened:
+    /// the hits and the misses, so a count of the pages a statement
+    /// looked at, whether or not they were in memory (chapter 14).
+    pub fn page_fetches(&self) -> u64 {
+        let s = self.pager.borrow().stats();
+        s.hits + s.misses
+    }
+
+    /// Runs every intrinsic as its reference program (spec 9.1) in the
+    /// statements prepared from now on.
+    pub fn set_reference_intrinsics(&self, on: bool) {
+        self.reference.set(on);
     }
 
     /// Opens (or creates) a database on any `Vfs`, with a host of the
@@ -215,6 +351,10 @@ impl Database {
             pager: RefCell::new(pager),
             host: RefCell::new(host),
             busy: RefCell::new(None),
+            schema: Cell::new(0),
+            scratch: None,
+            sort_memory: Cell::new(None),
+            reference: Cell::new(false),
         })
     }
 
@@ -314,7 +454,7 @@ impl Database {
     /// Makes a SQL table: a keyspace whose catalog entry keeps the
     /// table's definition (spec 5.2). `CREATE TABLE` runs this.
     pub fn create_table(&self, t: &NewTable) -> Result<Keyspace> {
-        self.txn(true, |p| {
+        let ks = self.txn(true, |p| {
             catalog::create_table(
                 p,
                 &t.name,
@@ -322,16 +462,187 @@ impl Database {
                 &t.value_types,
                 &t.definition,
             )
+        })?;
+        self.schema.set(self.schema.get() + 1);
+        Ok(ks)
+    }
+
+    /// Makes an index (chapter 14) and fills it from the table's rows,
+    /// in one transaction: a crash leaves no index or a whole one. A
+    /// UNIQUE index over rows that are not unique is an error (23505),
+    /// and nothing stays. Returns the number of entries.
+    pub fn create_index(&self, ni: &NewIndex) -> Result<u64> {
+        let n = self.txn(true, |p| {
+            let tks = catalog::require(p, &ni.table)?;
+            let def = tks.table.clone().unwrap_or_default();
+            let corrupt = |what: String| StoreError::Corrupt {
+                page: tks.root,
+                what,
+            };
+            let t = Table::parse(&def).map_err(|e| corrupt(e.msg))?;
+            let ix =
+                Index::parse(&ni.definition, &t).map_err(|e| corrupt(e.msg))?;
+            let ks = catalog::create_table(
+                p,
+                &ni.name,
+                &ni.key_types,
+                "bytes",
+                &ni.definition,
+            )?;
+            let (table, index) =
+                (BTree::open(p, tks.root), BTree::open(p, ks.root));
+            let mut c = Cursor::new(&table);
+            c.first()?;
+            let mut n = 0;
+            while c.valid() {
+                let (k, v) = (c.key().to_vec(), c.value()?);
+                let (ik, iv) = ix.entry(&t, &k, &v).map_err(corrupt)?;
+                if index.get(&ik)?.is_some() {
+                    return Err(StoreError::Catalog {
+                        code: "23505",
+                        msg: format!(
+                            "could not create unique index \"{}\": key {} \
+                             is duplicated",
+                            ni.name,
+                            show_key(&ik)
+                        ),
+                    });
+                }
+                index.put(&ik, &iv)?;
+                n += 1;
+                c.next()?;
+            }
+            Ok(n)
+        })?;
+        self.schema.set(self.schema.get() + 1);
+        Ok(n)
+    }
+
+    /// Drops keyspaces in one transaction: a table and its indexes.
+    pub fn drop_all(&self, names: &[String]) -> Result<()> {
+        self.txn(true, |p| {
+            for n in names {
+                catalog::drop(p, n)?;
+            }
+            Ok(())
+        })?;
+        self.schema.set(self.schema.get() + 1);
+        Ok(())
+    }
+
+    /// The tables and their indexes, as the SQL front end reads them.
+    fn tables(&self) -> Result<Vec<TableRoots>> {
+        let all = self.keyspaces()?;
+        let mut out = Vec::new();
+        for ks in &all {
+            let Some(def) = &ks.table else { continue };
+            if Index::table_of(def).is_some() {
+                continue;
+            }
+            let Ok(t) = Table::parse(def) else { continue };
+            let mut ixs = Vec::new();
+            for x in &all {
+                let Some(d) = &x.table else { continue };
+                if Index::table_of(d).as_deref() == Some(t.name.as_str())
+                    && let Ok(ix) = Index::parse(d, &t)
+                {
+                    ixs.push((ix, x.root));
+                }
+            }
+            out.push((t, ixs, ks.root));
+        }
+        Ok(out)
+    }
+
+    /// Chapter 14: every index against its table. For each index, the
+    /// entries its table's rows should have (`Index::entry`) and the
+    /// entries it has must be the same set: what the programs of INSERT,
+    /// UPDATE and DELETE wrote, checked by code that shares none of
+    /// their instructions. One line per index.
+    pub fn check_indexes(&self) -> Result<Vec<(String, bool)>> {
+        let tables = self.tables()?;
+        self.txn(false, |p| {
+            let mut lines = Vec::new();
+            for (t, ixs, root) in &tables {
+                for (ix, iroot) in ixs {
+                    let mut want = Vec::new();
+                    let table = BTree::open(p, *root);
+                    let mut c = Cursor::new(&table);
+                    c.first()?;
+                    let mut bad = 0u64;
+                    while c.valid() {
+                        let (k, v) = (c.key().to_vec(), c.value()?);
+                        match ix.entry(t, &k, &v) {
+                            Ok(e) => want.push(e),
+                            Err(_) => bad += 1,
+                        }
+                        c.next()?;
+                    }
+                    want.sort();
+                    let index = BTree::open(p, *iroot);
+                    let mut c = Cursor::new(&index);
+                    c.first()?;
+                    let mut have = Vec::new();
+                    while c.valid() {
+                        have.push((c.key().to_vec(), c.value()?));
+                        c.next()?;
+                    }
+                    let missing = want
+                        .iter()
+                        .filter(|e| have.binary_search(e).is_err())
+                        .count();
+                    let extra = have
+                        .iter()
+                        .filter(|e| want.binary_search(e).is_err())
+                        .count();
+                    let ok = missing == 0 && extra == 0 && bad == 0;
+                    let line = if ok {
+                        format!(
+                            "index {} on {}: ok, {} entries for {} rows",
+                            ix.name,
+                            t.name,
+                            have.len(),
+                            want.len()
+                        )
+                    } else {
+                        format!(
+                            "index {} on {}: {missing} entries missing, \
+                             {extra} extra, {bad} rows unreadable",
+                            ix.name, t.name
+                        )
+                    };
+                    lines.push((line, ok));
+                }
+            }
+            Ok(lines)
         })
     }
 
     /// What the catalog says about a name, for the SQL binder.
     fn lookup(&self, name: &str) -> std::result::Result<Lookup, SqlError> {
-        let found = self.txn(false, |p| catalog::lookup(p, name));
+        let found = self.txn(false, |p| {
+            let ks = catalog::lookup(p, name)?;
+            // A table's indexes: the catalog entries whose definition is
+            // an index on it (chapter 14).
+            let mut ixs = Vec::new();
+            if ks.as_ref().is_some_and(|k| k.table.is_some()) {
+                for x in catalog::list(p)? {
+                    if let Some(d) = x.table
+                        && Index::table_of(&d).as_deref() == Some(name)
+                    {
+                        ixs.push(d);
+                    }
+                }
+            }
+            Ok((ks, ixs))
+        });
         match found {
-            Ok(None) => Ok(Lookup::Missing),
-            Ok(Some(ks)) => Ok(match ks.table {
-                Some(def) => Lookup::Table(def),
+            Ok((None, _)) => Ok(Lookup::Missing),
+            Ok((Some(ks), ixs)) => Ok(match ks.table {
+                Some(def) => match Index::table_of(&def) {
+                    Some(t) => Lookup::Index(t),
+                    None => Lookup::Table(def, ixs),
+                },
                 None => Lookup::Keyspace,
             }),
             Err(e) => Err(SqlError {
@@ -354,13 +665,14 @@ impl Database {
         self.idle()?;
         match src {
             Source::Sql(text) => match self.compile_sql(text)? {
-                Compiled::Program(p) => Ok(p),
+                Compiled::Program(p) => Ok(self.maybe_expand(p)),
                 _ => Err(Error::Usage(
                     "this statement is not a program (CREATE TABLE, EXPLAIN)"
                         .into(),
                 )),
             },
-            Source::Kv(op) => kv::compile(op, &mut |ks| self.schema(ks)),
+            Source::Kv(op) => kv::compile(op, &mut |ks| self.schema(ks))
+                .map(|p| self.maybe_expand(p)),
             Source::Asm(text) => platodb_vm::assemble(text).map_err(|e| {
                 Error::Usage(format!("line {}: {}", e.line, e.what))
             }),
@@ -375,12 +687,30 @@ impl Database {
         }
     }
 
+    /// The program with its intrinsics as reference programs, if this
+    /// database runs those (spec 9.1).
+    fn maybe_expand(&self, p: Program) -> Program {
+        if self.reference.get() {
+            platodb_vm::intrinsic::expand(&p)
+        } else {
+            p
+        }
+    }
+
+    fn body_of(&self, text: &str) -> Result<Body> {
+        let c = self.compile_sql(text)?;
+        Body::of(c, &|p| self.maybe_expand(p))
+    }
+
     /// Compiles and verifies: SQLite's `sqlite3_prepare_v2`.
     pub fn prepare(&self, src: impl Into<Source>) -> Result<Statement<'_>> {
+        let mut sql = None;
         let body = match src.into() {
             Source::Sql(text) => {
                 self.idle()?;
-                Body::of(self.compile_sql(&text)?)?
+                let b = self.body_of(&text)?;
+                sql = Some(text);
+                b
             }
             src => Body::Program(verified(self.compile(&src)?)?),
         };
@@ -397,6 +727,9 @@ impl Database {
             row: Vec::new(),
             state: State::Ready,
             token: Rc::new(()),
+            sql,
+            schema: self.schema.get(),
+            message: None,
         })
     }
 
@@ -421,7 +754,7 @@ impl Database {
         let st = self.prepare(src)?;
         Ok(match &st.body {
             Body::Program(p) => platodb_vm::disassemble(p.program()),
-            Body::Create(t) => create_text(t),
+            Body::Host(h) => h.text(),
             Body::Lines(l, _) => l.join("\n") + "\n",
         })
     }
@@ -475,33 +808,78 @@ fn create_text(t: &NewTable) -> String {
     )
 }
 
+/// A key for a message: its values if it decodes.
+fn show_key(k: &[u8]) -> String {
+    match platodb_format::key::decode(k) {
+        Ok(parts) => {
+            let s: Vec<String> =
+                parts.iter().map(|(v, _)| v.to_string()).collect();
+            format!("({})", s.join(", "))
+        }
+        Err(_) => format!("x'{}'", platodb_format::key::hex(k)),
+    }
+}
+
+/// The host operations a SQL statement can be: no program runs.
+#[derive(Debug, Clone)]
+pub enum HostOp {
+    CreateTable(NewTable),
+    CreateIndex(NewIndex),
+    Drop(Vec<String>, String),
+}
+
+impl HostOp {
+    fn text(&self) -> String {
+        match self {
+            HostOp::CreateTable(t) => create_text(t),
+            HostOp::CreateIndex(i) => format!(
+                "; CREATE INDEX is a host operation, not a program:\n\
+                 ; create keyspace {} ({}) -> (bytes)\n\
+                 ; one entry per row of {}, in the same transaction\n\
+                 ; definition: {}\n",
+                i.name,
+                i.key_types.replace(' ', ", "),
+                i.table,
+                i.definition
+            ),
+            HostOp::Drop(names, _) => format!(
+                "; DROP is a host operation, not a program:\n\
+                 ; drop keyspace {}\n",
+                names.join(", ")
+            ),
+        }
+    }
+}
+
 /// What a statement does when it steps.
 enum Body {
     /// A verified program: SELECT, INSERT, and every other source.
     Program(VerifiedProgram),
-    /// CREATE TABLE: a host operation, done at the first step.
-    Create(NewTable),
+    /// CREATE TABLE, CREATE INDEX, DROP: a host operation, done at the
+    /// first step.
+    Host(HostOp),
     /// EXPLAIN: the program's assembly, one line per row, and the
     /// program it explains (kept, though not run).
     Lines(Vec<String>, Option<Box<VerifiedProgram>>),
 }
 
 impl Body {
-    fn of(c: Compiled) -> Result<Body> {
+    fn of(c: Compiled, expand: &dyn Fn(Program) -> Program) -> Result<Body> {
         Ok(match c {
-            Compiled::Program(p) => Body::Program(verified(p)?),
-            Compiled::CreateTable(t) => Body::Create(t),
+            Compiled::Program(p) => Body::Program(verified(expand(p))?),
+            Compiled::CreateTable(t) => Body::Host(HostOp::CreateTable(t)),
+            Compiled::CreateIndex(i) => Body::Host(HostOp::CreateIndex(i)),
+            Compiled::Drop(n, m) => Body::Host(HostOp::Drop(n, m)),
             // The program EXPLAIN prints is verified, as it would be to
             // run: what you read is what would run.
-            Compiled::Explain(inner) => match Body::of(*inner)? {
+            Compiled::Explain(inner) => match Body::of(*inner, expand)? {
                 Body::Program(p) => {
                     let text = platodb_vm::disassemble(p.program());
                     let lines = text.lines().map(str::to_string).collect();
                     Body::Lines(lines, Some(Box::new(p)))
                 }
-                Body::Create(t) => {
-                    let lines =
-                        create_text(&t).lines().map(str::to_string).collect();
+                Body::Host(h) => {
+                    let lines = h.text().lines().map(str::to_string).collect();
                     Body::Lines(lines, None)
                 }
                 lines => lines,
@@ -510,11 +888,15 @@ impl Body {
     }
 }
 
+/// A table, its indexes with their roots, and its own root.
+type TableRoots = (Table, Vec<(Index, u32)>, u32);
+
 enum State {
     /// Bound (or not yet), not yet run.
     Ready,
-    /// In the middle of its run, which waits here between rows.
-    Running(Run),
+    /// In the middle of its run, which waits here between rows (boxed:
+    /// a run with its cursors and sorters is the biggest state by far).
+    Running(Box<Run>),
     /// EXPLAIN handing out its lines: the next one.
     Lines(usize),
     Done(Stats),
@@ -532,6 +914,12 @@ pub struct Statement<'db> {
     /// weak handle on it (a `Drop` here would make every statement
     /// outlive its database's `close` in the borrow checker's eyes).
     token: Rc<()>,
+    /// The SQL it was compiled from, to compile again if the schema
+    /// changed since (chapter 14).
+    sql: Option<String>,
+    schema: u64,
+    /// What a host operation did, once done.
+    message: Option<String>,
 }
 
 const EXPLAIN_COLUMNS: &[ResultCol] = &[];
@@ -565,9 +953,19 @@ impl Statement<'_> {
     /// The table a CREATE TABLE statement makes.
     pub fn creates(&self) -> Option<&NewTable> {
         match &self.body {
-            Body::Create(t) => Some(t),
+            Body::Host(HostOp::CreateTable(t)) => Some(t),
             _ => None,
         }
+    }
+
+    /// True for a host operation: CREATE TABLE, CREATE INDEX, DROP.
+    pub fn is_host(&self) -> bool {
+        matches!(self.body, Body::Host(_))
+    }
+
+    /// What a host operation did, after its step.
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
     }
 
     /// How many arguments the program takes.
@@ -608,19 +1006,56 @@ impl Statement<'_> {
     /// the error comes from the step that hit it (spec 2.7).
     pub fn step(&mut self) -> Result<bool> {
         self.row.clear();
+        // Prepared under an older schema (an index made or dropped
+        // since): compiled again, as SQLite does on SQLITE_SCHEMA.
+        if let (State::Ready, Some(sql)) = (&self.state, &self.sql)
+            && self.schema != self.db.schema.get()
+        {
+            self.body = self.db.body_of(sql)?;
+            self.schema = self.db.schema.get();
+        }
         if let State::Ready = self.state {
             self.state = match &self.body {
                 Body::Lines(..) => State::Lines(0),
-                Body::Create(t) => {
-                    self.db.create_table(t)?;
+                Body::Host(h) => {
+                    let msg = match h {
+                        HostOp::CreateTable(t) => {
+                            self.db.create_table(t)?;
+                            let list = |s: &str| s.replace(' ', ", ");
+                            format!(
+                                "created table {} ({}) -> ({})",
+                                t.name,
+                                list(&t.key_types),
+                                list(&t.value_types)
+                            )
+                        }
+                        HostOp::CreateIndex(i) => {
+                            let n = self.db.create_index(i)?;
+                            format!(
+                                "created index {} on {}, {n} {}",
+                                i.name,
+                                i.table,
+                                if n == 1 { "entry" } else { "entries" }
+                            )
+                        }
+                        HostOp::Drop(names, m) => {
+                            self.db.drop_all(names)?;
+                            m.clone()
+                        }
+                    };
+                    self.message = Some(msg);
                     State::Done(Stats::default())
                 }
                 Body::Program(p) => {
                     self.db.idle()?;
-                    let mut host = self.db.host.borrow_mut();
-                    let r = Run::new(&p.verified(), &self.args, &mut **host);
+                    let mut inner = self.db.host.borrow_mut();
+                    let mut host = RunHost {
+                        inner: &mut **inner,
+                        db: self.db,
+                    };
+                    let r = Run::new(&p.verified(), &self.args, &mut host);
                     match r {
-                        Ok(r) => State::Running(r),
+                        Ok(r) => State::Running(Box::new(r)),
                         Err(e) => {
                             self.state = State::Done(Stats::default());
                             return Err(Error::Vm(e));
@@ -637,8 +1072,12 @@ impl Statement<'_> {
                 *self.db.busy.borrow_mut() = Some(Rc::downgrade(&self.token));
                 let r = {
                     let mut pager = self.db.pager.borrow_mut();
-                    let mut host = self.db.host.borrow_mut();
-                    run.resume(p.program(), &mut pager, &mut **host, false)
+                    let mut inner = self.db.host.borrow_mut();
+                    let mut host = RunHost {
+                        inner: &mut **inner,
+                        db: self.db,
+                    };
+                    run.resume(p.program(), &mut pager, &mut host, false)
                 };
                 match r {
                     Ok(Some(row)) => {

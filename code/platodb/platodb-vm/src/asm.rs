@@ -213,6 +213,14 @@ fn directive(p: &mut Program, text: &str) -> Result<(), String> {
             let keyspace = keyspace.to_string();
             p.cursors.push(CursorDecl { keyspace, mode });
         }
+        // Chapter 14: a sorter, a cursor on no keyspace (spec 2.3.1).
+        (".sorter", [c]) => {
+            declared(c, 'c', p.cursors.len(), "cursor")?;
+            p.cursors.push(CursorDecl {
+                keyspace: String::new(),
+                mode: Mode::Sort,
+            });
+        }
         // Chapter 13: a column of the program's results, in order. A
         // name that is not a plain word is written as a text literal.
         (".result", [.., ty]) if words.len() >= 2 => {

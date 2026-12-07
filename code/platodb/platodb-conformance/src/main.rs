@@ -14,9 +14,14 @@
 //!
 //! `--sql FILE` (chapter 13) prints what the statements of a `sql/` case
 //! file print, the text its `.expected` file holds once checked by hand.
+//! `--vm FILE` (chapter 14) does the same for a `vm/*.pasm` file.
+//!
+//! `--slt FILE...` (chapter 14) runs sqllogictest files and prints, for
+//! each, the statements and queries that gave the file's answer, and why
+//! the others failed.
 #![forbid(unsafe_code)]
 
-use platodb_conformance::{run_sql, run_suite};
+use platodb_conformance::{run_programs, run_sql, run_suite};
 use platodb_format::crc32c;
 use platodb_format::value::canonical_float;
 use std::hint::black_box;
@@ -54,6 +59,14 @@ fn main() -> ExitCode {
                 print!("{out}");
                 true
             }),
+        ["--vm", file] => std::fs::read_to_string(file)
+            .map_err(|e| format!("{file}: {e}"))
+            .and_then(|src| run_programs(&src))
+            .map(|(out, _)| {
+                print!("{out}");
+                true
+            }),
+        ["--slt", ref files @ ..] => slt(files),
         _ => suite(&args),
     };
     match result {
@@ -228,4 +241,34 @@ fn libm_diff(a: &Path, b: &Path) -> Result<(), String> {
     }
     println!();
     Ok(())
+}
+
+/// `--slt FILE...`: each file on a new database in memory.
+fn slt(files: &[&str]) -> Result<bool, String> {
+    if files.is_empty() {
+        return Err("--slt needs sqllogictest files".into());
+    }
+    for f in files {
+        let src =
+            std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+        let t = platodb_conformance::slt::run(&src)
+            .map_err(|e| format!("{f}: {e}"))?;
+        let name = Path::new(f)
+            .file_name()
+            .map_or(f.to_string(), |n| n.to_string_lossy().into_owned());
+        println!(
+            "{name}: statements {}/{} ok, queries {}/{} ok, {} skipped",
+            t.statements_ok, t.statements, t.queries_ok, t.queries, t.skipped
+        );
+        for (why, (n, sql)) in &t.why {
+            // The first record that failed this way, cut to one line.
+            let mut first: String =
+                sql.split_whitespace().collect::<Vec<_>>().join(" ");
+            if first.chars().count() > 60 {
+                first = first.chars().take(57).collect::<String>() + "...";
+            }
+            println!("  {n:>6} {why:<8} first: {first}");
+        }
+    }
+    Ok(true)
 }

@@ -159,7 +159,23 @@ impl Parser {
             Tok::Word(w) if w == "select" => self.select().map(Stmt::Select),
             Tok::Word(w) if w == "insert" => self.insert().map(Stmt::Insert),
             Tok::Word(w) if w == "create" => {
-                self.create_table().map(Stmt::CreateTable)
+                let next = self.toks.get(self.i + 1).map(|t| &t.tok);
+                match next {
+                    Some(Tok::Word(w)) if w == "index" || w == "unique" => {
+                        self.create_index().map(Stmt::CreateIndex)
+                    }
+                    _ => self.create_table().map(Stmt::CreateTable),
+                }
+            }
+            Tok::Word(w) if w == "update" => self.update().map(Stmt::Update),
+            Tok::Word(w) if w == "delete" => self.delete().map(Stmt::Delete),
+            Tok::Word(w) if w == "drop" => {
+                self.next();
+                let index = self.eat_word("index");
+                if !index {
+                    self.word("table")?;
+                }
+                Ok(Stmt::Drop(self.ident()?, index))
             }
             _ => Err(self.unexpected()),
         }
@@ -183,14 +199,25 @@ impl Parser {
             } else {
                 let name = self.ident()?;
                 let ty = self.type_name()?;
-                let primary_key = self.eat_word("primary");
-                if primary_key {
-                    self.word("key")?;
+                // Constraints, in any order: NOT NULL, PRIMARY KEY.
+                let (mut primary_key, mut not_null) = (false, false);
+                loop {
+                    if !primary_key && self.eat_word("primary") {
+                        self.word("key")?;
+                        primary_key = true;
+                    } else if !not_null && self.is_word("not") {
+                        self.next();
+                        self.word("null")?;
+                        not_null = true;
+                    } else {
+                        break;
+                    }
                 }
                 columns.push(ColumnDef {
                     name,
                     ty,
                     primary_key,
+                    not_null,
                 });
             }
             if !self.eat_sym(",") {
@@ -199,6 +226,63 @@ impl Parser {
         }
         self.sym(")")?;
         Ok(CreateTable { name, columns, key })
+    }
+
+    /// `CREATE [UNIQUE] INDEX name ON table (col [ASC|DESC], ...)`
+    fn create_index(&mut self) -> Result<CreateIndex, SqlError> {
+        self.word("create")?;
+        let unique = self.eat_word("unique");
+        self.word("index")?;
+        let name = self.ident()?;
+        self.word("on")?;
+        let table = self.ident()?;
+        self.sym("(")?;
+        let columns = self.list(|p| {
+            let c = p.ident()?;
+            let desc = p.eat_word("desc");
+            if !desc {
+                p.eat_word("asc");
+            }
+            Ok((c, desc))
+        })?;
+        self.sym(")")?;
+        Ok(CreateIndex {
+            name,
+            table,
+            unique,
+            columns,
+        })
+    }
+
+    /// `UPDATE t SET col = e, ... [WHERE e]`
+    fn update(&mut self) -> Result<Update, SqlError> {
+        self.word("update")?;
+        let table = self.ident()?;
+        self.word("set")?;
+        let set = self.list(|p| {
+            let c = p.ident()?;
+            p.sym("=")?;
+            Ok((c, p.expr(0)?))
+        })?;
+        let filter = self.filter()?;
+        Ok(Update { table, set, filter })
+    }
+
+    /// `DELETE FROM t [WHERE e]`
+    fn delete(&mut self) -> Result<Delete, SqlError> {
+        self.word("delete")?;
+        self.word("from")?;
+        let table = self.ident()?;
+        let filter = self.filter()?;
+        Ok(Delete { table, filter })
+    }
+
+    fn filter(&mut self) -> Result<Option<Expr>, SqlError> {
+        Ok(if self.eat_word("where") {
+            Some(self.expr(0)?)
+        } else {
+            None
+        })
     }
 
     /// A type name: one word, or `double precision`.
@@ -228,6 +312,15 @@ impl Parser {
         } else {
             Vec::new()
         };
+        if self.is_word("select") {
+            let q = self.select()?;
+            return Ok(Insert {
+                table,
+                columns,
+                rows: Vec::new(),
+                query: Some(Box::new(q)),
+            });
+        }
         self.word("values")?;
         let rows = self.list(|p| {
             p.sym("(")?;
@@ -239,6 +332,7 @@ impl Parser {
             table,
             columns,
             rows,
+            query: None,
         })
     }
 
@@ -253,7 +347,46 @@ impl Parser {
         } else {
             None
         };
-        let filter = if self.eat_word("where") {
+        let filter = self.filter()?;
+        let mut group = Vec::new();
+        if self.eat_word("group") {
+            self.word("by")?;
+            group = self.list(|p| p.expr(0))?;
+        }
+        let having = if self.eat_word("having") {
+            Some(self.expr(0)?)
+        } else {
+            None
+        };
+        let mut order = Vec::new();
+        if self.eat_word("order") {
+            self.word("by")?;
+            order = self.list(|p| {
+                let expr = p.expr(0)?;
+                let desc = p.eat_word("desc");
+                if !desc {
+                    p.eat_word("asc");
+                }
+                let mut nulls_first = None;
+                if p.eat_word("nulls") {
+                    nulls_first = Some(p.eat_word("first"));
+                    if nulls_first == Some(false) {
+                        p.word("last")?;
+                    }
+                }
+                Ok(OrderTerm {
+                    expr,
+                    desc,
+                    nulls_first,
+                })
+            })?;
+        }
+        let limit = if self.eat_word("limit") {
+            Some(self.expr(0)?)
+        } else {
+            None
+        };
+        let offset = if self.eat_word("offset") {
             Some(self.expr(0)?)
         } else {
             None
@@ -262,6 +395,11 @@ impl Parser {
             items,
             from,
             filter,
+            group,
+            having,
+            order,
+            limit,
+            offset,
         })
     }
 
@@ -314,6 +452,7 @@ impl Parser {
                 Tok::Sym("*") => Some(BinOp::Mul),
                 Tok::Sym("/") => Some(BinOp::Div),
                 Tok::Sym("%") => Some(BinOp::Rem),
+                Tok::Sym("||") => Some(BinOp::Concat),
                 _ => None,
             };
             if let Some(op) = op {
@@ -331,6 +470,53 @@ impl Parser {
                     kind: Kind::Binary(op, Box::new(lhs), Box::new(rhs)),
                     pos,
                 };
+                continue;
+            }
+            // `[NOT] BETWEEN`, `[NOT] IN`, `[NOT] LIKE` (chapter 14).
+            let not_next = self.is_word("not")
+                && matches!(
+                    self.toks.get(self.i + 1).map(|t| &t.tok),
+                    Some(Tok::Word(w)) if w == "between" || w == "in"
+                        || w == "like"
+                );
+            if self.is_word("between")
+                || self.is_word("in")
+                || self.is_word("like")
+                || not_next
+            {
+                if bp::RANGE.0 < min || compared {
+                    break;
+                }
+                let not = self.eat_word("not");
+                let kind = if self.eat_word("between") {
+                    let lo = self.expr(bp::ADD.0)?;
+                    self.word("and")?;
+                    let hi = self.expr(bp::ADD.0)?;
+                    Kind::Between(
+                        Box::new(lhs),
+                        Box::new(lo),
+                        Box::new(hi),
+                        not,
+                    )
+                } else if self.eat_word("in") {
+                    self.sym("(")?;
+                    if self.is_word("select") {
+                        return Err(SqlError::new(
+                            "0A000",
+                            "subqueries are not supported (chapter 15)",
+                            self.pos().0,
+                        ));
+                    }
+                    let list = self.list(|p| p.expr(0))?;
+                    self.sym(")")?;
+                    Kind::In(Box::new(lhs), list, not)
+                } else {
+                    self.word("like")?;
+                    let p = self.expr(bp::RANGE.1)?;
+                    Kind::Like(Box::new(lhs), Box::new(p), not)
+                };
+                lhs = Expr { kind, pos };
+                compared = true;
                 continue;
             }
             if self.is_word("is") {
@@ -468,6 +654,13 @@ impl Parser {
         }
         if self.peek() == &Tok::Sym("(") {
             self.next();
+            if first.name == "count" && self.eat_sym("*") {
+                self.sym(")")?;
+                return Ok(Expr {
+                    kind: Kind::CountStar,
+                    pos,
+                });
+            }
             let args = if self.eat_sym(")") {
                 Vec::new()
             } else {

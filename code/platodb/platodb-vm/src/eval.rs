@@ -204,6 +204,13 @@ pub(crate) fn cast(v: &Value, to: Type) -> Result<Value, Fault> {
         (Value::Int(_) | Value::Float(_) | Value::Bool(_), Type::Text) => {
             Value::Text(v.to_string())
         }
+        // Chapter 14: text to any type, by the type's input rules, the
+        // same that read a literal (spec 11.6): '42' is 42, 'x' is an
+        // error 22P02 that only the value decides.
+        (Value::Text(s), t) => {
+            return crate::input::parse(s, t)
+                .map_err(|(code, msg)| fault(code, msg));
+        }
         (v, t) => {
             let (from, to) = (v.type_name(), t.name());
             return Err(fault(
@@ -237,4 +244,103 @@ pub(crate) fn lower_ascii(v: &Value) -> Result<Value, Fault> {
 fn no_function(name: &str, v: &Value) -> Fault {
     let t = v.type_name();
     fault("42883", format!("function {name}({t}) does not exist"))
+}
+
+/// `concat` (spec 11.7, chapter 14): SQL's `||`. Text after text, or
+/// bytes after bytes; NULL if either is NULL, as in PostgreSQL.
+pub(crate) fn concat(a: &Value, b: &Value) -> Result<Value, Fault> {
+    match (a, b) {
+        (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Text(x), Value::Text(y)) => Ok(Value::Text(format!("{x}{y}"))),
+        (Value::Bytes(x), Value::Bytes(y)) => {
+            Ok(Value::Bytes([x.as_slice(), y].concat()))
+        }
+        (a, b) => Err(no_op_named("||", a, b)),
+    }
+}
+
+/// `starts_with` (chapter 14): whether `a` begins with `b`, for text or
+/// bytes. On two keys it asks whether a key lies under a prefix: every
+/// key whose first components are those of `b` starts with `b`'s bytes,
+/// because components are prefix-free (spec 3.2.6).
+pub(crate) fn starts_with(a: &Value, b: &Value) -> Result<Value, Fault> {
+    match (a, b) {
+        (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Text(x), Value::Text(y)) => Ok(Value::Bool(x.starts_with(y))),
+        (Value::Bytes(x), Value::Bytes(y)) => Ok(Value::Bool(x.starts_with(y))),
+        (a, b) => Err(no_op_named("starts_with", a, b)),
+    }
+}
+
+/// `like` (spec 11.7): SQL's pattern match, case-sensitive, where `%`
+/// is any run of characters, `_` is one character and a backslash makes
+/// the next character plain, as in PostgreSQL's default.
+pub(crate) fn like(a: &Value, b: &Value) -> Result<Value, Fault> {
+    match (a, b) {
+        (Value::Null, _) | (_, Value::Null) => Ok(Value::Null),
+        (Value::Text(s), Value::Text(p)) => {
+            let s: Vec<char> = s.chars().collect();
+            let p: Vec<char> = p.chars().collect();
+            Ok(Value::Bool(like_match(&s, &p)))
+        }
+        (a, b) => Err(no_op_named("~~", a, b)),
+    }
+}
+
+/// The match with one saved position for the last `%`: linear in most
+/// patterns and never exponential, since a later `%` only moves on.
+fn like_match(s: &[char], p: &[char]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    let mut star: Option<(usize, usize)> = None;
+    while i < s.len() {
+        match p.get(j) {
+            Some('%') => {
+                star = Some((j, i));
+                j += 1;
+                continue;
+            }
+            Some('\\') if p.get(j + 1) == Some(&s[i]) => {
+                i += 1;
+                j += 2;
+                continue;
+            }
+            Some('_') => {
+                i += 1;
+                j += 1;
+                continue;
+            }
+            Some(&c) if c != '\\' && c == s[i] => {
+                i += 1;
+                j += 1;
+                continue;
+            }
+            _ => {}
+        }
+        match star {
+            Some((sj, si)) => {
+                star = Some((sj, si + 1));
+                j = sj + 1;
+                i = si + 1;
+            }
+            None => return false,
+        }
+    }
+    p[j..].iter().all(|&c| c == '%')
+}
+
+/// `desc_key` (spec 8.2.6, chapter 14): the key with every byte
+/// inverted, which sorts in the opposite order. Every component of a key
+/// is prefix-free, so the inverted bytes are a key whose components are
+/// the same values, descending (spec 3.2.5).
+pub(crate) fn desc_key(v: &Value) -> Result<Value, Fault> {
+    match v {
+        Value::Null => Ok(Value::Null),
+        Value::Bytes(b) => Ok(Value::Bytes(b.iter().map(|x| !x).collect())),
+        v => Err(no_function("desc_key", v)),
+    }
+}
+
+fn no_op_named(op: &str, a: &Value, b: &Value) -> Fault {
+    let (x, y) = (a.type_name(), b.type_name());
+    fault("42883", format!("operator does not exist: {x} {op} {y}"))
 }

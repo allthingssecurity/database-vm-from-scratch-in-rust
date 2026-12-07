@@ -5,7 +5,7 @@
 //! address column of SQLite's EXPLAIN.
 
 use crate::op::{Arg, Instr};
-use crate::program::Program;
+use crate::program::{Mode, Program};
 use std::fmt::Write;
 
 pub fn disassemble(p: &Program) -> String {
@@ -18,7 +18,10 @@ pub fn disassemble(p: &Program) -> String {
         let _ = writeln!(out, ".const k{i} {v}");
     }
     for (i, c) in p.cursors.iter().enumerate() {
-        let _ = writeln!(out, ".cursor c{i} {} {}", c.keyspace, c.mode.name());
+        let _ = match c.mode {
+            Mode::Sort => writeln!(out, ".sorter c{i}"),
+            m => writeln!(out, ".cursor c{i} {} {}", c.keyspace, m.name()),
+        };
     }
     for r in &p.results {
         let _ =

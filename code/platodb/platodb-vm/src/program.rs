@@ -87,11 +87,15 @@ pub struct RegDecl {
 }
 
 /// What a cursor may do (spec 2.3): only a `write` cursor can put or
-/// delete, and only inside a write transaction.
+/// delete, and only inside a write transaction. Chapter 14 adds the
+/// sorter (spec 2.3.1): a cursor on no keyspace, over a private ordered
+/// set of keys and rows that the run fills with `put` and then reads in
+/// key order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Read = 0,
     Write = 1,
+    Sort = 2,
 }
 
 impl Mode {
@@ -99,6 +103,7 @@ impl Mode {
         match self {
             Mode::Read => "read",
             Mode::Write => "write",
+            Mode::Sort => "sort",
         }
     }
 }
@@ -332,8 +337,15 @@ impl Program {
         }
         // Only the name's spelling: whether the keyspace exists is a
         // question for the file's catalog, when the program runs (12).
+        // A sorter has no keyspace, so no name (chapter 14).
         for c in &self.cursors {
-            catalog::check_name(&c.keyspace).map_err(|e| (0, e))?;
+            match c.mode {
+                Mode::Sort if c.keyspace.is_empty() => {}
+                Mode::Sort => {
+                    return Err((0, "a sorter names no keyspace".into()));
+                }
+                _ => catalog::check_name(&c.keyspace).map_err(|e| (0, e))?,
+            }
         }
         limit(self.results.len(), MAX_CONSTS, "results")?;
         for r in &self.results {
@@ -445,6 +457,7 @@ fn decode_cursors(at: usize, b: &[u8]) -> Result<Vec<CursorDecl>, LoadError> {
         let mode = match b.get(pos) {
             Some(0) => Mode::Read,
             Some(1) => Mode::Write,
+            Some(2) => Mode::Sort,
             Some(m) => {
                 return Err(bad(at + pos, format!("cursor {i}: mode {m}")));
             }

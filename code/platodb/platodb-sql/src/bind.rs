@@ -37,6 +37,31 @@ pub enum TExpr {
     IsNull(Box<TExpr>, bool),
     Cast(Box<TExpr>, Type),
     Now,
+    /// Chapter 14: aggregate `n` of the query's list (`Binder::aggs`),
+    /// whose value is ready when a group ends.
+    Agg(usize, Type),
+    /// The value of GROUP BY expression `n` for the current group.
+    Group(usize, Type),
+}
+
+/// The aggregate functions (spec 13.4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AggFn {
+    CountStar,
+    Count,
+    Sum,
+    Avg,
+    Min,
+    Max,
+}
+
+/// One aggregate of a query: its function, its argument (None for
+/// count(*)), and the type of its result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AggDef {
+    pub f: AggFn,
+    pub arg: Option<TExpr>,
+    pub ty: Type,
 }
 
 impl TExpr {
@@ -47,7 +72,9 @@ impl TExpr {
             | TExpr::Column(_, t)
             | TExpr::Unary(_, _, t)
             | TExpr::Binary(_, _, _, t)
-            | TExpr::Cast(_, t) => *t,
+            | TExpr::Cast(_, t)
+            | TExpr::Agg(_, t)
+            | TExpr::Group(_, t) => *t,
             TExpr::Distinct(..) | TExpr::IsNull(..) => Type::Bool,
             TExpr::Now => Type::Timestamp,
         }
@@ -67,6 +94,23 @@ impl TExpr {
             _ => {}
         }
     }
+
+    /// The expression with every subtree equal to a GROUP BY expression
+    /// replaced by a reference to it (chapter 14).
+    pub fn grouped(self, groups: &[TExpr]) -> TExpr {
+        if let Some(i) = groups.iter().position(|g| *g == self) {
+            return TExpr::Group(i, self.ty());
+        }
+        let g = |e: Box<TExpr>| Box::new(e.grouped(groups));
+        match self {
+            TExpr::Unary(op, a, t) => TExpr::Unary(op, g(a), t),
+            TExpr::Binary(op, a, b, t) => TExpr::Binary(op, g(a), g(b), t),
+            TExpr::Distinct(a, b, n) => TExpr::Distinct(g(a), g(b), n),
+            TExpr::IsNull(a, n) => TExpr::IsNull(g(a), n),
+            TExpr::Cast(a, t) => TExpr::Cast(g(a), t),
+            e => e,
+        }
+    }
 }
 
 /// The names a statement can see: its one table, called by its alias if
@@ -79,6 +123,54 @@ pub struct Binder<'t> {
     pub scope: Scope<'t>,
     /// The type of each parameter, once a use of it has said.
     pub params: Vec<Option<Type>>,
+    /// The aggregates bound so far, where aggregates are allowed (the
+    /// items, HAVING and ORDER BY of a query); None elsewhere, with the
+    /// clause's name for the error.
+    pub aggs: Result<Vec<AggDef>, &'static str>,
+    /// Inside an aggregate's argument: another one there is an error.
+    pub in_agg: bool,
+}
+
+impl<'t> Binder<'t> {
+    pub fn new(scope: Scope<'t>) -> Binder<'t> {
+        Binder {
+            scope,
+            params: Vec::new(),
+            aggs: Err("this context"),
+            in_agg: false,
+        }
+    }
+}
+
+/// The aggregate functions by name.
+pub fn agg_fn(name: &str) -> Option<AggFn> {
+    Some(match name {
+        "count" => AggFn::Count,
+        "sum" => AggFn::Sum,
+        "avg" => AggFn::Avg,
+        "min" => AggFn::Min,
+        "max" => AggFn::Max,
+        _ => return None,
+    })
+}
+
+/// Does the expression call an aggregate (outside a nested query)?
+pub fn has_agg(e: &Expr) -> bool {
+    match &e.kind {
+        Kind::CountStar => true,
+        Kind::Call(f, args) => {
+            agg_fn(&f.name).is_some() || args.iter().any(has_agg)
+        }
+        Kind::Unary(_, a) | Kind::IsNull(a, _) | Kind::Cast(a, _, _) => {
+            has_agg(a)
+        }
+        Kind::Binary(_, a, b)
+        | Kind::IsDistinct(a, b, _)
+        | Kind::Like(a, b, _) => has_agg(a) || has_agg(b),
+        Kind::Between(a, b, c, _) => has_agg(a) || has_agg(b) || has_agg(c),
+        Kind::In(a, l, _) => has_agg(a) || l.iter().any(has_agg),
+        _ => false,
+    }
 }
 
 fn err(code: &'static str, msg: String, at: Pos) -> SqlError {
@@ -124,6 +216,17 @@ impl Binder<'_> {
             Kind::Column(t, c) => Some(self.column(t.as_ref(), c)?.1),
             Kind::Unary(UnOp::Not, _) => Some(Type::Bool),
             Kind::Unary(_, a) => self.natural(a)?,
+            Kind::Binary(BinOp::Concat, a, b) => {
+                match (self.natural(a)?, self.natural(b)?) {
+                    (Some(Type::Bytes), Some(Type::Bytes) | None)
+                    | (None, Some(Type::Bytes)) => Some(Type::Bytes),
+                    _ => Some(Type::Text),
+                }
+            }
+            Kind::CountStar => Some(Type::Int),
+            Kind::Between(..) | Kind::In(..) | Kind::Like(..) => {
+                Some(Type::Bool)
+            }
             Kind::Binary(op, a, b) if !op.is_comparison() && !logical(*op) => {
                 match (self.natural(a)?, self.natural(b)?) {
                     (Some(x), Some(y)) => unify(x, y).or(Some(x)),
@@ -134,9 +237,13 @@ impl Binder<'_> {
                 Some(Type::Bool)
             }
             Kind::Cast(_, t, _) => Some(sql_type(t)?),
-            Kind::Call(f, _) => match f.name.as_str() {
-                "length" => Some(Type::Int),
+            Kind::Call(f, args) => match f.name.as_str() {
+                "length" | "count" => Some(Type::Int),
                 "now" => Some(Type::Timestamp),
+                "avg" => Some(Type::Float),
+                "sum" | "min" | "max" if args.len() == 1 => {
+                    self.natural(&args[0])?
+                }
                 _ => None,
             },
         })
@@ -245,6 +352,65 @@ impl Binder<'_> {
                     _ => TExpr::Unary(Op::Neg, Box::new(a), t),
                 }
             }
+            Kind::Binary(BinOp::Concat, a, b) => self.concat(a, b, at)?,
+            Kind::CountStar => self.aggregate(AggFn::CountStar, None, at)?,
+            // BETWEEN and IN are written in the comparisons they stand
+            // for, and bound as those (PostgreSQL rewrites them the same
+            // way): e >= lo AND e <= hi; e = a OR e = b OR ...
+            Kind::Between(e, lo, hi, not) => {
+                let x = |k| Box::new(Expr { kind: k, pos: at });
+                let ge = x(Kind::Binary(BinOp::Ge, e.clone(), lo.clone()));
+                let le = x(Kind::Binary(BinOp::Le, e.clone(), hi.clone()));
+                let both = Expr {
+                    kind: Kind::Binary(BinOp::And, ge, le),
+                    pos: at,
+                };
+                self.bind(&negated(both, *not), want)?
+            }
+            Kind::In(e, list, not) => {
+                let mut any: Option<Expr> = None;
+                for v in list {
+                    let eq = Expr {
+                        kind: Kind::Binary(
+                            BinOp::Eq,
+                            e.clone(),
+                            Box::new(v.clone()),
+                        ),
+                        pos: at,
+                    };
+                    any = Some(match any {
+                        None => eq,
+                        Some(a) => Expr {
+                            kind: Kind::Binary(
+                                BinOp::Or,
+                                Box::new(a),
+                                Box::new(eq),
+                            ),
+                            pos: at,
+                        },
+                    });
+                }
+                let any = any.expect("IN has at least one value");
+                self.bind(&negated(any, *not), want)?
+            }
+            Kind::Like(a, p, not) => {
+                let a = self.bind(a, Some(Type::Text))?;
+                let p = self.bind(p, Some(Type::Text))?;
+                if a.ty() != Type::Text || p.ty() != Type::Text {
+                    return Err(no_operator(a.ty(), "~~", p.ty(), at));
+                }
+                let like = TExpr::Binary(
+                    Op::Like,
+                    Box::new(a),
+                    Box::new(p),
+                    Type::Bool,
+                );
+                if *not {
+                    TExpr::Unary(Op::Not, Box::new(like), Type::Bool)
+                } else {
+                    like
+                }
+            }
             Kind::Binary(op, a, b) if logical(*op) => {
                 let name = if *op == BinOp::And { "AND" } else { "OR" };
                 let a = must_bool(self.bind(a, Some(Type::Bool))?, name, at)?;
@@ -268,7 +434,7 @@ impl Binder<'_> {
                     _ => (Op::Rem, t),
                 };
                 // The machine adds ints or floats, and `rem` takes ints.
-                let arith = ty != Type::Bool;
+                let arith = !op.is_comparison();
                 if arith && !(numeric(t) && (o != Op::Rem || t == Type::Int)) {
                     return Err(no_operator(t, op.symbol(), t, at));
                 }
@@ -342,6 +508,11 @@ impl Binder<'_> {
         for a in args {
             types.push(self.natural(a)?);
         }
+        if let Some(func) = agg_fn(&f.name)
+            && args.len() == 1
+        {
+            return self.aggregate(func, Some(&args[0]), at);
+        }
         match (f.name.as_str(), types.as_slice()) {
             ("now", []) => return Ok(TExpr::Now),
             ("length", [None | Some(Type::Text | Type::Bytes)]) => {
@@ -357,6 +528,121 @@ impl Binder<'_> {
         let msg =
             format!("function {}({}) does not exist", f.name, names.join(", "));
         Err(err("42883", msg, at))
+    }
+}
+
+impl Binder<'_> {
+    /// `a || b`: text after text (anything else is cast to text first,
+    /// as PostgreSQL does), or bytes after bytes.
+    fn concat(
+        &mut self,
+        a: &Expr,
+        b: &Expr,
+        at: Pos,
+    ) -> Result<TExpr, SqlError> {
+        let (na, nb) = (self.natural(a)?, self.natural(b)?);
+        let bytes = matches!(
+            (na, nb),
+            (Some(Type::Bytes), Some(Type::Bytes) | None)
+                | (None, Some(Type::Bytes))
+        );
+        let t = if bytes { Type::Bytes } else { Type::Text };
+        let mut side = |e: &Expr, n: Option<Type>| -> Result<TExpr, SqlError> {
+            let x = self.bind(e, Some(t))?;
+            match (x.ty(), n) {
+                (ty, _) if ty == t => Ok(x),
+                (Type::Bytes, _) => {
+                    Err(no_operator(na.unwrap_or(t), "||", nb.unwrap_or(t), at))
+                }
+                _ => fold(TExpr::Cast(Box::new(x), Type::Text), at),
+            }
+        };
+        let a = side(a, na)?;
+        let b = side(b, nb)?;
+        Ok(TExpr::Binary(Op::Concat, Box::new(a), Box::new(b), t))
+    }
+
+    /// An aggregate call: bound once, kept in `aggs`, and referred to by
+    /// its number (spec 13.4.1).
+    fn aggregate(
+        &mut self,
+        f: AggFn,
+        arg: Option<&Expr>,
+        at: Pos,
+    ) -> Result<TExpr, SqlError> {
+        if let Err(clause) = self.aggs {
+            return Err(err(
+                "42803",
+                format!("aggregate functions are not allowed in {clause}"),
+                at,
+            ));
+        }
+        if self.in_agg {
+            return Err(err(
+                "42803",
+                "aggregate function calls cannot be nested".into(),
+                at,
+            ));
+        }
+        self.in_agg = true;
+        let arg = match arg {
+            Some(a) => {
+                let want = match f {
+                    AggFn::Sum | AggFn::Avg => None,
+                    _ => Some(Type::Text),
+                };
+                let r = match self.natural(a)? {
+                    Some(_) => self.bind(a, None),
+                    None => self.bind(a, want.or(Some(Type::Text))),
+                };
+                Some(r.inspect_err(|_| self.in_agg = false)?)
+            }
+            None => None,
+        };
+        self.in_agg = false;
+        let name = match f {
+            AggFn::CountStar | AggFn::Count => "count",
+            AggFn::Sum => "sum",
+            AggFn::Avg => "avg",
+            AggFn::Min => "min",
+            AggFn::Max => "max",
+        };
+        let ty = match (f, arg.as_ref().map(TExpr::ty)) {
+            (AggFn::CountStar | AggFn::Count, _) => Type::Int,
+            (AggFn::Sum, Some(t @ (Type::Int | Type::Float))) => t,
+            (AggFn::Avg, Some(Type::Int | Type::Float)) => Type::Float,
+            (AggFn::Min | AggFn::Max, Some(t)) => t,
+            (_, t) => {
+                let t = t.map_or("unknown", Type::name);
+                return Err(err(
+                    "42883",
+                    format!("function {name}({t}) does not exist"),
+                    at,
+                ));
+            }
+        };
+        let list = self.aggs.as_mut().expect("checked above");
+        let def = AggDef { f, arg, ty };
+        let i = match list.iter().position(|d| *d == def) {
+            Some(i) => i,
+            None => {
+                list.push(def);
+                list.len() - 1
+            }
+        };
+        Ok(TExpr::Agg(i, ty))
+    }
+}
+
+fn negated(e: Expr, not: bool) -> Expr {
+    if not {
+        let pos = e.pos;
+        Expr {
+            kind: Kind::Unary(UnOp::Not, Box::new(e)),
+            pos,
+        }
+    } else {
+        e
     }
 }
 
@@ -435,143 +721,13 @@ fn fold(e: TExpr, at: Pos) -> Result<TExpr, SqlError> {
     }
 }
 
-/// A string literal read as a value of type `t` (PostgreSQL's input
-/// functions, in their simplest form).
+/// A string literal read as a value of type `t`: PostgreSQL's input
+/// functions in their simplest form. Since chapter 14 they live in the
+/// VM (`platodb_vm::input`), because `cast` from text runs the same
+/// rules on values a program reads; a literal is read with them once,
+/// here, when the statement compiles.
 pub fn literal(s: &str, t: Type, at: Pos) -> Result<Value, SqlError> {
-    let bad = |code: &'static str| {
-        err(
-            code,
-            format!("invalid input syntax for type {}: \"{s}\"", t.name()),
-            at,
-        )
-    };
-    let v = s.trim();
-    Ok(match t {
-        Type::Text => Value::Text(s.to_string()),
-        Type::Int => match v.parse::<i64>() {
-            Ok(i) => Value::Int(i),
-            Err(_)
-                if !v.is_empty()
-                    && v.trim_start_matches('-')
-                        .bytes()
-                        .all(|c| c.is_ascii_digit()) =>
-            {
-                return Err(err(
-                    "22003",
-                    format!("value \"{s}\" is out of range for type int"),
-                    at,
-                ));
-            }
-            Err(_) => return Err(bad("22P02")),
-        },
-        Type::Float => match v.to_ascii_lowercase().as_str() {
-            "nan" => Value::Float(f64::NAN),
-            "infinity" | "inf" => Value::Float(f64::INFINITY),
-            "-infinity" | "-inf" => Value::Float(f64::NEG_INFINITY),
-            _ => Value::Float(v.parse::<f64>().map_err(|_| bad("22P02"))?),
-        },
-        Type::Bool => match v.to_ascii_lowercase().as_str() {
-            "t" | "true" | "yes" | "on" | "1" => Value::Bool(true),
-            "f" | "false" | "no" | "off" | "0" => Value::Bool(false),
-            _ => return Err(bad("22P02")),
-        },
-        Type::Bytes => match v.strip_prefix("\\x") {
-            Some(h) => Value::Bytes(
-                platodb_format::literal::parse_hex(h)
-                    .ok_or_else(|| bad("22P02"))?,
-            ),
-            None => Value::Bytes(s.as_bytes().to_vec()),
-        },
-        Type::Timestamp => Value::Timestamp(timestamp(v).map_err(|code| {
-            if code == "22008" {
-                err(
-                    "22008",
-                    format!("date/time field value out of range: \"{s}\""),
-                    at,
-                )
-            } else {
-                bad("22007")
-            }
-        })?),
-    })
-}
-
-/// `YYYY-MM-DD[ HH:MM[:SS[.ffffff]]]` (or a `T` between date and time),
-/// without a time zone, to microseconds since 1970-01-01 00:00:00. The
-/// error is the SQLSTATE: 22007 for a malformed text, 22008 for a field
-/// out of range (month 13, February 30).
-pub fn timestamp(s: &str) -> Result<i64, &'static str> {
-    let (date, time) = match s.split_once([' ', 'T']) {
-        Some((d, t)) => (d, Some(t.trim())),
-        None => (s, None),
-    };
-    let num = |p: &str, len: std::ops::RangeInclusive<usize>| {
-        if len.contains(&p.len()) && p.bytes().all(|c| c.is_ascii_digit()) {
-            p.parse::<i64>().map_err(|_| "22007")
-        } else {
-            Err("22007")
-        }
-    };
-    let d: Vec<&str> = date.split('-').collect();
-    let [y, m, dd] = d.as_slice() else {
-        return Err("22007");
-    };
-    let (y, m, dd) = (num(y, 4..=4)?, num(m, 1..=2)?, num(dd, 1..=2)?);
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let days_in = [
-        31,
-        if leap { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ];
-    if !(1..=12).contains(&m) || dd < 1 || dd > days_in[m as usize - 1] {
-        return Err("22008");
-    }
-    let mut micros = 0i64;
-    if let Some(t) = time {
-        let (hms, frac) = match t.split_once('.') {
-            Some((a, b)) => (a, Some(b)),
-            None => (t, None),
-        };
-        let parts: Vec<&str> = hms.split(':').collect();
-        let (h, mi, sec) = match parts.as_slice() {
-            [h, mi] => (num(h, 1..=2)?, num(mi, 2..=2)?, 0),
-            [h, mi, sec] => (num(h, 1..=2)?, num(mi, 2..=2)?, num(sec, 2..=2)?),
-            _ => return Err("22007"),
-        };
-        if h > 23 || mi > 59 || sec > 59 {
-            return Err("22008");
-        }
-        let f = match frac {
-            Some(f) => {
-                let n = num(f, 1..=6)?;
-                n * 10i64.pow(6 - f.len() as u32)
-            }
-            None => 0,
-        };
-        micros = ((h * 60 + mi) * 60 + sec) * 1_000_000 + f;
-    }
-    Ok(days_from_civil(y, m, dd) * 86_400_000_000 + micros)
-}
-
-/// Days since 1970-01-01 of a date in the proleptic Gregorian calendar
-/// (Howard Hinnant's `days_from_civil`).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let mp = if m > 2 { m - 3 } else { m + 9 };
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    platodb_vm::input::parse(s, t).map_err(|(code, msg)| err(code, msg, at))
 }
 
 /// The name of a type for a `TypeName` the binder made itself.
@@ -579,25 +735,5 @@ pub fn type_name(t: Type) -> TypeName {
     TypeName {
         name: t.name().to_string(),
         pos: Pos(0),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn timestamps_from_text() {
-        assert_eq!(timestamp("1970-01-01"), Ok(0));
-        // 2026-12-02T00:00:00Z, the conformance suite's clock.
-        assert_eq!(timestamp("2026-12-02 00:00:00"), Ok(1_796_169_600_000_000));
-        assert_eq!(
-            timestamp("2026-12-02T00:00:00.5"),
-            Ok(1_796_169_600_500_000)
-        );
-        assert_eq!(timestamp("2024-02-29"), Ok(1_709_164_800_000_000));
-        assert_eq!(timestamp("2026-02-29"), Err("22008"));
-        assert_eq!(timestamp("2026-13-01"), Err("22008"));
-        assert_eq!(timestamp("yesterday"), Err("22007"));
     }
 }

@@ -4,11 +4,13 @@
 //! write by hand for the same statement. It does no search for a better
 //! program (that is chapter 15's planner); its one choice is between
 //! walking the whole table and seeking one key, when the WHERE clause
-//! gives every column of the primary key.
+//! gives every column of the primary key. Chapter 14 adds a second
+//! choice, by fixed rules: the longest prefix of the primary key or of
+//! an index that the WHERE clause fixes with `=` (`query.rs`).
 
 use crate::bind::TExpr;
 use platodb_format::{Value, row};
-use platodb_vm::op::{Instr, Op};
+use platodb_vm::op::{Arg, Instr, Op};
 use platodb_vm::program::{
     CursorDecl, Mode, Program, RegDecl, ResultCol, Type,
 };
@@ -28,6 +30,13 @@ pub struct Gen {
     pub home: Vec<Option<u32>>,
     /// The first parameter register; parameter n is `params + n`.
     pub params: u32,
+    /// Chapter 14: the register of each aggregate's value and of each
+    /// GROUP BY expression's value, in the current group.
+    pub aggs: Vec<u32>,
+    pub groups: Vec<u32>,
+    /// Jumps to a `fail` (a constraint broken): the instruction, and the
+    /// SQLSTATE and message. `finish` writes the fails after the end.
+    fails: Vec<(usize, &'static str, String)>,
 }
 
 impl Gen {
@@ -45,7 +54,61 @@ impl Gen {
             consts: Vec::new(),
             home: Vec::new(),
             params: 0,
+            aggs: Vec::new(),
+            groups: Vec::new(),
+            fails: Vec::new(),
         }
+    }
+
+    /// A sorter (chapter 14): a cursor on no keyspace.
+    pub fn sorter(&mut self) -> u32 {
+        self.cursor("", Mode::Sort)
+    }
+
+    /// Sets the label operand of the jump at `at` to `target`, whatever
+    /// slot the instruction keeps its label in.
+    pub fn patch_label(&mut self, at: usize, target: u32) {
+        let mut slot = 0;
+        for arg in self.p.code[at].op.args() {
+            if *arg == Arg::Label {
+                self.p.code[at].a[slot] = target;
+                return;
+            }
+            slot += if *arg == Arg::Regs { 2 } else { 1 };
+        }
+        panic!("instruction {at} has no label");
+    }
+
+    /// `jump_if_null r` to a `fail` with this error, written at the end.
+    pub fn fail_if_null(&mut self, r: u32, code: &'static str, msg: String) {
+        let j = self.op(Op::JumpIfNull, [r, 0, 0]);
+        self.fails.push((j, code, msg));
+    }
+
+    /// A jump (already written at `at`) to a `fail` with this error.
+    pub fn fail_from(&mut self, at: usize, code: &'static str, msg: String) {
+        self.fails.push((at, code, msg));
+    }
+
+    /// The program, with one `fail` after its `halt` per distinct error
+    /// that a jump goes to. A program with no fails ends as before.
+    pub fn finish(mut self) -> Program {
+        let fails = std::mem::take(&mut self.fails);
+        let mut done: Vec<(&'static str, String, u32)> = Vec::new();
+        for (at, code, msg) in fails {
+            let to = match done.iter().find(|d| d.0 == code && d.1 == msg) {
+                Some(d) => d.2,
+                None => {
+                    let c = self.konst(Value::Text(code.into()));
+                    let m = self.konst(Value::Text(msg.clone()));
+                    let here = self.op(Op::Fail, [c, m, 0]) as u32;
+                    done.push((code, msg, here));
+                    here
+                }
+            };
+            self.patch_label(at, to);
+        }
+        self.p
     }
 
     pub fn reg(&mut self, ty: Type) -> u32 {
@@ -134,12 +197,23 @@ impl Gen {
         }
     }
 
+    /// A constant's register: hoisted if hoisting, else loaded now.
+    pub fn constant(&mut self, v: Value, t: Type) -> u32 {
+        let e = TExpr::Const(v, t);
+        if self.hoist {
+            self.hoist(&e);
+        }
+        self.value(&e)
+    }
+
     /// A register that holds the value of `e`: a parameter's, a column's
     /// or a hoisted constant's own register, or a new one computed now.
     pub fn value(&mut self, e: &TExpr) -> u32 {
         match e {
             TExpr::Param(n, _) => self.params + *n as u32,
             TExpr::Column(c, _) => self.home[*c].expect("column loaded"),
+            TExpr::Agg(i, _) => self.aggs[*i],
+            TExpr::Group(i, _) => self.groups[*i],
             // A register nothing writes holds NULL for the whole run.
             TExpr::Const(Value::Null, t) => self.reg(*t),
             TExpr::Const(v, t) if self.hoist => {
@@ -165,7 +239,11 @@ impl Gen {
                 let k = self.konst(v.clone());
                 self.op(Op::Load, [dst, k, 0]);
             }
-            TExpr::Const(..) | TExpr::Param(..) | TExpr::Column(..) => {
+            TExpr::Const(..)
+            | TExpr::Param(..)
+            | TExpr::Column(..)
+            | TExpr::Agg(..)
+            | TExpr::Group(..) => {
                 let r = self.value(e);
                 if r != dst {
                     self.op(Op::Move, [dst, r, 0]);

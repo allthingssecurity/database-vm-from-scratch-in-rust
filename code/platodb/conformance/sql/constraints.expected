@@ -1,0 +1,87 @@
+> CREATE TABLE users (id int PRIMARY KEY, email text, name text NOT NULL)
+created table users (int) -> (text, text)
+> EXPLAIN CREATE TABLE t (a int NOT NULL, b text NOT NULL PRIMARY KEY)
+; CREATE TABLE is a host operation, not a program:
+; create keyspace t (text) -> (int)
+; definition: CREATE TABLE t (a int NOT NULL, b text, PRIMARY KEY (b))
+> INSERT INTO users VALUES (1, 'ada@example.org', 'Ada')
+0 rows, 1 change
+> INSERT INTO users VALUES (NULL, 'x@example.org', 'X')
+error 23502: instruction 10 (fail k3, k4): null value in column "id" of relation "users" violates not-null constraint
+> INSERT INTO users VALUES (2, 'x@example.org', NULL)
+error 23502: instruction 10 (fail k3, k4): null value in column "name" of relation "users" violates not-null constraint
+> INSERT INTO users (id, email) VALUES (2, 'x@example.org')
+error 23502: instruction 9 (fail k2, k3): null value in column "name" of relation "users" violates not-null constraint
+> INSERT INTO users VALUES ($1, $2, $3)
+error 23502: instruction 11 (fail k0, k1): null value in column "id" of relation "users" violates not-null constraint
+> EXPLAIN INSERT INTO users VALUES ($1, $2, $3)
+.program insert.users
+.param r0 int
+.param r1 text
+.param r2 text
+.reg r3 int
+.reg r4 text
+.reg r5 text
+.reg r6 bytes
+.reg r7 bytes
+.const k0 '23502'
+.const k1 'null value in column "id" of relation "users" violates not-null constraint'
+.const k2 'null value in column "name" of relation "users" violates not-null constraint'
+.cursor c0 users write
+
+        begin write                  ; 0
+        open c0                      ; 1
+        move r3, r0                  ; 2
+        move r4, r1                  ; 3
+        move r5, r2                  ; 4
+        jump_if_null r3, L11         ; 5
+        jump_if_null r5, L12         ; 6
+        make_key r6, r3..r3          ; 7
+        make_row r7, r4..r5          ; 8
+        insert c0, r6, r7            ; 9
+        halt                         ; 10
+L11:    fail k0, k1                  ; 11
+L12:    fail k0, k2                  ; 12
+> CREATE UNIQUE INDEX users_email ON users (email)
+created index users_email on users, 1 entry
+> INSERT INTO users VALUES (2, 'ada@example.org', 'Twin')
+error 23505: instruction 16 (insert c1, r5, r8): duplicate key value violates unique constraint "users_email": key ('ada@example.org') already exists
+> INSERT INTO users VALUES (2, NULL, 'Nobody'), (3, NULL, 'Nemo')
+0 rows, 4 changes
+> SELECT id, name FROM users WHERE email IS NULL
+columns: id int, name text
+(2, 'Nobody')
+(3, 'Nemo')
+2 rows, 0 changes
+> UPDATE users SET email = 'ada@example.org' WHERE id = 2
+error 23505: instruction 31 (insert c1, r15, r18): duplicate key value violates unique constraint "users_email": key ('ada@example.org') already exists
+> UPDATE users SET email = 'grace@example.org' WHERE id = 2
+0 rows, 3 changes
+> UPDATE users SET name = NULL WHERE id = 3
+error 23502: instruction 17 (fail k1, k2): null value in column "name" of relation "users" violates not-null constraint
+> SELECT * FROM users
+columns: id int, email text, name text
+(1, 'ada@example.org', 'Ada')
+(2, 'grace@example.org', 'Nobody')
+(3, NULL, 'Nemo')
+3 rows, 0 changes
+> CREATE TABLE cities (id int PRIMARY KEY, name text)
+created table cities (int) -> (text)
+> INSERT INTO cities VALUES (1, 'Pune'), (2, 'Lisbon'), (3, 'Pune')
+0 rows, 3 changes
+> CREATE UNIQUE INDEX cities_name ON cities (name)
+error 23505: could not create unique index "cities_name": key ('Pune') is duplicated
+> SELECT * FROM cities_name
+error 42P01: table "cities_name" does not exist
+LINE 1: SELECT * FROM cities_name
+                      ^
+> UPDATE cities SET id = id + 1
+error 23505: instruction 21 (insert c0, r12, r11): duplicate key value violates unique constraint "cities": key (2) already exists
+> UPDATE cities SET id = id + 10
+0 rows, 6 changes
+> SELECT * FROM cities
+columns: id int, name text
+(11, 'Pune')
+(12, 'Lisbon')
+(13, 'Pune')
+3 rows, 0 changes

@@ -4,12 +4,19 @@
 //! cases print: the result columns, the rows, and the counts, here with
 //! the instructions the run took. An error is printed with psql's caret
 //! under the place it is about, and the next statement runs anyway.
+//!
+//! Chapter 14: a run that sorted adds the pairs it sorted, and, if they
+//! did not fit in sort memory, the runs it spilled beside the file and
+//! their pages. `PLATODB_SORT_MEM=BYTES` sets that memory (4 MiB if
+//! unset); `PLATODB_PAGES=1` adds the page fetches each statement made
+//! from the buffer pool (a page fetched three times counts three);
+//! `PLATODB_REFERENCE=1` runs every intrinsic as its reference program
+//! in core instructions (spec 9.1).
 
 use crate::inspect::options;
 use crate::kv;
 use crate::vm::System;
 use platodb::{Database, script};
-use platodb_store::OsVfs;
 use std::io::Read;
 use std::path::Path;
 
@@ -26,9 +33,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
         [] => return Err("usage: platodb sql FILE [STATEMENTS]".into()),
     };
     let host = System::from_env()?;
-    let db =
-        Database::open_with(&OsVfs, Path::new(path), options(), Box::new(host))
-            .map_err(|e| format!("{path}: {e}"))?;
+    let db = Database::open_os(Path::new(path), options(), Box::new(host))
+        .map_err(|e| format!("{path}: {e}"))?;
+    if let Ok(v) = std::env::var("PLATODB_SORT_MEM") {
+        let n = v
+            .parse::<u64>()
+            .map_err(|_| format!("PLATODB_SORT_MEM: not a number: {v}"))?;
+        db.set_sort_memory(Some(n));
+    }
+    db.set_reference_intrinsics(
+        std::env::var("PLATODB_REFERENCE").is_ok_and(|v| v == "1"),
+    );
+    let pages = std::env::var("PLATODB_PAGES").is_ok_and(|v| v == "1");
     // Statements end at a `;` outside quotes; if the lexer cannot read
     // the text, it goes in whole, so the error is reported in place.
     let stmts: Vec<String> = match platodb_sql::split(&text) {
@@ -37,6 +53,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     let mut failed = 0;
     for st in &stmts {
+        let before = db.page_fetches();
         let mut out = script::Out::default();
         let r = script::sql(&db, st, &mut out);
         for l in &out.lines {
@@ -45,12 +62,32 @@ pub fn run(args: &[String]) -> Result<(), String> {
         match r {
             Ok(()) => {
                 if let Some(s) = out.stats {
-                    println!(
+                    let mut line = format!(
                         "{}, {}, {}",
                         kv::count(s.rows, "row"),
                         kv::count(s.changes, "change"),
                         kv::count(s.steps, "instruction")
                     );
+                    if pages {
+                        let n = db.page_fetches() - before;
+                        let w = if n == 1 { "fetch" } else { "fetches" };
+                        line.push_str(&format!(", {n} page {w}"));
+                    }
+                    if s.sorted > 0 {
+                        line.push_str(&format!(
+                            ", {} sorted",
+                            kv::count(s.sorted, "pair")
+                        ));
+                    }
+                    if s.sort_runs > 0 {
+                        line.push_str(&format!(
+                            " in {} ({} written, {} read)",
+                            kv::count(s.sort_runs, "run"),
+                            kv::count(s.sort_pages_written, "page"),
+                            kv::count(s.sort_pages_read, "page")
+                        ));
+                    }
+                    println!("{line}");
                 }
             }
             Err(e) => {

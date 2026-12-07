@@ -70,24 +70,24 @@ L9:     halt                         ; 9
 .program select.follows
 .reg r0 int
 .reg r1 int
-.reg r2 int
+.reg r2 bytes
 .reg r3 bytes
 .reg r4 bool
 .const k0 1
 .cursor c0 follows read
 .result followee int
 
-        load r2, k0                  ; 0
+        load r1, k0                  ; 0
         begin read                   ; 1
         open c0                      ; 2
-        first c0, L11                ; 3
-L4:     key r3, c0                   ; 4
-        key_column r1, r3, 0         ; 5
-        eq r4, r1, r2                ; 6
-        jump_if_not r4, L10          ; 7
+        make_key r2, r1..r1          ; 3
+        seek_ge c0, r2, L11          ; 4
+L5:     key r3, c0                   ; 5
+        starts_with r4, r3, r2       ; 6
+        jump_if_not r4, L11          ; 7
         key_column r0, r3, 1         ; 8
         emit r0..r0                  ; 9
-L10:    next c0, L4                  ; 10
+        next c0, L5                  ; 10
 L11:    halt                         ; 11
 > EXPLAIN SELECT name, length(city) FROM users WHERE joined > '2026-01-01' AND city IS NOT NULL
 .program select.users

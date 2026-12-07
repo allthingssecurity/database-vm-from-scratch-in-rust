@@ -1,0 +1,221 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text, city text, score float)
+created table users (int) -> (text, text, float)
+> INSERT INTO users VALUES (1, 'Ada', 'Pune', 9.5), (2, 'Grace', 'Lisbon', 7.0), (3, 'Alan', 'Pune', NULL), (4, 'Edsger', 'Austin', 8.25), (5, 'Barbara', NULL, 7.0), (6, 'Kay', 'Pune', 6.5)
+0 rows, 6 changes
+> EXPLAIN SELECT name FROM users ORDER BY name
+.program select.users
+.reg r0 text
+.reg r1 bytes
+.reg r2 bool
+.reg r3 text
+.reg r4 text
+.reg r5 bytes
+.reg r6 bytes
+.reg r7 bytes
+.cursor c0 users read
+.sorter c1
+.result name text
+
+        begin read                   ; 0
+        open c0                      ; 1
+        open c1                      ; 2
+        first c0, L13                ; 3
+L4:     value r1, c0                 ; 4
+        column r0, r1, 0             ; 5
+        is_distinct r2, r0, r4       ; 6
+        not r2, r2                   ; 7
+        move r3, r0                  ; 8
+        make_key r5, r2..r3          ; 9
+        make_row r6, r0..r0          ; 10
+        put c1, r5, r6               ; 11
+        next c0, L4                  ; 12
+L13:    first c1, L18                ; 13
+L14:    value r7, c1                 ; 14
+        column r0, r7, 0             ; 15
+        emit r0..r0                  ; 16
+        next c1, L14                 ; 17
+L18:    halt                         ; 18
+> SELECT name FROM users ORDER BY name
+columns: name text
+('Ada')
+('Alan')
+('Barbara')
+('Edsger')
+('Grace')
+('Kay')
+6 rows, 0 changes
+> SELECT name, score FROM users ORDER BY score DESC, name
+columns: name text, score float
+('Alan', NULL)
+('Ada', 9.5)
+('Edsger', 8.25)
+('Barbara', 7.0)
+('Grace', 7.0)
+('Kay', 6.5)
+6 rows, 0 changes
+> SELECT name, city FROM users ORDER BY city, id DESC
+columns: name text, city text
+('Edsger', 'Austin')
+('Grace', 'Lisbon')
+('Kay', 'Pune')
+('Alan', 'Pune')
+('Ada', 'Pune')
+('Barbara', NULL)
+6 rows, 0 changes
+> SELECT name, city FROM users ORDER BY city DESC NULLS LAST, 1
+columns: name text, city text
+('Ada', 'Pune')
+('Alan', 'Pune')
+('Kay', 'Pune')
+('Grace', 'Lisbon')
+('Edsger', 'Austin')
+('Barbara', NULL)
+6 rows, 0 changes
+> SELECT name AS who FROM users ORDER BY who LIMIT 2
+columns: who text
+('Ada')
+('Alan')
+2 rows, 0 changes
+> SELECT name FROM users ORDER BY id LIMIT 2 OFFSET 3
+columns: name text
+('Edsger')
+('Barbara')
+2 rows, 0 changes
+> SELECT name FROM users WHERE city = 'Pune' LIMIT 1
+columns: name text
+('Ada')
+1 row, 0 changes
+> SELECT name FROM users LIMIT 0
+columns: name text
+0 rows, 0 changes
+> SELECT name FROM users LIMIT $1
+columns: name text
+('Ada')
+('Grace')
+('Alan')
+('Edsger')
+('Barbara')
+('Kay')
+6 rows, 0 changes
+> SELECT name FROM users LIMIT -1
+columns: name text
+error 2201W: instruction 19 (fail k3, k4): LIMIT must not be negative
+> SELECT name FROM users ORDER BY 3
+error 42P10: ORDER BY position 3 is not in select list
+LINE 1: SELECT name FROM users ORDER BY 3
+                                        ^
+> EXPLAIN SELECT city, count(*) FROM users GROUP BY city
+.program select.users
+.reg r0 text
+.reg r1 int
+.reg r2 text
+.reg r3 int
+.reg r4 int
+.reg r5 bool
+.reg r6 int
+.reg r7 int
+.reg r8 bytes
+.reg r9 text
+.reg r10 bytes
+.reg r11 bytes
+.reg r12 bytes
+.reg r13 text
+.reg r14 bytes
+.reg r15 bytes
+.reg r16 bool
+.const k0 0
+.const k1 1
+.cursor c0 users read
+.sorter c1
+.result city text
+.result count int
+
+        begin read                   ; 0
+        open c0                      ; 1
+        open c1                      ; 2
+        load r3, k0                  ; 3
+        load r4, k1                  ; 4
+        first c0, L13                ; 5
+L6:     value r8, c0                 ; 6
+        column r2, r8, 1             ; 7
+        move r9, r2                  ; 8
+        make_key r10, r9..r9         ; 9
+        make_row r11, r9..r9         ; 10
+        put c1, r10, r11             ; 11
+        next c0, L6                  ; 12
+L13:    first c1, L31                ; 13
+L14:    key r14, c1                  ; 14
+        value r15, c1                ; 15
+        is_distinct r16, r14, r12    ; 16
+        jump_if_not r16, L25         ; 17
+        jump_if_null r12, L22        ; 18
+        move r0, r13                 ; 19
+        move r1, r6                  ; 20
+        emit r0..r1                  ; 21
+L22:    move r12, r14                ; 22
+        column r13, r15, 0           ; 23
+        move r6, r3                  ; 24
+L25:    add r6, r6, r4               ; 25
+        next c1, L14                 ; 26
+        jump_if_null r12, L31        ; 27
+        move r0, r13                 ; 28
+        move r1, r6                  ; 29
+        emit r0..r1                  ; 30
+L31:    halt                         ; 31
+> SELECT city, count(*), count(score), sum(score), avg(score), min(name), max(name) FROM users GROUP BY city
+columns: city text, count int, count int, sum float, avg float, min text, max text
+(NULL, 1, 1, 7.0, 7.0, 'Barbara', 'Barbara')
+('Austin', 1, 1, 8.25, 8.25, 'Edsger', 'Edsger')
+('Lisbon', 1, 1, 7.0, 7.0, 'Grace', 'Grace')
+('Pune', 3, 2, 16.0, 8.0, 'Ada', 'Kay')
+4 rows, 0 changes
+> SELECT city, count(*) AS n FROM users GROUP BY city HAVING count(*) > 1
+columns: city text, n int
+('Pune', 3)
+1 row, 0 changes
+> SELECT city, avg(score) FROM users GROUP BY city ORDER BY 2 DESC NULLS LAST
+columns: city text, avg float
+('Austin', 8.25)
+('Pune', 8.0)
+(NULL, 7.0)
+('Lisbon', 7.0)
+4 rows, 0 changes
+> SELECT count(*), sum(id), min(score), max(score) FROM users
+columns: count int, sum int, min float, max float
+(6, 21, 6.5, 9.5)
+1 row, 0 changes
+> SELECT count(*), sum(id), avg(id) FROM users WHERE id > 100
+columns: count int, sum int, avg float
+(0, NULL, NULL)
+1 row, 0 changes
+> SELECT length(city), count(*) FROM users GROUP BY length(city) ORDER BY 1
+columns: length int, count int
+(4, 3)
+(6, 2)
+(NULL, 1)
+3 rows, 0 changes
+> SELECT name, count(*) FROM users GROUP BY city
+error 42803: column "users.name" must appear in the GROUP BY clause or be used in an aggregate function
+LINE 1: SELECT name, count(*) FROM users GROUP BY city
+               ^
+> SELECT city FROM users WHERE count(*) > 1
+error 42803: aggregate functions are not allowed in WHERE
+LINE 1: SELECT city FROM users WHERE count(*) > 1
+                                     ^
+> SELECT sum(name) FROM users
+error 42883: function sum(text) does not exist
+LINE 1: SELECT sum(name) FROM users
+               ^
+> SELECT max(count(*)) FROM users
+error 42803: aggregate function calls cannot be nested
+LINE 1: SELECT max(count(*)) FROM users
+                   ^
+> SELECT sum(id) FROM users GROUP BY id % 2 ORDER BY 1
+columns: sum int
+(9)
+(12)
+2 rows, 0 changes
+> SELECT 9223372036854775807 + 0 AS big, sum(id) FROM users
+columns: big int, sum int
+(9223372036854775807, 21)
+1 row, 0 changes

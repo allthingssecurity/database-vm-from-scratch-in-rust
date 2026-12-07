@@ -1,0 +1,44 @@
+== ties
+(0, 5)
+(0, 10)
+(1, 3)
+(1, 8)
+(2, 1)
+(2, 6)
+(3, 4)
+(3, 9)
+(4, 2)
+(4, 7)
+10 rows, 0 changes
+== spill
+(600, 180300)
+1 row, 0 changes, 600 pairs sorted in 7 runs
+== descending
+(0, 20)
+(20)
+(1, 20)
+(20)
+(1, 10)
+(10)
+6 rows, 0 changes
+== text
+('PunePu', true, true, false)
+(42, ts:1796207400000000, -5.0)
+error 22P02: instruction 17 (cast r6, r0): invalid input syntax for type int: "4 2"
+== fails
+error 23514: instruction 1 (fail k1, k2): new row for relation "t" violates check constraint "positive"
+== fail_code
+rejected 42P13: instruction 0 (fail k0, k1): fail raises one of 23502, 23505, 23514, 21000, 2201W, 2201X, P0001, not '42000'
+== sorter_seek
+rejected 42809: instruction 3 (seek_ge c0, r0, L4): c0 is a sorter, and seek_ge is not a sorter's
+== put_after_read
+error 55000: instruction 5 (put c0, r0, r0): a sorter takes no pairs once it has been read
+== index_setup
+0 rows, 7 changes
+== index_walk
+(30)
+(20)
+(10)
+3 rows, 0 changes
+== index_sorter
+rejected 42809: instruction 4 (index_seek c1, c0, L5): c1 is a sorter, and index_seek is not a sorter's

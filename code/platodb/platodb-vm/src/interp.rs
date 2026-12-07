@@ -23,12 +23,17 @@
 //! registers, transaction, and each cursor's position without its tree)
 //! waits in a `Run` until the caller asks for the next row: SQLite's
 //! `sqlite3_step`. `run` is that loop, to the end.
+//!
+//! Chapter 14: a cursor may be a sorter (`sort.rs`), which lives in the
+//! run, not in a tree; the first intrinsic, `index_seek`; and `fail`,
+//! which raises a constraint's error.
 
 use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
 use crate::host::{Host, splitmix64};
 use crate::op::{Instr, Op};
 use crate::program::{Mode, Program, Type};
+use crate::sort::Sorter;
 use crate::verify::Verified;
 use platodb_format::key::MAX_KEY_LEN;
 use platodb_format::value::canonical_float;
@@ -55,6 +60,12 @@ pub struct Stats {
     /// Of those, the checks of the fuel: one per instruction, when the
     /// verifier found no bound within the budget.
     pub fuel_checks: u64,
+    /// Chapter 14: pairs put into sorters, the sorted runs they spilled
+    /// to scratch files, and the pages of those files written and read.
+    pub sorted: u64,
+    pub sort_runs: u64,
+    pub sort_pages_written: u64,
+    pub sort_pages_read: u64,
 }
 
 /// An error a program can see: a SQLSTATE where one fits, the message,
@@ -109,6 +120,8 @@ enum Cur<'t> {
     /// does not have yet: no keys at all.
     Empty,
     Open(Cursor<'t>),
+    /// A sorter: its pairs are in `Machine::sorters` (chapter 14).
+    Sort,
 }
 
 /// A cursor while the run waits between two rows: `Cur` without the
@@ -117,6 +130,7 @@ enum Slot {
     Closed,
     Empty,
     Parked(Parked),
+    Sort,
 }
 
 /// Where a cursor's keyspace is, as the catalog said when the
@@ -146,6 +160,8 @@ pub struct Run {
     roots: Vec<Root>,
     /// Each cursor's state between two calls; empty while none is open.
     parked: Vec<Slot>,
+    /// Per cursor, the sorter it is, while open.
+    sorters: Vec<Option<Sorter>>,
     stats: Stats,
     now: Option<i64>,
     rng: Option<u64>,
@@ -167,6 +183,7 @@ struct Machine<'p, 'h> {
     /// Per cursor: its keyspace's tree, looked up at `begin`.
     roots: Vec<Root>,
     parked: Vec<Slot>,
+    sorters: Vec<Option<Sorter>>,
     stats: Stats,
     trace: bool,
     host: &'h mut dyn Host,
@@ -266,6 +283,7 @@ impl Run {
             txn: None,
             roots: vec![Root::Missing; p.cursors.len()],
             parked: Vec::new(),
+            sorters: (0..p.cursors.len()).map(|_| None).collect(),
             stats: Stats::default(),
             now: None,
             rng: None,
@@ -301,6 +319,7 @@ impl Run {
         if !matches!(result, Ok(Some(_))) {
             self.ended = true;
             self.parked.clear();
+            self.sorters.clear();
         }
         result
     }
@@ -312,6 +331,7 @@ impl Run {
         let open = !self.ended && self.txn.is_some();
         self.ended = true;
         self.parked.clear();
+        self.sorters.clear();
         if open && pager.txn() != Txn::None {
             pager.rollback().map_err(|e| VmError {
                 code: e.sqlstate(),
@@ -348,6 +368,7 @@ impl Run {
             txn: None,
             roots: Vec::new(),
             parked: Vec::new(),
+            sorters: Vec::new(),
             stats: Stats::default(),
             now: None,
             rng: None,
@@ -377,6 +398,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             txn: r.txn,
             roots: r.roots,
             parked: r.parked,
+            sorters: r.sorters,
             stats: r.stats,
             trace,
             host,
@@ -396,6 +418,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             txn: self.txn,
             roots: self.roots,
             parked: self.parked,
+            sorters: self.sorters,
             stats: self.stats,
             now: self.now,
             rng: self.rng,
@@ -463,6 +486,11 @@ impl<'p, 'h> Machine<'p, 'h> {
                 r?
             };
             let at = Some(self.pc - 1);
+            // A sorter lives no longer than its transaction, like every
+            // cursor (spec 2.3.1).
+            if !matches!(stop, Stop::Row(..)) {
+                self.retire_sorters();
+            }
             let done = match stop {
                 Stop::Row(a, n) => {
                     return Ok(Some(self.regs[a..a + n].to_vec()));
@@ -494,6 +522,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             .map(|(i, s)| match (s, trees[i].as_ref()) {
                 (Slot::Parked(pk), Some(t)) => Cur::Open(Cursor::resume(t, pk)),
                 (Slot::Empty, _) => Cur::Empty,
+                (Slot::Sort, _) => Cur::Sort,
                 _ => Cur::Closed,
             })
             .collect()
@@ -502,7 +531,7 @@ impl<'p, 'h> Machine<'p, 'h> {
     fn begin(&mut self, pager: &Pager, mode: Mode) -> Result<(), StoreError> {
         let uses_kv = self.p.cursors.iter().any(|c| c.keyspace == KV);
         match mode {
-            Mode::Read => pager.begin()?,
+            Mode::Read | Mode::Sort => pager.begin()?,
             Mode::Write => {
                 pager.begin_write()?;
                 // Chapter 5's tree is made by the first write transaction
@@ -517,6 +546,9 @@ impl<'p, 'h> Machine<'p, 'h> {
         // another connection made or dropped before it began is seen,
         // one made after it is not (spec 5.1).
         for (i, c) in self.p.cursors.iter().enumerate() {
+            if c.mode == Mode::Sort {
+                continue;
+            }
             self.roots[i] = match catalog::lookup(pager, &c.keyspace)? {
                 None => Root::Missing,
                 Some(ks) if ks.root == 0 => Root::Empty,
@@ -580,6 +612,11 @@ impl<'p, 'h> Machine<'p, 'h> {
         let [a, b, c] = ins.a.map(|x| x as usize);
         // The tree of the cursor operand, for the cursor instructions.
         let tree = |n: usize| trees.get(n).and_then(Option::as_ref);
+        if let Some(c) = sorter_misuse(self.p, &ins)
+            && self.rule()
+        {
+            return Err(not_for_sorter(&ins, c));
+        }
         match ins.op {
             Op::Nop => {}
             Op::Halt => return Ok(Some(Stop::Halt)),
@@ -666,6 +703,15 @@ impl<'p, 'h> Machine<'p, 'h> {
                 // The type of stored data: no verifier can know it.
                 self.set_data(a, v)?;
             }
+            Op::Open if self.p.cursors[a].mode == Mode::Sort => {
+                if self.rule() && self.txn.is_none() {
+                    return Err(no_txn());
+                }
+                self.retire(a);
+                let budget = self.host.sort_memory();
+                self.sorters[a] = Some(Sorter::new(budget));
+                cur[a] = Cur::Sort;
+            }
             Op::Open => {
                 if self.rule() {
                     let Some(txn) = self.txn else {
@@ -697,7 +743,105 @@ impl<'p, 'h> Machine<'p, 'h> {
                     (_, None) => Cur::Empty,
                 };
             }
-            Op::Close => cur[a] = Cur::Closed,
+            Op::Close => {
+                self.retire(a);
+                cur[a] = Cur::Closed;
+            }
+            Op::First if matches!(cur[a], Cur::Sort) => {
+                let s = self.sorters[a].as_mut().expect("an open sorter");
+                if !s.first(self.host)? {
+                    self.pc = b;
+                }
+            }
+            Op::Next if matches!(cur[a], Cur::Sort) => {
+                let s = self.sorters[a].as_mut().expect("an open sorter");
+                if self.checked && s.current().is_none() {
+                    return Err(not_on_key(a));
+                }
+                if s.next()? {
+                    self.pc = b;
+                }
+            }
+            Op::Key | Op::Value if matches!(cur[b], Cur::Sort) => {
+                let s = self.sorters[b].as_ref().expect("an open sorter");
+                let Some((k, v)) = s.current() else {
+                    return Err(not_on_key(b));
+                };
+                let x = if ins.op == Op::Key { k } else { v };
+                self.set(a, Value::Bytes(x.to_vec()))?;
+            }
+            Op::Put if matches!(cur[a], Cur::Sort) => {
+                self.bytes(b, "a key")?;
+                self.bytes(c, "a row")?;
+                let (k, v) = (self.get_bytes(b).to_vec(), self.get_bytes(c));
+                let v = v.to_vec();
+                let s = self.sorters[a].as_mut().expect("an open sorter");
+                s.put(&k, &v, self.host)?;
+            }
+            // Spec 9.2 (chapter 14): the first intrinsic. Its reference
+            // program is `value`, `column`, `jump_if_null`, `seek_eq`
+            // (`intrinsic.rs`); this is the same in one dispatch.
+            Op::IndexSeek => {
+                let v = self.cursor(on_key(cur, b))?.value_if_present()?;
+                let k = match v {
+                    None => Value::Null,
+                    Some(row) => column(Op::Column, &Value::Bytes(row), 0)?,
+                };
+                let k = match k {
+                    Value::Null => {
+                        self.pc = c;
+                        return Ok(None);
+                    }
+                    Value::Bytes(k) => k,
+                    v => {
+                        return Err(fault(
+                            "42804",
+                            format!(
+                                "index_seek reads a key, the index holds {}",
+                                v.type_name()
+                            ),
+                        ));
+                    }
+                };
+                let on = match (self.cursor(open(cur, a))?, tree(a)) {
+                    (Cur::Open(cs), Some(t)) => {
+                        cs.seek(&k, Seek::Ge)?;
+                        let on = cs.valid() && cs.key() == k.as_slice();
+                        if !on {
+                            *cs = Cursor::new(t);
+                        }
+                        on
+                    }
+                    _ => false,
+                };
+                if !on {
+                    self.pc = c;
+                }
+            }
+            Op::Fail => {
+                let (Value::Text(code), Value::Text(msg)) =
+                    (&self.p.consts[a], &self.p.consts[b])
+                else {
+                    return Err(fault(
+                        "42804",
+                        "fail takes two text constants",
+                    ));
+                };
+                let code = fail_code(code).ok_or_else(|| {
+                    fault("42P13", format!("fail cannot raise '{code}'"))
+                })?;
+                return Err(fault(code, msg.clone()));
+            }
+            Op::StartsWith | Op::Concat | Op::Like => {
+                let (x, y) = (&self.regs[b], &self.regs[c]);
+                let v = match ins.op {
+                    Op::StartsWith => eval::starts_with(x, y)?,
+                    Op::Concat => eval::concat(x, y)?,
+                    _ => eval::like(x, y)?,
+                };
+                self.set(a, v)?;
+            }
+            Op::DescKey => self.set(a, eval::desc_key(&self.regs[b])?)?,
             Op::First | Op::Last => {
                 let on = match self.cursor(open(cur, a))? {
                     Cur::Open(cs) if ins.op == Op::First => {
@@ -840,6 +984,23 @@ impl<'p, 'h> Machine<'p, 'h> {
         Ok(())
     }
 
+    /// Closes sorter `c`, if it is one, adding what it did to the stats;
+    /// its scratch files go with it.
+    fn retire(&mut self, c: usize) {
+        if let Some(s) = self.sorters.get_mut(c).and_then(Option::take) {
+            self.stats.sorted += s.stats.pairs;
+            self.stats.sort_runs += s.stats.runs;
+            self.stats.sort_pages_written += s.stats.pages_written;
+            self.stats.sort_pages_read += s.stats.pages_read;
+        }
+    }
+
+    fn retire_sorters(&mut self) {
+        for c in 0..self.sorters.len() {
+            self.retire(c);
+        }
+    }
+
     /// One check of a rule the verifier proves (spec 10): made, and
     /// counted, only when the program was not verified.
     fn rule(&mut self) -> bool {
@@ -935,6 +1096,7 @@ fn park(c: Cur<'_>) -> Slot {
     match c {
         Cur::Closed => Slot::Closed,
         Cur::Empty => Slot::Empty,
+        Cur::Sort => Slot::Sort,
         Cur::Open(cs) => Slot::Parked(cs.park()),
     }
 }
@@ -951,6 +1113,56 @@ pub(crate) fn system_catalog() -> Fault {
         "42501",
         "permission denied: \"catalog\" is a system catalog",
     )
+}
+
+/// The SQLSTATEs `fail` may raise (spec 8.2.12): the constraint
+/// errors of the SQL front end, LIMIT's and OFFSET's, and the class of
+/// a user's own.
+pub const FAIL_CODES: &[&str] = &[
+    "23502", "23505", "23514", "21000", "2201W", "2201X", "P0001",
+];
+
+pub(crate) fn fail_code(code: &str) -> Option<&'static str> {
+    FAIL_CODES.iter().find(|c| **c == code).copied()
+}
+
+/// The sorter an instruction uses in a way a sorter does not allow
+/// (spec 2.3.1): a sorter is filled with `put` and read with `first`,
+/// `next`, `key` and `value`, and nothing else.
+pub(crate) fn sorter_misuse(p: &Program, ins: &Instr) -> Option<usize> {
+    let sorter = |c: u32| {
+        p.cursors
+            .get(c as usize)
+            .is_some_and(|d| d.mode == Mode::Sort)
+    };
+    let [a, b, _] = ins.a;
+    match ins.op {
+        Op::Last
+        | Op::Prev
+        | Op::SeekGe
+        | Op::SeekLe
+        | Op::SeekEq
+        | Op::Insert
+        | Op::Delete
+            if sorter(a) =>
+        {
+            Some(a as usize)
+        }
+        Op::IndexSeek if sorter(a) => Some(a as usize),
+        Op::IndexSeek if sorter(b) => Some(b as usize),
+        _ => None,
+    }
+}
+
+pub(crate) fn not_for_sorter(ins: &Instr, c: usize) -> Fault {
+    fault(
+        "42809",
+        format!("c{c} is a sorter, and {} is not a sorter's", ins.op.name()),
+    )
+}
+
+fn not_on_key(c: usize) -> Fault {
+    fault("24000", format!("cursor c{c} is not positioned on a key"))
 }
 
 fn no_txn() -> Fault {

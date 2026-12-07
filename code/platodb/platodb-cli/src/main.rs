@@ -10,7 +10,10 @@
 //! `programs`) and fuel (PLATODB_FUEL); chapter 12 adds keyspaces
 //! (`keyspace`, `keyspaces`, `catalog`), the key-value front end (`kv OP
 //! FILE KEYSPACE ...`) and `explain`; chapter 13 adds `sql`, statements
-//! of the SQL front end. Later chapters add `serve`.
+//! of the SQL front end; chapter 14 makes `check` check every index
+//! against its table, and gives `sql` sort memory (PLATODB_SORT_MEM),
+//! page counts (PLATODB_PAGES) and reference intrinsics
+//! (PLATODB_REFERENCE). Later chapters add `serve`.
 #![forbid(unsafe_code)]
 
 mod crash;
@@ -22,6 +25,7 @@ mod kv;
 mod pool;
 mod session;
 mod sql;
+mod sqlcrash;
 mod tree;
 mod vm;
 mod wal;
@@ -49,7 +53,9 @@ usage: platodb [--version | --help]
        platodb kv batch FILE OP KEYSPACE VALUE... [; OP ...]
        platodb explain FILE get|put|del|scan|batch KEYSPACE ...
                                        the program a request compiles to
-       platodb sql FILE [STATEMENTS]   SQL statements, or read from stdin
+       platodb sql FILE [STATEMENTS]   SQL statements, or read from stdin;
+                                PLATODB_SORT_MEM=BYTES, PLATODB_PAGES=1,
+                                PLATODB_REFERENCE=1
        platodb session FILE [busy=MS]  transactions, one command a line
        platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
        platodb disasm PROGRAM.pbc      a program as assembly
@@ -84,6 +90,8 @@ usage: platodb [--version | --help]
                                        commit until killed
        platodb debug crash FILE [kills=N seed=S max_ms=M verbose=yes]
                                        kill the writer N times, check
+       platodb debug sqlcrash FILE [kills=N seed=S max_ms=M]
+                                       the same with SQL and two indexes
        platodb debug verify FILE [seed=S min=N max=M]
                                        the writer's file against its model
        platodb debug hermitage DIR [sqlite=PATH only=TEST]

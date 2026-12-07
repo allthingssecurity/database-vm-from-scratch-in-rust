@@ -1,0 +1,212 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text NOT NULL, city text, joined timestamp)
+created table users (int) -> (text, text, timestamp)
+> INSERT INTO users VALUES (1, 'Ada', 'Pune', '2026-01-05 10:00:00'), (2, 'Grace', 'Lisbon', '2026-02-11 08:30:00'), (3, 'Alan', 'Pune', '2026-03-02 19:45:00'), (4, 'Edsger', 'Austin', NULL), (5, 'Barbara', NULL, '2026-03-20 07:00:00')
+0 rows, 5 changes
+> CREATE INDEX users_city ON users (city)
+created index users_city on users, 5 entries
+> EXPLAIN CREATE INDEX users_joined ON users (joined DESC)
+; CREATE INDEX is a host operation, not a program:
+; create keyspace users_joined (timestamp, int) -> (bytes)
+; one entry per row of users, in the same transaction
+; definition: CREATE INDEX users_joined ON users (joined DESC)
+> EXPLAIN SELECT name FROM users WHERE city = 'Pune'
+.program select.users
+.reg r0 text
+.reg r1 text
+.reg r2 bytes
+.reg r3 bytes
+.reg r4 bool
+.reg r5 bytes
+.const k0 'Pune'
+.cursor c0 users read
+.cursor c1 users_city read
+.result name text
+
+        load r1, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        make_key r2, r1..r1          ; 4
+        seek_ge c1, r2, L14          ; 5
+L6:     key r3, c1                   ; 6
+        starts_with r4, r3, r2       ; 7
+        jump_if_not r4, L14          ; 8
+        index_seek c0, c1, L13       ; 9
+        value r5, c0                 ; 10
+        column r0, r5, 0             ; 11
+        emit r0..r0                  ; 12
+L13:    next c1, L6                  ; 13
+L14:    halt                         ; 14
+> SELECT name FROM users WHERE city = 'Pune'
+columns: name text
+('Ada')
+('Alan')
+2 rows, 0 changes
+> SELECT name FROM users WHERE city = 'Paris'
+columns: name text
+0 rows, 0 changes
+> SELECT name FROM users WHERE city = NULL
+columns: name text
+0 rows, 0 changes
+> SELECT id FROM users WHERE city = 'Pune' AND name = 'Alan'
+columns: id int
+(3)
+1 row, 0 changes
+> CREATE INDEX users_city_name ON users (city, name)
+created index users_city_name on users, 5 entries
+> EXPLAIN SELECT name FROM users WHERE city = 'Pune'
+.program select.users
+.reg r0 text
+.reg r1 text
+.reg r2 bytes
+.reg r3 bytes
+.reg r4 bool
+.const k0 'Pune'
+.cursor c0 users read
+.cursor c1 users_city_name read
+.result name text
+
+        load r1, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        make_key r2, r1..r1          ; 4
+        seek_ge c1, r2, L12          ; 5
+L6:     key r3, c1                   ; 6
+        starts_with r4, r3, r2       ; 7
+        jump_if_not r4, L12          ; 8
+        key_column r0, r3, 1         ; 9
+        emit r0..r0                  ; 10
+        next c1, L6                  ; 11
+L12:    halt                         ; 12
+> SELECT name FROM users WHERE city = 'Pune'
+columns: name text
+('Ada')
+('Alan')
+2 rows, 0 changes
+> EXPLAIN INSERT INTO users VALUES (6, 'Kay', 'Pune', NULL)
+.program insert.users
+.reg r0 int
+.reg r1 text
+.reg r2 text
+.reg r3 timestamp
+.reg r4 bytes
+.reg r5 bytes
+.reg r6 bytes
+.reg r7 text
+.reg r8 int
+.reg r9 bytes
+.reg r10 bytes
+.reg r11 text
+.reg r12 text
+.reg r13 int
+.reg r14 bytes
+.const k0 6
+.const k1 'Kay'
+.const k2 'Pune'
+.const k3 NULL
+.cursor c0 users write
+.cursor c1 users_city write
+.cursor c2 users_city_name write
+
+        begin write                  ; 0
+        open c0                      ; 1
+        open c1                      ; 2
+        open c2                      ; 3
+        load r0, k0                  ; 4
+        load r1, k1                  ; 5
+        load r2, k2                  ; 6
+        load r3, k3                  ; 7
+        make_key r4, r0..r0          ; 8
+        make_row r5, r1..r3          ; 9
+        insert c0, r4, r5            ; 10
+        move r7, r2                  ; 11
+        move r8, r0                  ; 12
+        make_key r6, r7..r8          ; 13
+        make_row r9, r4..r4          ; 14
+        insert c1, r6, r9            ; 15
+        move r11, r2                 ; 16
+        move r12, r1                 ; 17
+        move r13, r0                 ; 18
+        make_key r10, r11..r13       ; 19
+        make_row r14, r4..r4         ; 20
+        insert c2, r10, r14          ; 21
+        halt                         ; 22
+> INSERT INTO users VALUES (6, 'Kay', 'Pune', NULL)
+0 rows, 3 changes
+> SELECT id, name FROM users WHERE city = 'Pune'
+columns: id int, name text
+(1, 'Ada')
+(3, 'Alan')
+(6, 'Kay')
+3 rows, 0 changes
+> CREATE INDEX users_joined ON users (joined DESC)
+created index users_joined on users, 6 entries
+> SELECT name FROM users WHERE joined = '2026-03-02 19:45:00'
+columns: name text
+('Alan')
+1 row, 0 changes
+> CREATE TABLE follows (follower int, followee int, since timestamp, PRIMARY KEY (follower, followee))
+created table follows (int, int) -> (timestamp)
+> INSERT INTO follows VALUES (1, 2, NULL), (1, 3, NULL), (2, 1, NULL), (3, 1, NULL)
+0 rows, 4 changes
+> EXPLAIN SELECT followee FROM follows WHERE follower = 1
+.program select.follows
+.reg r0 int
+.reg r1 int
+.reg r2 bytes
+.reg r3 bytes
+.reg r4 bool
+.const k0 1
+.cursor c0 follows read
+.result followee int
+
+        load r1, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        make_key r2, r1..r1          ; 3
+        seek_ge c0, r2, L11          ; 4
+L5:     key r3, c0                   ; 5
+        starts_with r4, r3, r2       ; 6
+        jump_if_not r4, L11          ; 7
+        key_column r0, r3, 1         ; 8
+        emit r0..r0                  ; 9
+        next c0, L5                  ; 10
+L11:    halt                         ; 11
+> SELECT followee FROM follows WHERE follower = 1
+columns: followee int
+(2)
+(3)
+2 rows, 0 changes
+> SELECT * FROM users_city
+error 42809: "users_city" is an index, not a table
+LINE 1: SELECT * FROM users_city
+                      ^
+> CREATE INDEX users_city ON users (name)
+error 42P07: relation "users_city" already exists
+LINE 1: CREATE INDEX users_city ON users (name)
+                     ^
+> CREATE INDEX users_x ON users (nmae)
+error 42703: column "nmae" does not exist
+LINE 1: CREATE INDEX users_x ON users (nmae)
+                                       ^
+> CREATE INDEX users_y ON nobody (name)
+error 42P01: table "nobody" does not exist
+LINE 1: CREATE INDEX users_y ON nobody (name)
+                                ^
+> DROP INDEX users_city_name
+dropped index users_city_name
+> DROP INDEX users
+error 42809: "users" is not an index
+LINE 1: DROP INDEX users
+                   ^
+> DROP TABLE users_city
+error 42809: "users_city" is not a table
+LINE 1: DROP TABLE users_city
+                   ^
+> DROP TABLE follows
+dropped table follows
+> SELECT * FROM follows
+error 42P01: table "follows" does not exist
+LINE 1: SELECT * FROM follows
+                      ^
