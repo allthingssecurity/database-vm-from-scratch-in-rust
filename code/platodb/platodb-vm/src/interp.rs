@@ -2,17 +2,22 @@
 //! cursors, and a loop that fetches the instruction the counter names,
 //! moves the counter on and does what the instruction says.
 //!
-//! Chapter 9 checks at run time what chapter 11's verifier will prove
-//! before a program runs: a register only takes values of its declared
-//! type, a cursor is open and on a key before it is read, writes happen
-//! only in a write transaction. A failed check stops the program with an
-//! error and rolls its transaction back; nothing panics.
+//! Chapter 9 checked at run time that a register only takes values of
+//! its declared type, a cursor is open and on a key before it is read,
+//! and writes happen only in a write transaction. Chapter 11's verifier
+//! proves those rules before a run, so `run` takes a `Verified` program
+//! and skips the checks; `run_unverified` keeps them, for experiments
+//! and for comparing the two. What only the data decides (the type of a
+//! column read from a row, overflow, a duplicate key) is checked in both.
+//! Every run has fuel (spec 11.10): a budget of instructions from the
+//! host, metered unless the verifier proved a smaller bound.
 
 use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
 use crate::host::{Host, splitmix64};
 use crate::op::{Instr, Op};
 use crate::program::{Mode, Program, Type};
+use crate::verify::Verified;
 use platodb_format::key::MAX_KEY_LEN;
 use platodb_format::value::canonical_float;
 use platodb_format::{Value, key, row};
@@ -31,6 +36,12 @@ pub struct Stats {
     pub rows: u64,
     /// Keys put, inserted or deleted.
     pub changes: u64,
+    /// Run-time checks made that could stop the program with an error:
+    /// types, cursors, transactions, fuel (chapter 11 counts them).
+    pub checks: u64,
+    /// Of those, the checks of the fuel: one per instruction, when the
+    /// verifier found no bound within the budget.
+    pub fuel_checks: u64,
 }
 
 /// An error a program can see: a SQLSTATE where one fits, the message,
@@ -85,6 +96,13 @@ enum Cur<'t> {
 
 struct Machine<'p, 'h> {
     p: &'p Program,
+    /// The program was not verified: check every rule as it runs.
+    checked: bool,
+    /// Instructions the run may still execute, or None when the verifier
+    /// proved that it cannot run out (spec 11.10).
+    fuel: Option<u64>,
+    /// The host's budget, for the message when the fuel runs out.
+    budget: u64,
     regs: Vec<Value>,
     pc: usize,
     txn: Option<Mode>,
@@ -97,11 +115,31 @@ struct Machine<'p, 'h> {
     rng: Option<u64>,
 }
 
-/// Runs `p` on the database behind `pager`. `args` fill the parameter
-/// registers; `host` answers `now` and `random`; `out` receives every
-/// emitted row. If the program fails, its open transaction is rolled
-/// back and nothing it wrote remains.
+/// Runs a verified program on the database behind `pager`. `args` fill
+/// the parameter registers; `host` answers `now` and `random` and sets
+/// the fuel; `out` receives every emitted row. If the program fails, its
+/// open transaction is rolled back and nothing it wrote remains.
 pub fn run(
+    v: &Verified<'_>,
+    pager: &mut Pager,
+    args: &[Value],
+    host: &mut dyn Host,
+    trace: bool,
+    out: &mut dyn FnMut(&[Value]),
+) -> Result<Stats, VmError> {
+    let budget = host.fuel();
+    // A proven bound within the budget: the fuel cannot run out.
+    let fuel = match v.bound() {
+        Some(b) if b <= budget => None,
+        _ => Some(budget),
+    };
+    let m = Machine::new(v.program(), false, budget, fuel, args, host, trace);
+    go(m, pager, out)
+}
+
+/// Runs a program that was not verified, with chapter 9's checks: a
+/// broken rule is an error of the run, at the instruction that broke it.
+pub fn run_unverified(
     p: &Program,
     pager: &mut Pager,
     args: &[Value],
@@ -109,7 +147,17 @@ pub fn run(
     trace: bool,
     out: &mut dyn FnMut(&[Value]),
 ) -> Result<Stats, VmError> {
-    let mut m = Machine::new(p, args, host, trace)?;
+    let budget = host.fuel();
+    let m = Machine::new(p, true, budget, Some(budget), args, host, trace);
+    go(m, pager, out)
+}
+
+fn go(
+    m: Result<Machine<'_, '_>, VmError>,
+    pager: &mut Pager,
+    out: &mut dyn FnMut(&[Value]),
+) -> Result<Stats, VmError> {
+    let mut m = m?;
     let result = m.drive(pager, out);
     if result.is_err() && pager.txn() != Txn::None {
         pager.rollback().map_err(|e| m.error(None, e.into()))?;
@@ -120,12 +168,18 @@ pub fn run(
 impl<'p, 'h> Machine<'p, 'h> {
     fn new(
         p: &'p Program,
+        checked: bool,
+        budget: u64,
+        fuel: Option<u64>,
         args: &[Value],
         host: &'h mut dyn Host,
         trace: bool,
     ) -> Result<Self, VmError> {
         let mut m = Machine {
             p,
+            checked,
+            fuel,
+            budget,
             regs: vec![Value::Null; p.regs.len()],
             pc: 0,
             txn: None,
@@ -145,8 +199,9 @@ impl<'p, 'h> Machine<'p, 'h> {
             );
             return Err(m.error(None, Fault { code: None, msg }));
         }
+        // Arguments come from outside: their types are checked always.
         for (r, v) in params.into_iter().zip(args) {
-            m.set(r, v.clone()).map_err(|f| m.error(None, f))?;
+            m.set_data(r, v.clone()).map_err(|f| m.error(None, f))?;
         }
         Ok(m)
     }
@@ -225,6 +280,22 @@ impl<'p, 'h> Machine<'p, 'h> {
                 return Ok(Stop::Halt);
             };
             let at = self.pc;
+            if let Some(fuel) = &mut self.fuel {
+                self.stats.checks += 1;
+                self.stats.fuel_checks += 1;
+                if *fuel == 0 {
+                    let msg = format!(
+                        "the run used up its fuel of {} instructions",
+                        self.budget
+                    );
+                    let f = Fault {
+                        code: Some("54000"),
+                        msg,
+                    };
+                    return Err(self.error(Some(at), f));
+                }
+                *fuel -= 1;
+            }
             self.pc += 1;
             self.stats.steps += 1;
             let r = self.step(ins, tree, cur, out);
@@ -266,6 +337,15 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             Op::JumpIfNull => {
                 if matches!(self.regs[a], Value::Null) {
+                    self.pc = b;
+                }
+            }
+            // spec 8.2.1: count down; jump while the counter was above 0.
+            Op::Loop => {
+                if let Value::Int(n) = self.regs[a]
+                    && n > 0
+                {
+                    self.set(a, Value::Int(n - 1))?;
                     self.pc = b;
                 }
             }
@@ -323,18 +403,22 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             Op::Column | Op::KeyColumn => {
                 let v = column(ins.op, &self.regs[b], c)?;
-                self.set(a, v)?;
+                // The type of stored data: no verifier can know it.
+                self.set_data(a, v)?;
             }
             Op::Open => {
-                let Some(txn) = self.txn else {
-                    return Err(no_txn());
-                };
-                if self.p.cursors[a].mode == Mode::Write && txn == Mode::Read {
-                    return Err(fault(
-                        "25006",
-                        "cannot open a write cursor in a read-only \
-                         transaction",
-                    ));
+                if self.rule() {
+                    let Some(txn) = self.txn else {
+                        return Err(no_txn());
+                    };
+                    let write = self.p.cursors[a].mode == Mode::Write;
+                    if write && txn == Mode::Read {
+                        return Err(fault(
+                            "25006",
+                            "cannot open a write cursor in a read-only \
+                             transaction",
+                        ));
+                    }
                 }
                 cur[a] = match tree {
                     Some(t) => Cur::Open(Cursor::new(t)),
@@ -343,7 +427,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             Op::Close => cur[a] = Cur::Closed,
             Op::First | Op::Last => {
-                let on = match open(cur, a)? {
+                let on = match self.cursor(open(cur, a))? {
                     Cur::Open(cs) if ins.op == Op::First => {
                         cs.first()?;
                         cs.valid()
@@ -359,8 +443,10 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
             }
             Op::SeekGe | Op::SeekLe | Op::SeekEq => {
-                let k = self.bytes(b, "a key")?;
-                let on = match (open(cur, a)?, tree) {
+                self.bytes(b, "a key")?;
+                let cs = self.cursor(open(cur, a))?;
+                let k = self.get_bytes(b);
+                let on = match (cs, tree) {
                     (Cur::Open(cs), Some(t)) => {
                         let how = match ins.op {
                             Op::SeekLe => Seek::Le,
@@ -382,7 +468,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
             }
             Op::Next | Op::Prev => {
-                let cs = on_key(cur, a)?;
+                let cs = self.cursor(on_key(cur, a))?;
                 if ins.op == Op::Next {
                     cs.next()?;
                 } else {
@@ -393,28 +479,29 @@ impl<'p, 'h> Machine<'p, 'h> {
                 }
             }
             Op::Key => {
-                let k = on_key(cur, b)?.key().to_vec();
+                let k = self.cursor(on_key(cur, b))?.key().to_vec();
                 self.set(a, Value::Bytes(k))?;
             }
+            // NULL if a write deleted the key the cursor is on (2.3).
             Op::Value => {
-                let v = on_key(cur, b)?.value()?;
-                self.set(a, Value::Bytes(v))?;
+                let v = self.cursor(on_key(cur, b))?.value_if_present()?;
+                self.set(a, v.map_or(Value::Null, Value::Bytes))?;
             }
             Op::Put | Op::Insert | Op::Delete => {
-                if self.p.cursors[a].mode != Mode::Write {
+                if self.rule() && self.p.cursors[a].mode != Mode::Write {
                     return Err(fault(
                         "25006",
                         format!("cannot write through read cursor c{a}"),
                     ));
                 }
-                open(cur, a)?;
+                self.cursor(open(cur, a))?;
                 // An open write cursor means a write transaction, and
                 // `begin write` made sure the tree exists.
                 let t = tree.expect("write transactions have a tree");
                 self.write(ins.op, t, b, c)?;
             }
             Op::Begin => {
-                if self.txn.is_some() {
+                if self.rule() && self.txn.is_some() {
                     return Err(fault(
                         "25001",
                         "there is already a transaction in progress",
@@ -424,7 +511,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 return Ok(Some(Stop::Begin(mode)));
             }
             Op::Commit | Op::Rollback => {
-                if self.txn.is_none() {
+                if self.rule() && self.txn.is_none() {
                     return Err(no_txn());
                 }
                 return Ok(Some(if ins.op == Op::Commit {
@@ -448,11 +535,15 @@ impl<'p, 'h> Machine<'p, 'h> {
         k: usize,
         v: usize,
     ) -> Result<(), Fault> {
-        let key = self.bytes(k, "a key")?;
+        self.bytes(k, "a key")?;
+        if op != Op::Delete {
+            self.bytes(v, "a row")?;
+        }
+        let key = self.get_bytes(k);
         let changed = match op {
             Op::Delete => t.delete(key)?,
             _ => {
-                let value = self.bytes(v, "a row")?;
+                let value = self.get_bytes(v);
                 if op == Op::Insert && t.get(key)?.is_some() {
                     return Err(fault(
                         "23505",
@@ -473,8 +564,39 @@ impl<'p, 'h> Machine<'p, 'h> {
         Ok(())
     }
 
-    /// Writes register `r`, if the value has the register's type.
+    /// One check of a rule the verifier proves (spec 10): made, and
+    /// counted, only when the program was not verified.
+    fn rule(&mut self) -> bool {
+        if self.checked {
+            self.stats.checks += 1;
+        }
+        self.checked
+    }
+
+    /// A cursor check: unverified, a broken rule is the program's error;
+    /// verified, it cannot happen, and if it does, platodb has a bug.
+    /// Safe Rust needs the match to reach the cursor either way.
+    fn cursor<T>(&mut self, r: Result<T, Fault>) -> Result<T, Fault> {
+        if self.rule() {
+            return r;
+        }
+        Ok(r.unwrap_or_else(|f| panic!("verifier bug: {}", f.msg)))
+    }
+
+    /// Writes register `r` with a value whose type the verifier proved.
     fn set(&mut self, r: usize, v: Value) -> Result<(), Fault> {
+        if self.checked {
+            return self.set_data(r, v);
+        }
+        debug_assert!(Type::of(&v).is_none_or(|t| t == self.p.regs[r].ty));
+        self.store(r, v);
+        Ok(())
+    }
+
+    /// Writes register `r`, if the value has the register's type: always
+    /// checked, for values the data decides (spec 2.2).
+    fn set_data(&mut self, r: usize, v: Value) -> Result<(), Fault> {
+        self.stats.checks += 1;
         let decl = self.p.regs[r].ty;
         match Type::of(&v) {
             Some(t) if t != decl => Err(fault(
@@ -482,28 +604,41 @@ impl<'p, 'h> Machine<'p, 'h> {
                 format!("r{r} is {}, the value is {}", decl.name(), t.name()),
             )),
             _ => {
-                // Spec 2.1.4: a register holds only the canonical NaN,
-                // whichever NaN the CPU made (x86-64 makes a negative
-                // one, arm64 a positive one). -0.0 stays -0.0.
-                self.regs[r] = match v {
-                    Value::Float(f) if f.is_nan() => {
-                        Value::Float(canonical_float(f))
-                    }
-                    v => v,
-                };
+                self.store(r, v);
                 Ok(())
             }
         }
     }
 
-    /// The bytes in register `r`, which must hold a key or a row.
-    fn bytes(&self, r: usize, what: &str) -> Result<&[u8], Fault> {
+    fn store(&mut self, r: usize, v: Value) {
+        // Spec 2.1.4: a register holds only the canonical NaN, whichever
+        // NaN the CPU made (x86-64 makes a negative one, arm64 a positive
+        // one). -0.0 stays -0.0.
+        self.regs[r] = match v {
+            Value::Float(f) if f.is_nan() => Value::Float(canonical_float(f)),
+            v => v,
+        };
+    }
+
+    /// The bytes in register `r`, which must hold a key or a row: never
+    /// NULL in a verified program (spec 10.4).
+    fn bytes(&mut self, r: usize, what: &str) -> Result<(), Fault> {
+        if !self.rule() {
+            return Ok(());
+        }
         match &self.regs[r] {
-            Value::Bytes(b) => Ok(b),
+            Value::Bytes(_) => Ok(()),
             v => Err(fault(
                 "42804",
                 format!("r{r} should hold {what}, it holds {v}"),
             )),
+        }
+    }
+
+    fn get_bytes(&self, r: usize) -> &[u8] {
+        match &self.regs[r] {
+            Value::Bytes(b) => b,
+            v => panic!("verifier bug: r{r} holds {v}, not bytes"),
         }
     }
 

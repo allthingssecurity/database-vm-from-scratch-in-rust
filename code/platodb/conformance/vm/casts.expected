@@ -15,4 +15,4 @@ error 22003: instruction 1 (cast r1, r0): integer out of range
 (ts:1796169600000000, 1796169600000000)
 1 row, 0 changes
 == no_such_cast
-error 42846: instruction 1 (cast r1, r0): cannot cast type bool to int
+rejected 42846: instruction 1 (cast r1, r0): cannot cast type bool to int

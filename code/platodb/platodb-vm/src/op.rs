@@ -31,6 +31,7 @@ pub enum Op {
     JumpIf,
     JumpIfNot,
     JumpIfNull,
+    Loop,
     Load,
     Move,
     Cast,
@@ -91,6 +92,8 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::JumpIf,     0x03, "jump_if",      &[Reg, Label]),
     (Op::JumpIfNot,  0x04, "jump_if_not",  &[Reg, Label]),
     (Op::JumpIfNull, 0x05, "jump_if_null", &[Reg, Label]),
+    // a counted loop (chapter 11): the one plain backward jump allowed
+    (Op::Loop,       0x06, "loop",         &[Reg, Label]),
     // registers and constants (8.2.2), casts (chapter 10)
     (Op::Load,       0x10, "load",         &[Reg, Const]),
     (Op::Move,       0x11, "move",         &[Reg, Reg]),

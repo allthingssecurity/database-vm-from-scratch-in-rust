@@ -6,6 +6,11 @@
 //! target, the NaN the CPU makes, and the platform's maths library.
 //! `--libm FILE` writes that library's results for 10,000 inputs, and
 //! `--libm-diff A B` counts the results two builds disagree on.
+//!
+//! `--verdicts OUT [--random N] FILE.pasm...` (chapter 11) damages the
+//! programs in the files 10,000 times and makes N random programs (10,000
+//! unless given), gives each to the verifier, runs it, and writes every
+//! verdict and run to OUT.
 #![forbid(unsafe_code)]
 
 use platodb_conformance::run_suite;
@@ -38,6 +43,7 @@ fn main() -> ExitCode {
         ["--libm-diff", a, b] => {
             libm_diff(Path::new(a), Path::new(b)).map(|()| true)
         }
+        ["--verdicts", out, ref files @ ..] => verdicts(out, files),
         _ => suite(&args),
     };
     match result {
@@ -94,6 +100,43 @@ fn suite(args: &[String]) -> Result<bool, String> {
             .map_err(|e| format!("{path}: {e}"))?;
     }
     Ok(r.passed())
+}
+
+fn verdicts(out: &str, files: &[&str]) -> Result<bool, String> {
+    let (random, files) = match files {
+        ["--random", n, rest @ ..] => (
+            n.parse::<usize>().map_err(|_| format!("--random {n}"))?,
+            rest,
+        ),
+        rest => (10_000, rest),
+    };
+    let mut originals = Vec::new();
+    for f in files {
+        let src =
+            std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+        for text in platodb_conformance::programs(&src) {
+            let p =
+                platodb_vm::assemble(&text).map_err(|e| format!("{f}: {e}"))?;
+            originals.push(p.encode());
+        }
+    }
+    if originals.is_empty() {
+        return Err("--verdicts OUT needs program files to damage".into());
+    }
+    let (d, r, t) =
+        platodb_conformance::verdicts::verdicts(&originals, 10_000, random)?;
+    println!("build {}", build());
+    print!("{}", platodb_conformance::verdicts::report("damaged", &d));
+    if random > 0 {
+        print!("{}", platodb_conformance::verdicts::report("random", &r));
+    }
+    println!(
+        "verdicts: {} lines, crc32c {:08x}",
+        t.lines().count(),
+        crc32c::checksum(t.as_bytes())
+    );
+    std::fs::write(out, &t).map_err(|e| format!("{out}: {e}"))?;
+    Ok(true)
 }
 
 /// The inputs of the libm comparison: 10,000 numbers in [-10, 10) from

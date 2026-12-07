@@ -7,21 +7,28 @@
 //!
 //! Chapter 10 has two kinds of files: vectors (`format/keys.txt`,
 //! `format/rows.txt`: values on the left, the bytes on the right) and VM
-//! programs (`vm/*.pasm`, with the output in `vm/*.expected`). Chapter 13
-//! adds `.sql` cases.
+//! programs (`vm/*.pasm`, with the output in `vm/*.expected`). Chapter 11
+//! verifies every program before it runs, and adds `verdicts`: the
+//! verifier on thousands of generated programs. Chapter 13 adds `.sql`
+//! cases.
 #![forbid(unsafe_code)]
+
+pub mod corpus;
+pub mod verdicts;
 
 use platodb_format::key::encode_dir;
 use platodb_format::literal::{parse_hex, parse_key_part, parse_value};
 use platodb_format::{Value, crc32c, row};
 use platodb_store::{MemVfs, Options, Pager, Vfs, wal_path};
-use platodb_vm::{Fixed, assemble, run};
+use platodb_vm::{Fixed, assemble, run, verify};
 use std::path::Path;
 
-/// The host every case sees (spec 14.2): 2026-12-02T00:00:00Z, seed 10.
+/// The host every case sees (spec 14.2): 2026-12-02T00:00:00Z, seed 10,
+/// and fuel for 100,000 instructions (chapter 11).
 pub const HOST: Fixed = Fixed {
     now: 1_796_169_600_000_000,
     seed: 10,
+    fuel: 100_000,
 };
 
 /// One file of the suite: how many cases it holds, and the first
@@ -259,13 +266,20 @@ fn run_programs(src: &str) -> Result<(String, String), String> {
             out.push_str(&format!("({})\n", s.join(", ")));
         };
         let mut host = HOST;
-        match run(&p, &mut pager, &[], &mut host, false, &mut emit) {
-            Ok(s) => out.push_str(&format!(
-                "{}, {}\n",
-                count(s.rows, "row"),
-                count(s.changes, "change")
-            )),
-            Err(err) => out.push_str(&format!("{err}\n")),
+        // Every program is verified before it runs (spec 10.1); one the
+        // verifier rejects prints why, and does not run.
+        match verify(&p) {
+            Err(rejected) => out.push_str(&format!("{rejected}\n")),
+            Ok(v) => {
+                match run(&v, &mut pager, &[], &mut host, false, &mut emit) {
+                    Ok(s) => out.push_str(&format!(
+                        "{}, {}\n",
+                        count(s.rows, "row"),
+                        count(s.changes, "change")
+                    )),
+                    Err(err) => out.push_str(&format!("{err}\n")),
+                }
+            }
         }
         pager.close().map_err(e)?;
     }

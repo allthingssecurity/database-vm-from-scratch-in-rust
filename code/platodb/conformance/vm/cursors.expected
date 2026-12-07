@@ -20,6 +20,6 @@
 (4)
 3 rows, 0 changes
 == after_failed_seek
-error 24000: instruction 5 (key r2, c0): cursor c0 is not positioned on a key
+rejected 24000: instruction 5 (key r2, c0): cursor c0 may not be positioned on a key
 == not_open
-error 24000: instruction 1 (key r0, c0): cursor c0 is not open
+rejected 24000: instruction 1 (key r0, c0): cursor c0 is not open

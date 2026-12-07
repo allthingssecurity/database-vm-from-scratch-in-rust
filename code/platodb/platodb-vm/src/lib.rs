@@ -3,7 +3,8 @@
 //! that round-trip, and the interpreter. Chapter 10: the instructions
 //! that compute values (`eval`), with their semantics written down in the
 //! spec, and the host interface for the clock and random numbers
-//! (`host`). Chapter 11 adds the verifier.
+//! (`host`). Chapter 11: the verifier (`verify`), which proves the
+//! rules a run would otherwise check, and fuel for every run.
 #![forbid(unsafe_code)]
 
 pub mod asm;
@@ -13,13 +14,16 @@ pub mod host;
 pub mod interp;
 pub mod op;
 pub mod program;
+pub mod stored;
+pub mod verify;
 
 pub use asm::{AsmError, assemble};
 pub use disasm::disassemble;
 pub use host::{Fixed, Host};
-pub use interp::{Stats, VmError, run};
+pub use interp::{Stats, VmError, run, run_unverified};
 pub use op::{Instr, Op};
 pub use program::{LoadError, Program};
+pub use verify::{Rejected, Verified, verify};
 
 /// A program from a file's bytes: a `.pbc` if they start with the
 /// program magic, otherwise platodb assembly text. Assembly never starts

@@ -5,20 +5,18 @@
 .reg r1 bytes
 .reg r2 bytes
 .reg r3 int             ; 1
-.reg r4 bool
-.reg r5 int             ; 5
+.reg r4 int             ; passes left after this one
 .cursor c0 kv write
         begin write
         open c0
         load r0, 1
         load r3, 1
-        load r5, 5
-loop:   make_key r1, r0..r0
+        load r4, 4
+again:  make_key r1, r0..r0
         make_row r2, r0..r0
         put c0, r1, r2
-        add r0, r0, r3          ; a counted loop: n = 1 .. 5
-        le r4, r0, r5
-        jump_if r4, loop
+        add r0, r0, r3
+        loop r4, again          ; a counted loop (chapter 11): n = 1 .. 5
         commit
 
 .program forward

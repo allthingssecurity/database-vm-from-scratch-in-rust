@@ -1,0 +1,38 @@
+== counted
+(2, 7)
+(1, 7)
+(0, 7)
+3 rows, 0 changes
+== back_jump
+rejected 42P13: instruction 1 (jump L0): a jump back to instruction 0 must be a cursor step (next, prev) or a counted loop (loop)
+== second_door
+rejected 42P13: instruction 4 (loop r0, L2): the loop from instruction 4 back to 2 can be entered at instruction 3, not only at 2
+== counter_written
+rejected 42P13: instruction 3 (loop r0, L2): r0 counts the loop back to instruction 2, but instruction 2 (add r0, r0, r1) writes it
+== counter_reset
+rejected 42P13: instruction 1 (loop r0, L0): r0 counts the loop back to instruction 0, but instruction 0 (load r0, k0) sets it inside the loop
+== counter_param
+rejected 42P13: instruction 0 (loop r0, L0): r0 counts a loop, so it cannot be a parameter
+== jump_if_int
+rejected 42804: instruction 0 (jump_if r0, L1): jump_if tests a bool, r0 is int
+== maybe_open
+rejected 24000: instruction 3 (first c0, L5): cursor c0 may not be open
+== maybe_read_only
+rejected 25006: instruction 4 (open c0): cannot open a write cursor in what may be a read-only transaction
+== next_unpositioned
+rejected 24000: instruction 2 (next c0, L3): cursor c0 is not positioned on a key
+== null_key
+rejected 42804: instruction 2 (seek_ge c0, r0, L3): r0 may be NULL here, and a key or a row cannot
+== null_checked
+('no key')
+1 row, 0 changes
+== deleted_key
+(1)
+(NULL)
+2 rows, 2 changes
+== halloween
+error 54000: instruction 10 (make_key r1, r0..r0): the run used up its fuel of 100000 instructions
+== what_remains
+0 rows, 0 changes
+== long_count
+error 54000: instruction 1 (loop r0, L1): the run used up its fuel of 100000 instructions

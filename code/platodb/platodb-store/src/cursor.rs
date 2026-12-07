@@ -72,6 +72,25 @@ impl<'t> Cursor<'t> {
         self.tree.read_value(&n, i, self.once)
     }
 
+    /// The value under the cursor's key, or None if a write since the
+    /// cursor got there deleted that key. The cursor stays where it was,
+    /// on the hole the key left, so `next` and `prev` still go on from
+    /// there (spec 2.3). `value` would move to the next key instead, or
+    /// find none and panic: chapter 10's VM did that (chapter 11).
+    pub fn value_if_present(&mut self) -> Result<Option<Vec<u8>>, StoreError> {
+        if self.valid() && self.generation != self.tree.pager.generation() {
+            let (stack, key) = (self.stack.clone(), self.key.clone());
+            let generation = self.generation;
+            self.seek(&key, Seek::Ge)?;
+            if !self.valid() || self.key != key {
+                (self.stack, self.key) = (stack, key);
+                self.generation = generation;
+                return Ok(None);
+            }
+        }
+        self.value().map(Some)
+    }
+
     fn page(&self, pgno: u32, leaf: bool) -> Result<PageRef<'t>, StoreError> {
         let pager = self.tree.pager;
         if self.once && leaf {

@@ -5,4 +5,4 @@
 (614480483733483466, -4900061146013839802, 2416021196092754493)
 1 row, 0 changes
 == clock_into_int
-error 42804: instruction 0 (now r0): r0 is int, the value is timestamp
+rejected 42804: instruction 0 (now r0): r0 is int, the value is timestamp
