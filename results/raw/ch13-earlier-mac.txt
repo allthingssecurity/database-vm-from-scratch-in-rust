@@ -1,0 +1,31 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 UTC. The earlier chapters' run.sh on the chapter 13 build, each with WORK set to a scratch folder and PLATODB_SYNC=off, wasmtime not on the PATH (their wasm parts skip). Every one exited with status 0; the last two lines of each follow. (Chapter 8 has no run.sh.)
+$ code/ch02-lab/run.sh   (exit 0)
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch03-format/run.sh   (exit 0)
+== the same new.db from the wasm32-wasip2 build
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch04-bufferpool/run.sh   (exit 0)
+== the same in WebAssembly (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch05-btree/run.sh   (exit 0)
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch06-wal/run.sh   (exit 0)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch07-txn/run.sh   (exit 0)
+ok
+1 = 1, 2 = 2
+$ code/ch09-bytecode/run.sh   (exit 0)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch10-semantics/run.sh   (exit 0)
+2 rows, 0 changes, 8 instructions
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch11-verifier/run.sh   (exit 0)
+  their 69 steps made 246 checks unverified, 144 verified (1 of the fuel)
+verdicts: 10493 lines, crc32c bae26a44
+$ code/ch12-catalog/run.sh   (exit 0)
+transcript: 1024 lines, crc32c d31a05be
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)

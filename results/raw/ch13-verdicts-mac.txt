@@ -1,0 +1,35 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 02:33 UTC. Chapter 11's verdicts rerun on the chapter 13 build: the loader now takes an optional results section (6), so a damaged program whose leftover bytes start with 6 may load; the counts and the CRC are those of chapter 12. Counts, no timings.
+$ platodb-conformance --verdicts verdicts.txt insert.pasm rotate.pasm scan.pasm   (in code/ch09-bytecode)
+build aarch64-macos
+damaged: 10000 programs, 192 load; the verifier rejects 43, verifies 149
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 30, 42846 1, 42883 4, 42P13 4
+  the rejected ones, run without the verifier:
+       18  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 149 of 149 the same, 105 with a static bound, all within it
+  their 849 steps made 2140 checks unverified, 608 verified (252 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9943, verifies 57
+  rejected, by code: 24000 709, 25001 34, 25006 13, 25P01 716, 42804 6413, 42846 127, 42883 1805, 42P13 126
+  verified ones run both ways: 57 of 57 the same, 56 with a static bound, all within it
+  their 69 steps made 246 checks unverified, 144 verified (1 of the fuel)
+verdicts: 10493 lines, crc32c bae26a44
+$ wasmtime run --dir . --dir OUT::out platodb-conformance.wasm --verdicts out/verdicts.txt insert.pasm rotate.pasm scan.pasm
+build wasm32-wasi
+damaged: 10000 programs, 192 load; the verifier rejects 43, verifies 149
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 30, 42846 1, 42883 4, 42P13 4
+  the rejected ones, run without the verifier:
+       18  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 149 of 149 the same, 105 with a static bound, all within it
+  their 849 steps made 2140 checks unverified, 608 verified (252 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9943, verifies 57
+  rejected, by code: 24000 709, 25001 34, 25006 13, 25P01 716, 42804 6413, 42846 127, 42883 1805, 42P13 126
+  verified ones run both ways: 57 of 57 the same, 56 with a static bound, all within it
+  their 69 steps made 246 checks unverified, 144 verified (1 of the fuel)
+verdicts: 10493 lines, crc32c bae26a44
+$ cmp verdicts-native.txt verdicts-wasm.txt
+(identical)

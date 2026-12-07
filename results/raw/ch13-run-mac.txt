@@ -1,0 +1,204 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 02:33 UTC. Builds niced (-j4). Counts, no timings.
+$ SQLITE3=sqlite3 code/ch13-sql/run.sh   (sqlite3 3.54.1, Homebrew)
+== native build
+-- a table, made with CREATE TABLE
+created social.db: 1 page of 4096 bytes
+created table users (int) -> (text, text, timestamp)
+('keyspace', 'users') => (2, 'int', 'text text timestamp', 'CREATE TABLE users (id int, name text, city text, joined timestamp, PRIMARY KEY (id))')
+1 key
+-- rows and queries
+0 rows, 5 changes, 38 instructions
+columns: name text
+('Ada')
+('Alan')
+('Barbara')
+3 rows, 0 changes, 36 instructions
+columns: id int, name text, city text, joined timestamp
+(3, 'Alan', 'Pune', ts:1772480700000000)
+1 row, 0 changes, 13 instructions
+columns: name text, late bool
+('Ada', false)
+('Alan', true)
+('Edsger', NULL)
+('Barbara', true)
+4 rows, 0 changes, 47 instructions
+-- the programs they compile to
+.program select.users
+.reg r0 text
+.reg r1 text
+.reg r2 text
+.reg r3 bytes
+.reg r4 bool
+.const k0 'Pune'
+.cursor c0 users read
+.result name text
+
+        load r2, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        first c0, L11                ; 3
+L4:     value r3, c0                 ; 4
+        column r1, r3, 1             ; 5
+        eq r4, r1, r2                ; 6
+        jump_if_not r4, L10          ; 7
+        column r0, r3, 0             ; 8
+        emit r0..r0                  ; 9
+L10:    next c0, L4                  ; 10
+L11:    halt                         ; 11
+
+        load r1, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        make_key r2, r1..r1          ; 3
+        seek_eq c0, r2, L8           ; 4
+        value r3, c0                 ; 5
+        column r0, r3, 0             ; 6
+        emit r0..r0                  ; 7
+L8:     halt                         ; 8
+-- errors
+error 42601: syntax error at or near "users"
+LINE 1: SELECT name FORM users
+                         ^
+platodb: 1 statement failed
+error 42703: column "nmae" does not exist
+LINE 1: SELECT nmae FROM users
+               ^
+platodb: 1 statement failed
+error 42883: operator does not exist: text = int
+LINE 1: SELECT name FROM users WHERE city = 1
+                                          ^
+platodb: 1 statement failed
+error 22007: invalid input syntax for type timestamp: "soon"
+LINE 1: INSERT INTO users VALUES (3, 'Kay', 'Pune', 'soon')
+                                                    ^
+platodb: 1 statement failed
+error 23505: instruction 15 (insert c0, r4, r5): duplicate key value violates unique constraint "users": key (3) already exists
+columns: name text
+0 rows, 0 changes, 6 instructions
+platodb: 1 statement failed
+social.db: ok, 6 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+-- the users app
+-- 1000 users, one prepared INSERT
+4 parameters, 10 instructions in the program
+-- a lookup by primary key
+columns: name text, city text
+('Ansu', 'Lisbon')
+1 row, 10 instructions
+columns: name text, city text
+0 rows, 6 instructions
+-- a scan with a WHERE clause
+columns: id int, name text
+(6, 'Zuan')
+(33, 'Orel')
+(61, 'Kazu')
+69 rows, 6522 instructions
+-- step stops at each row
+row 1: 'Ubub' after 6 instructions
+row 2: 'Rava' after 10 instructions
+row 3: 'Vape' after 14 instructions
+columns: name text
+1000 rows, 4004 instructions
+120 rows, 0 changes, 5245 instructions
+app.db: ok, 1001 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 99 lines
+and wrote the same users.sql
+== the conformance suite
+  sql/create.sql        16 statements pass
+  sql/errors.sql        27 statements pass
+  sql/explain.sql       11 statements pass
+  sql/insert.sql        25 statements pass
+  sql/select.sql        22 statements pass
+22 files, 294 cases: all pass
+transcript: 1024 lines, crc32c d31a05be
+== the same, wasm32-wasip2 build
+22 files, 294 cases: all pass
+transcript: 1024 lines, crc32c d31a05be
+suite: native and wasm identical, 1024 lines
+== the same 1,000 users in SQLite
+3.54.1 2026-10-16 14
+VM-steps: 3247
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     9     0                    0   Start at 9
+1     OpenRead       0     2     0     3              0   root=2 iDb=0; users
+2     Rewind         0     8     0                    0   
+3       Column         0     2     1                    0   r[1]= cursor 0 column 2
+4       Ne             2     7     1     BINARY-8       82  if r[1]!=r[2] goto 7
+5       Column         0     1     3                    0   r[3]= cursor 0 column 1
+6       ResultRow      3     1     0                    0   output=r[3]
+7     Next           0     3     0                    1   
+8     Halt           0     0     0                    0   
+9     Transaction    0     0     1     0              1   usesStmtJournal=0
+10    String8        0     2     0     Pune           0   r[2]='Pune'
+11    Goto           0     1     0                    0   
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     8     0                    0   Start at 8
+1     OpenRead       0     2     0     3              0   root=2 iDb=0; users
+2     Integer        42    1     0                    0   r[1]=42
+3     SeekRowid      0     7     1                    0   intkey=r[1]
+4     Column         0     1     2                    0   r[2]= cursor 0 column 1
+5     Column         0     2     3                    0   r[3]= cursor 0 column 2
+6     ResultRow      2     2     0                    0   output=r[2..3]
+7     Halt           0     0     0                    0   
+8     Transaction    0     0     1     0              1   usesStmtJournal=0
+9     Goto           0     1     0                    0   
+addr  opcode         p1    p2    p3    p4             p5  comment      
+----  -------------  ----  ----  ----  -------------  --  -------------
+0     Init           0     29    0                    0   Start at 29
+1     ReadCookie     0     3     2                    0   
+2     If             3     5     0                    0   
+3     SetCookie      0     2     4                    0   
+4     SetCookie      0     5     1                    0   
+5     CreateBtree    0     2     1                    0   r[2]=root iDb=0 flags=1
+6     OpenWrite      0     1     0     5              0   root=1 iDb=0
+7     NewRowid       0     1     0                    0   r[1]=rowid
+8     Blob           6     3     0                   0   r[3]= (len=6
+9     Insert         0     3     1                    8   intkey=r[1] data=r[3]
+10    Close          0     0     0                    0   
+11    Close          0     0     0                    0   
+12    Null           0     4     5                    0   r[4..5]=NULL
+13    Noop           2     0     4                    0   
+14    OpenWrite      1     1     0     5              0   root=1 iDb=0; sqlite_master
+15    SeekRowid      1     17    1                    0   intkey=r[1]
+16    Rowid          1     5     0                    0   r[5]= rowid of 1
+17    IsNull         5     26    0                    0   if r[5]==NULL goto 26
+18    String8        0     6     0     table          0   r[6]='table'
+19    String8        0     7     0     posts          0   r[7]='posts'
+20    String8        0     8     0     posts          0   r[8]='posts'
+21    Copy           2     9     0                    0   r[9]=r[2]
+22    String8        0     10    0     CREATE TABLE posts (id INTEGER PRIMARY KEY, author INT, body TEXT) 0   r[10]='CREATE TABLE posts (id INTEGER PRIMARY KEY, author INT, body TEXT)'
+23    MakeRecord     6     5     4     BBBDB          0   r[4]=mkrec(r[6..10])
+24    Delete         1     68    5                    0   
+25    Insert         1     4     5                    0   intkey=r[5] data=r[4]
+26    SetCookie      0     1     2                    0   
+27    ParseSchema    0     0     0     tbl_name='posts' AND type!='trigger' 0   
+28    Halt           0     0     0                    0   
+29    Transaction    0     1     1     0              1   usesStmtJournal=1
+30    Goto           0     1     0                    0   
+Ansu|Lisbon
+VM-steps: 10
+VM-steps: 7
+Parse error near line 14: near "users": syntax error
+  SELECT name FORM users;
+                   ^--- error here
+Parse error near line 15: near ";": syntax error
+  SELECT name FROM users WHERE;
+                error here ---^
+1000
+Parse error near line 17: no such column: nmae
+  SELECT nmae FROM users;
+         ^--- error here
+Parse error near line 18: no such table: user
+Parse error near line 19: no such column: users.name
+  SELECT users.name FROM users u;
+         ^--- error here
+0
+1
+Parse error near line 22: table users already exists
+  CREATE TABLE users (id INTEGER PRIMARY KEY);
+               ^--- error here
+Error near line 23: UNIQUE constraint failed: users.id
+Parse error near line 24: table users has 4 columns but 5 values were supplied
+(exit 0)
