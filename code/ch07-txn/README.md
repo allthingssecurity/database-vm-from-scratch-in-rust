@@ -7,7 +7,7 @@ database file past any data (`store::os`: OFD locks on Linux and macOS, `LockFil
 `platodb session FILE [busy=MS]` (one connection, one command per line) and `platodb debug hermitage DIR
 [sqlite=PATH]` (the Hermitage isolation tests, each as two or three processes).
 
-**Machine:** your own (Linux, macOS or Windows). Every output is a transcript or a count, the same on every run;
+**Machine:** your own (Linux or macOS; Windows comes later). Every output is a transcript or a count, the same on every run;
 the busy demo in `run.sh` depends on a 0.3 s head start. The book's outputs come from the author's Mac and the lab
 VM db2 (n2-standard-2, Local SSD, `WORK=/mnt/ssd/ch07`).
 
@@ -29,6 +29,20 @@ Windows (PowerShell):
 ```
 
 `WORK=/some/dir` puts the files somewhere other than `work/`.
+
+## The session in section 7.4
+
+With `platodb` built (`code/platodb/target/debug/platodb`, or `cargo install --locked --path platodb-cli` in
+`code/platodb`), in an empty folder:
+
+```
+$ platodb init t.db
+$ printf 'put 1 10\nbegin\nget 1\nstate\nput 1 11\nstate\nrollback\nget 1\n' | platodb session t.db
+```
+
+In PowerShell, pipe the lines from one string with `` `n `` between them:
+`"put 1 10`nbegin`nget 1`nstate`nput 1 11`nstate`nrollback`nget 1" | platodb session t.db`.
+The output is in `results/raw/ch07-session-mac.txt`.
 
 ## What you should see
 
