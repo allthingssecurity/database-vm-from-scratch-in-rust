@@ -1,0 +1,194 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 06:02 UTC. Builds niced (-j4). Counts, no timings.
+$ SQLITE3=sqlite3 code/ch15-planner/run.sh   (sqlite3 3.54.1, Homebrew)
+== native build
+-- 1,000 users, 2,000 posts, 2,998 follows
+1000 rows, 4004 instructions
+created table posts (int) -> (int, text, int)
+0 rows, 1000 changes, 17009 instructions
+0 rows, 1000 changes, 18010 instructions
+created table follows (int, int) -> (timestamp)
+0 rows, 999 changes, 15995 instructions
+0 rows, 1000 changes, 19007 instructions
+0 rows, 999 changes, 25991 instructions
+-- the posts of the people user 42 follows, no index on posts.author
+1 search follows AS f by its key (f.src = 42) (est 5 rows, cost 19)
+2 build a hash table (1 batch) from scan posts AS p (est 1000 rows)
+2 hash join posts AS p on p.author = f.dst (est 25 rows, cost 4049)
+40 rows, 0 changes, 20237 instructions, 6076 page fetches, 2000 pairs hashed
+run: 40 rows, 20237 instructions, 6050 page fetches, 2000 pairs hashed in 1 batch
+.program select.follows.posts
+.const k0 42
+.cursor c0 follows read
+.cursor c1 posts read
+.hash c2
+.result title text
+
+        load r3, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        open c2                      ; 4
+        first c1, L16                ; 5
+L6:     value r4, c1                 ; 6
+        column r1, r4, 0             ; 7
+        column r0, r4, 1             ; 8
+        jump_if_null r1, L15         ; 9
+        make_key r5, r1..r1          ; 10
+        move r6, r1                  ; 11
+        move r7, r0                  ; 12
+        make_row r8, r6..r7          ; 13
+        put c2, r5, r8               ; 14
+L15:    next c1, L6                  ; 15
+L16:    make_key r9, r3..r3          ; 16
+        seek_ge c0, r9, L31          ; 17
+L18:    key r10, c0                  ; 18
+        starts_with r11, r10, r9     ; 19
+        jump_if_not r11, L31         ; 20
+        key_column r2, r10, 1        ; 21
+        jump_if_null r2, L30         ; 22
+        make_key r12, r2..r2         ; 23
+        seek_eq c2, r12, L30         ; 24
+L25:    value r13, c2                ; 25
+        column r1, r13, 0            ; 26
+        column r0, r13, 1            ; 27
+        emit r0..r0                  ; 28
+        next c2, L25                 ; 29
+L30:    next c0, L18                 ; 30
+L31:    next_batch c2, L16           ; 31
+        halt                         ; 32
+-- the same, by nested loops only
+1 search follows AS f by its key (f.src = 42) (est 5 rows, cost 19; actual 3 rows)
+2 nested loop, each time scan posts AS p, filter p.author = f.dst (est 25 rows, cost 15019; actual 40 rows)
+run: 40 rows, 30108 instructions, 18122 page fetches
+-- with an index on posts.author
+created index posts_author on posts, 2000 entries
+1 search follows AS f by its key (f.src = 42) (est 5 rows, cost 19; actual 3 rows)
+2 nested loop, search posts AS p by index posts_author (p.author = f.dst) (est 25 rows, cost 214; actual 40 rows)
+run: 40 rows, 361 instructions, 349 page fetches
+1 search follows AS f by its key (f.src = 42) (est 5 rows, cost 19; actual 3 rows)
+2 build a hash table (1 batch) from scan posts AS p (est 1000 rows; actual 2000 rows)
+2 hash join posts AS p on p.author = f.dst (est 25 rows, cost 4049; actual 40 rows)
+run: 40 rows, 20237 instructions, 6050 page fetches, 2000 pairs hashed in 1 batch
+-- the followers of user 1 and their posts, before ANALYZE
+1 scan follows AS f, filter f.dst = 1 (est 5 rows, cost 3000; actual 999 rows)
+2 nested loop, search posts AS p by index posts_author (p.author = f.dst) (est 25 rows, cost 3195; actual 19980 rows)
+run: 19980 rows, 181830 instructions, 169895 page fetches
+analyzed follows (2998 rows), posts (2000 rows), users (1000 rows)
+columns: tbl text, col text, rows int, nulls int, distinct_values int, width int, common_values text, common_counts text, histogram text
+('follows', 'dst', 2998, 0, 998, 2, '1', '999', '2, 95, 195, 295, 396, 496, 595, 695, 795, 895, 998')
+1 row, 0 changes, 19 instructions
+-- after ANALYZE
+1 scan follows AS f, filter f.dst = 1 (est 999 rows, cost 8994; actual 999 rows)
+2 build a hash table (1 batch) from scan posts AS p (est 2000 rows; actual 2000 rows)
+2 hash join posts AS p on p.author = f.dst (est 2002 rows, cost 19995; actual 19980 rows)
+run: 19980 rows, 138895 instructions, 12093 page fetches, 2000 pairs hashed in 1 batch
+1 scan follows AS f, filter f.dst = 1 (est 999 rows, cost 8994; actual 999 rows)
+2 nested loop, search posts AS p by index posts_author (p.author = f.dst) (est 2002 rows, cost 27004; actual 19980 rows)
+run: 19980 rows, 181830 instructions, 169895 page fetches
+-- the same user 1, named through users
+1 seek users AS u by its key (u.id = 1) (est 1 row, cost 4; actual 1 row)
+2 nested loop, each time scan follows AS f, filter f.dst = u.id (est 3 rows, cost 8998; actual 999 rows)
+3 nested loop, search posts AS p by index posts_author (p.author = f.src) (est 6 rows, cost 9052; actual 1980 rows)
+run: 1980 rows, 35134 instructions, 26826 page fetches
+1 seek users AS u by its key (u.id = 1) (est 1 row, cost 4; actual 1 row)
+2 nested loop, each time scan follows AS f, filter f.dst = u.id (est 3 rows, cost 8998; actual 999 rows)
+3 build a hash table (1 batch) from scan posts AS p (est 2000 rows; actual 2000 rows)
+3 hash join posts AS p on p.author = f.src (est 6 rows, cost 17007; actual 1980 rows)
+run: 1980 rows, 48902 instructions, 12100 page fetches, 2000 pairs hashed in 1 batch
+1 seek users AS u by its key (u.id = 1) (est 1 row, cost 4; actual 1 row)
+2 nested loop, each time scan follows AS f, filter f.dst = 1 (est 999 rows, cost 8998; actual 999 rows)
+3 build a hash table (1 batch) from scan posts AS p (est 2000 rows; actual 2000 rows)
+3 hash join posts AS p on p.author = f.src (est 1998 rows, cost 19995; actual 1980 rows)
+run: 1980 rows, 48900 instructions, 12100 page fetches, 2000 pairs hashed in 1 batch
+-- three tables
+1 scan users AS u, filter u.city = 'Pune' (est 125 rows, cost 3000; actual 120 rows)
+2 nested loop, seek follows AS f by its key (f.src = u.id, f.dst = 1) (est 125 rows, cost 3500; actual 120 rows)
+3 nested loop, search posts AS p by index posts_author (p.author = u.id) (est 250 rows, cost 5748; actual 200 rows)
+run: 200 rows, 7959 instructions, 5705 page fetches
+-- every follow with the posts of its user, in 4 MiB of query memory
+1 scan posts AS p (est 2000 rows, cost 6000)
+2 build a hash table (1 batch) from scan follows AS f (est 2998 rows)
+2 hash join follows AS f on f.dst = p.author (est 6008 rows, cost 26000)
+then aggregate
+columns: count int, sum int, sum int
+(24180, 11232280, 25173660)
+1 row, 0 changes, 360335 instructions, 12165 page fetches, 2998 pairs hashed
+-- in 16 KiB, then in 16 KiB with the hash join forced
+1 scan follows AS f (est 2998 rows, cost 8994)
+2 nested loop, search posts AS p by covering index posts_author (p.author = f.dst) (est 6008 rows, cost 33002)
+then aggregate
+columns: count int, sum int, sum int
+(24180, 11232280, 25173660)
+1 row, 0 changes, 363140 instructions, 68323 page fetches
+1 scan follows AS f (est 2998 rows, cost 8994; actual 23984 rows)
+2 build a hash table (8 batches) from scan posts AS p (est 2000 rows; actual 2000 rows)
+2 hash join posts AS p on p.author = f.dst (est 6008 rows, cost 88998; actual 24180 rows)
+then aggregate
+run: 1 row, 504257 instructions, 54464 page fetches, 2000 pairs hashed in 8 batches
+columns: count int, sum int, sum int
+(24180, 11232280, 25173660)
+1 row, 0 changes, 504257 instructions, 54536 page fetches, 2000 pairs hashed in 8 batches (17 pages written, 10 pages read)
+-- a range of keys
+1 range of posts by its key (id > 1995), filter id > 1995 (est 4 rows, cost 16; actual 5 rows)
+run: 5 rows, 51 instructions, 23 page fetches
+1 range of follows by its key (src = 7, dst >= 2, dst < 500) (est 1 row, cost 7; actual 2 rows)
+then aggregate
+run: 1 row, 33 instructions, 10 page fetches
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 133 lines
+== sqllogictest: chapter 14's three files and select5 (joins)
+delete_1.test: statements 7146/7146 ok, queries 3761/3761 ok, 0 skipped
+orderby_10.test: statements 33/33 ok, queries 9660/10020 ok, 0 skipped
+     360 0A000    first: SELECT pk FROM tab0 WHERE (col1 >= 70.99) AND (col4 = 12....
+between_1.test: statements 22/22 ok, queries 8400/10000 ok, 0 skipped
+    1600 0A000    first: SELECT pk FROM tab0 WHERE ((((((col0 >= 3 OR ((col4 > 5.3...
+select5.test: statements 704/704 ok, queries 732/732 ok, 0 skipped
+the wasm32-wasip2 build gave the same counts
+== the conformance suite
+31 files, 490 cases: all pass
+transcript: 2198 lines, crc32c f9b815f5
+== the same, wasm32-wasip2 build
+31 files, 490 cases: all pass
+transcript: 2198 lines, crc32c f9b815f5
+suite: native and wasm identical, 2198 lines
+== the same joins in SQLite
+3.54.1 2026-10-16 14
+-- the posts of the people user 42 follows, no index on posts.author
+QUERY PLAN
+|--SCAN p
+`--SEARCH f USING COVERING INDEX sqlite_autoindex_follows_1 (src=? AND dst=?)
+VM-steps: 10167
+-- with the index
+QUERY PLAN
+|--SEARCH f USING COVERING INDEX sqlite_autoindex_follows_1 (src=?)
+`--SEARCH p USING INDEX posts_author (author=?)
+VM-steps: 227
+-- the followers of user 1 and their posts, before and after ANALYZE
+QUERY PLAN
+|--SEARCH p USING INDEX posts_author (author=?)
+`--SCAN f USING COVERING INDEX sqlite_autoindex_follows_1
+VM-steps: 239913
+follows|sqlite_autoindex_follows_1|2998 3 1
+posts|posts_author|2000 20
+users||1000
+QUERY PLAN
+|--SEARCH p USING INDEX posts_author (author=?)
+`--SCAN f
+VM-steps: 239913
+-- user 1 named through users
+QUERY PLAN
+|--SEARCH u USING INTEGER PRIMARY KEY (rowid=?)
+|--SCAN p
+`--SEARCH f USING COVERING INDEX sqlite_autoindex_follows_1 (src=? AND dst=?)
+VM-steps: 21910
+-- three tables, and every follow with the posts of its user
+QUERY PLAN
+|--SCAN u
+|--SEARCH f USING COVERING INDEX sqlite_autoindex_follows_1 (src=? AND dst=?)
+`--SEARCH p USING INDEX posts_author (author=?)
+VM-steps: 6011
+QUERY PLAN
+|--SCAN f
+`--SEARCH p USING COVERING INDEX posts_author (author=?)
+24180|11232280|25173660
+VM-steps: 184261

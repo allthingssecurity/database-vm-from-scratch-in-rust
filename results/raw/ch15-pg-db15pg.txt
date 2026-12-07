@@ -1,0 +1,283 @@
+# VM db15pg, e2-small, kernel 7.0.0-1021-gcp, 2026-12-07 05:43 UTC
+# PostgreSQL 19.0 from apt.postgresql.org, a new database. users.sql is the users app file from run.sh (work/native/users.sql).
+$ sed s/INTEGER/bigint/g users.sql | psql -X -q -d ch15 && psql -X -a -d ch15 -f pg.sql   (in code/ch15-planner)
+-- Chapter 15's joins in PostgreSQL 19: the plans its planner picks, its
+-- estimates beside the real row counts, before and after ANALYZE, and a
+-- hash join that spills into batches. Load the users app's users first,
+-- with bigint for its INTEGER (code/ch15-planner/README.md):
+--   sed 's/INTEGER/bigint/g' users.sql | psql -X -q
+--   psql -X -a -f pg.sql
+-- EXPLAIN runs with ANALYZE and BUFFERS and without timings, so its
+-- output is estimates ("rows=") and counts ("actual ... rows=").
+\set VERBOSITY verbose
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+DROP TABLE IF EXISTS posts, follows;
+psql:pg.sql:11: NOTICE:  00000: table "posts" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:pg.sql:11: NOTICE:  00000: table "follows" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+DROP TABLE
+-- No ANALYZE behind our back: autovacuum would analyze a new table.
+ALTER TABLE users SET (autovacuum_enabled = off);
+ALTER TABLE
+CREATE TABLE posts (id int PRIMARY KEY, author int NOT NULL, title text, likes int)
+  WITH (autovacuum_enabled = off);
+CREATE TABLE
+INSERT INTO posts SELECT id, id % 100 + 1, 'post ' || id, id % 7 FROM users;
+INSERT 0 1000
+INSERT INTO posts SELECT id + 1000, id % 100 + 1, 'reply ' || id, id % 5 FROM users;
+INSERT 0 1000
+-- follows.sql, with bigint for since (users.joined is bigint here)
+CREATE TABLE follows (src int, dst int, since bigint, PRIMARY KEY (src, dst))
+  WITH (autovacuum_enabled = off);
+CREATE TABLE
+INSERT INTO follows SELECT id, 1, joined FROM users WHERE id <> 1;
+INSERT 0 999
+INSERT INTO follows SELECT id, id % 997 + 2, joined FROM users WHERE id % 997 + 2 <> id;
+INSERT 0 1000
+INSERT INTO follows SELECT id, id * 7 % 991 + 2, joined FROM users WHERE id * 7 % 991 + 2 <> id AND id * 7 % 991 <> id % 997;
+INSERT 0 999
+SELECT relname, reltuples, relpages FROM pg_class WHERE relname IN ('users', 'posts', 'follows') ORDER BY 1;
+ relname | reltuples | relpages 
+---------+-----------+----------
+ follows |        -1 |        0
+ posts   |        -1 |        0
+ users   |        -1 |        0
+(3 rows)
+
+-- the posts of the people user 42 follows: no index on posts.author
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42;
+                                                    QUERY PLAN                                                     
+-------------------------------------------------------------------------------------------------------------------
+ Hash Join  (cost=22.26..53.88 rows=118 width=32) (actual rows=40.00 loops=1)
+   Hash Cond: (p.author = f.dst)
+   Buffers: shared hit=33 dirtied=2 written=2
+   ->  Seq Scan on posts p  (cost=0.00..27.69 rows=1469 width=36) (actual rows=2000.00 loops=1)
+         Buffers: shared hit=25 dirtied=1 written=1
+   ->  Hash  (cost=22.06..22.06 rows=16 width=4) (actual rows=3.00 loops=1)
+         Buckets: 1024  Batches: 1  Memory Usage: 9kB
+         Buffers: shared hit=8 dirtied=1 written=1
+         ->  Bitmap Heap Scan on follows f  (cost=4.40..22.06 rows=16 width=4) (actual rows=3.00 loops=1)
+               Recheck Cond: (src = 42)
+               Heap Blocks: exact=3
+               Buffers: shared hit=8 dirtied=1 written=1
+               ->  Bitmap Index Scan on follows_pkey  (cost=0.00..4.40 rows=16 width=0) (actual rows=3.00 loops=1)
+                     Index Cond: (src = 42)
+                     Index Searches: 1
+                     Buffers: shared hit=2
+ Planning:
+   Buffers: shared hit=26
+(18 rows)
+
+CREATE INDEX posts_author ON posts (author);
+CREATE INDEX
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.src = 42;
+                                                    QUERY PLAN                                                     
+-------------------------------------------------------------------------------------------------------------------
+ Hash Join  (cost=22.26..53.88 rows=118 width=32) (actual rows=40.00 loops=1)
+   Hash Cond: (p.author = f.dst)
+   Buffers: shared hit=18
+   ->  Seq Scan on posts p  (cost=0.00..27.69 rows=1469 width=36) (actual rows=2000.00 loops=1)
+         Buffers: shared hit=13
+   ->  Hash  (cost=22.06..22.06 rows=16 width=4) (actual rows=3.00 loops=1)
+         Buckets: 1024  Batches: 1  Memory Usage: 9kB
+         Buffers: shared hit=5
+         ->  Bitmap Heap Scan on follows f  (cost=4.40..22.06 rows=16 width=4) (actual rows=3.00 loops=1)
+               Recheck Cond: (src = 42)
+               Heap Blocks: exact=3
+               Buffers: shared hit=5
+               ->  Bitmap Index Scan on follows_pkey  (cost=0.00..4.40 rows=16 width=0) (actual rows=3.00 loops=1)
+                     Index Cond: (src = 42)
+                     Index Searches: 1
+                     Buffers: shared hit=2
+ Planning:
+   Buffers: shared hit=19 read=1
+(18 rows)
+
+-- the celebrity: the posts of the users user 1's followers follow,
+-- before ANALYZE, then after
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT f.src, p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.dst = 1;
+                                                    QUERY PLAN                                                     
+-------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=4.33..73.92 rows=112 width=36) (actual rows=19980.00 loops=1)
+   Buffers: shared hit=44 read=2
+   ->  Seq Scan on follows f  (cost=0.00..56.31 rows=16 width=8) (actual rows=999.00 loops=1)
+         Filter: (dst = 1)
+         Rows Removed by Filter: 1999
+         Buffers: shared hit=31
+   ->  Materialize  (cost=4.33..16.23 rows=7 width=36) (actual rows=20.00 loops=999)
+         Storage: Memory  Maximum Storage: 17kB
+         Buffers: shared hit=13 read=2
+         ->  Bitmap Heap Scan on posts p  (cost=4.33..16.19 rows=7 width=36) (actual rows=20.00 loops=1)
+               Recheck Cond: (author = 1)
+               Heap Blocks: exact=13
+               Buffers: shared hit=13 read=2
+               ->  Bitmap Index Scan on posts_author  (cost=0.00..4.33 rows=7 width=0) (actual rows=20.00 loops=1)
+                     Index Cond: (author = 1)
+                     Index Searches: 1
+                     Buffers: shared read=2
+(17 rows)
+
+ANALYZE users, posts, follows;
+ANALYZE
+SELECT attname, n_distinct, most_common_vals, most_common_freqs
+  FROM pg_stats WHERE tablename = 'follows' AND attname = 'dst';
+ attname | n_distinct |                                                                                                                                           most_common_vals                                                                                                                                            |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  most_common_freqs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  
+---------+------------+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ dst     | -0.3328886 | {1,3,4,5,9,16,23,30,37,44,51,58,65,2,6,7,8,10,11,12,13,14,15,17,18,19,20,21,22,24,25,26,27,28,29,31,32,33,34,35,36,38,39,40,41,42,43,45,46,47,48,49,50,52,53,54,55,56,57,59,60,61,62,63,64,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100} | {0.33322215,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0010006671,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114,0.0006671114}
+(1 row)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT f.src, p.title FROM follows f JOIN posts p ON p.author = f.dst WHERE f.dst = 1;
+                                                     QUERY PLAN                                                     
+--------------------------------------------------------------------------------------------------------------------
+ Nested Loop  (cost=4.43..322.37 rows=19980 width=13) (actual rows=19980.00 loops=1)
+   Buffers: shared hit=32
+   ->  Seq Scan on follows f  (cost=0.00..54.48 rows=999 width=8) (actual rows=999.00 loops=1)
+         Filter: (dst = 1)
+         Rows Removed by Filter: 1999
+         Buffers: shared hit=17
+   ->  Materialize  (cost=4.43..18.19 rows=20 width=13) (actual rows=20.00 loops=999)
+         Storage: Memory  Maximum Storage: 17kB
+         Buffers: shared hit=15
+         ->  Bitmap Heap Scan on posts p  (cost=4.43..18.09 rows=20 width=13) (actual rows=20.00 loops=1)
+               Recheck Cond: (author = 1)
+               Heap Blocks: exact=13
+               Buffers: shared hit=15
+               ->  Bitmap Index Scan on posts_author  (cost=0.00..4.43 rows=20 width=0) (actual rows=20.00 loops=1)
+                     Index Cond: (author = 1)
+                     Index Searches: 1
+                     Buffers: shared hit=2
+ Planning:
+   Buffers: shared hit=41
+(19 rows)
+
+-- the war story's query: user 1 named through users, not in follows
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT u.name, p.title FROM users u, follows f, posts p
+  WHERE u.id = 1 AND f.dst = u.id AND p.author = f.src;
+                                                          QUERY PLAN                                                           
+-------------------------------------------------------------------------------------------------------------------------------
+ Merge Join  (cost=0.83..131.62 rows=1999 width=14) (actual rows=1980.00 loops=1)
+   Merge Cond: (f.src = p.author)
+   Buffers: shared hit=1315 read=1
+   ->  Nested Loop  (cost=0.56..109.29 rows=999 width=9) (actual rows=100.00 loops=1)
+         Buffers: shared hit=13
+         ->  Index Only Scan using follows_pkey on follows f  (cost=0.28..88.50 rows=999 width=8) (actual rows=100.00 loops=1)
+               Index Cond: (dst = 1)
+               Heap Fetches: 0
+               Index Searches: 1
+               Buffers: shared hit=7
+         ->  Materialize  (cost=0.28..8.30 rows=1 width=13) (actual rows=1.00 loops=100)
+               Storage: Memory  Maximum Storage: 17kB
+               Buffers: shared hit=6
+               ->  Index Scan using users_pkey on users u  (cost=0.28..8.29 rows=1 width=13) (actual rows=1.00 loops=1)
+                     Index Cond: (id = 1)
+                     Index Searches: 1
+                     Buffers: shared hit=6
+   ->  Index Scan using posts_author on posts p  (cost=0.28..94.16 rows=2000 width=13) (actual rows=2000.00 loops=1)
+         Index Searches: 1
+         Buffers: shared hit=1302 read=1
+ Planning:
+   Buffers: shared hit=53
+(22 rows)
+
+-- the Pune followers of user 1
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT u.name FROM follows f JOIN users u ON u.id = f.src
+  WHERE f.dst = 1 AND u.city = 'Pune';
+                                             QUERY PLAN                                             
+----------------------------------------------------------------------------------------------------
+ Hash Join  (cost=22.00..79.11 rows=120 width=5) (actual rows=120.00 loops=1)
+   Hash Cond: (f.src = u.id)
+   Buffers: shared hit=25
+   ->  Seq Scan on follows f  (cost=0.00..54.48 rows=999 width=4) (actual rows=999.00 loops=1)
+         Filter: (dst = 1)
+         Rows Removed by Filter: 1999
+         Buffers: shared hit=17
+   ->  Hash  (cost=20.50..20.50 rows=120 width=13) (actual rows=120.00 loops=1)
+         Buckets: 1024  Batches: 1  Memory Usage: 14kB
+         Buffers: shared hit=8
+         ->  Seq Scan on users u  (cost=0.00..20.50 rows=120 width=13) (actual rows=120.00 loops=1)
+               Filter: (city = 'Pune'::text)
+               Rows Removed by Filter: 880
+               Buffers: shared hit=8
+ Planning:
+   Buffers: shared hit=73
+(16 rows)
+
+-- PostgreSQL turns f.dst = 1 and p.author = f.dst into p.author = 1:
+-- no join condition is left, so no hash join. A join of every follow
+-- to the posts of its user: a hash join, then one that does not fit in
+-- work_mem (64kB, its least; hash_mem_multiplier 1, not its default 2,
+-- so that a hash table gets work_mem too) and splits into batches.
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM follows f JOIN posts p ON p.author = f.dst;
+                                                QUERY PLAN                                                 
+-----------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=489.68..489.69 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=30
+   ->  Hash Join  (cost=58.00..429.23 rows=24180 width=0) (actual rows=24180.00 loops=1)
+         Hash Cond: (f.dst = p.author)
+         Buffers: shared hit=30
+         ->  Seq Scan on follows f  (cost=0.00..46.98 rows=2998 width=4) (actual rows=2998.00 loops=1)
+               Buffers: shared hit=17
+         ->  Hash  (cost=33.00..33.00 rows=2000 width=4) (actual rows=2000.00 loops=1)
+               Buckets: 2048  Batches: 1  Memory Usage: 87kB
+               Buffers: shared hit=13
+               ->  Seq Scan on posts p  (cost=0.00..33.00 rows=2000 width=4) (actual rows=2000.00 loops=1)
+                     Buffers: shared hit=13
+ Planning:
+   Buffers: shared hit=3
+(14 rows)
+
+SET work_mem = '64kB';
+SET
+SET hash_mem_multiplier = 1.0;
+SET
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM follows f JOIN posts p ON p.author = f.dst;
+                                                QUERY PLAN                                                 
+-----------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=529.68..529.69 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=30, temp read=7 written=7
+   ->  Hash Join  (cost=66.00..469.23 rows=24180 width=0) (actual rows=24180.00 loops=1)
+         Hash Cond: (f.dst = p.author)
+         Buffers: shared hit=30, temp read=7 written=7
+         ->  Seq Scan on follows f  (cost=0.00..46.98 rows=2998 width=4) (actual rows=2998.00 loops=1)
+               Buffers: shared hit=17
+         ->  Hash  (cost=33.00..33.00 rows=2000 width=4) (actual rows=2000.00 loops=1)
+               Buckets: 2048  Batches: 2  Memory Usage: 50kB
+               Buffers: shared hit=13, temp written=3
+               ->  Seq Scan on posts p  (cost=0.00..33.00 rows=2000 width=4) (actual rows=2000.00 loops=1)
+                     Buffers: shared hit=13
+(12 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT f.src, p.title FROM follows f JOIN posts p ON p.author = f.dst;
+                                              QUERY PLAN                                              
+------------------------------------------------------------------------------------------------------
+ Hash Join  (cost=68.00..473.23 rows=24180 width=13) (actual rows=24180.00 loops=1)
+   Hash Cond: (f.dst = p.author)
+   Buffers: shared hit=30, temp read=18 written=18
+   ->  Seq Scan on follows f  (cost=0.00..46.98 rows=2998 width=8) (actual rows=2998.00 loops=1)
+         Buffers: shared hit=17
+   ->  Hash  (cost=33.00..33.00 rows=2000 width=13) (actual rows=2000.00 loops=1)
+         Buckets: 2048  Batches: 4  Memory Usage: 42kB
+         Buffers: shared hit=13, temp written=5
+         ->  Seq Scan on posts p  (cost=0.00..33.00 rows=2000 width=13) (actual rows=2000.00 loops=1)
+               Buffers: shared hit=13
+(10 rows)
+
+RESET work_mem;
+RESET
+RESET hash_mem_multiplier;
+RESET
