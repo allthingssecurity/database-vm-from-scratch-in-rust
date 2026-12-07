@@ -6,7 +6,7 @@ on Unix, `seek_read`/`seek_write` loops on Windows), an in-memory one and a faul
 only code that reads and writes the database file. `platodb init` and `inspect` now go through the pager, and
 `platodb debug` gains `grow`, `pages`, `cache` and `memory`.
 
-**Machine:** your own (Linux, macOS or Windows). No lab VM. Every number `run.sh` prints is a count from a seeded
+**Machine:** your own (Linux or macOS; Windows comes later). No lab VM. Every number `run.sh` prints is a count from a seeded
 workload, so it is the same on every machine.
 
 ## Run it
