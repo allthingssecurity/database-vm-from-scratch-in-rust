@@ -5,7 +5,7 @@ the wasmtime CLI), creates the platodb workspace (`code/platodb`, one crate: `pl
 runs `platodb --version` natively and as WebAssembly. It also sets up the optional measuring VM on Google Cloud
 (`code/lab`).
 
-**Machine:** your own (Linux, macOS or Windows). `vm-check.sh` and `lazyinit.sh` run on a lab VM made with
+**Machine:** your own (Linux or macOS; Windows comes later). `vm-check.sh` and `lazyinit.sh` run on a lab VM made with
 `code/lab/ssd-vm.sh` and `code/lab/setup-vm.sh` (n2-standard-2 + Local SSD, about $0.14 an hour).
 
 ## Run it

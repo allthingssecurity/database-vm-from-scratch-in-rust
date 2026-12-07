@@ -6,7 +6,7 @@ long values, the free list, delete, cursors that seek and step both ways, and a 
 to 4.6. The file header's offset 56 now holds the root page of the key-value tree. The `platodb` CLI gains `kv
 put|get|del|scan` and `debug load|delete|sessions|blob|tree|check`.
 
-**Machine:** your own (Linux, macOS or Windows). No lab VM. Every number `run.sh` prints is a count from a seeded
+**Machine:** your own (Linux or macOS; Windows comes later). No lab VM. Every number `run.sh` prints is a count from a seeded
 workload, so it is the same on every machine.
 
 ## Run it
