@@ -11,6 +11,12 @@
 //! column read from a row, overflow, a duplicate key) is checked in both.
 //! Every run has fuel (spec 11.10): a budget of instructions from the
 //! host, metered unless the verifier proved a smaller bound.
+//!
+//! Chapter 12: each cursor names a keyspace, and when a transaction
+//! begins the machine looks every name up in the file's catalog, in the
+//! transaction's own snapshot. A keyspace the catalog does not have is an
+//! error at the first `open` of a cursor on it (42P01), since only the
+//! data can say whether it exists.
 
 use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
@@ -21,6 +27,7 @@ use crate::verify::Verified;
 use platodb_format::key::MAX_KEY_LEN;
 use platodb_format::value::canonical_float;
 use platodb_format::{Value, key, row};
+use platodb_store::catalog::{self, CATALOG, KV};
 use platodb_store::{BTree, Cursor, Pager, Seek, StoreError, Txn};
 use std::fmt;
 
@@ -89,9 +96,21 @@ enum Stop {
 /// A cursor as the interpreter keeps it (spec 2.3).
 enum Cur<'t> {
     Closed,
-    /// Open in a file that has no key-value tree yet: no keys at all.
+    /// Open on a built-in keyspace (`kv`, `catalog`) whose tree the file
+    /// does not have yet: no keys at all.
     Empty,
     Open(Cursor<'t>),
+}
+
+/// Where a cursor's keyspace is, as the catalog said when the
+/// transaction began (spec 5.1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Root {
+    /// No keyspace of that name: `open` fails with 42P01.
+    Missing,
+    /// A built-in keyspace with no tree yet.
+    Empty,
+    At(u32),
 }
 
 struct Machine<'p, 'h> {
@@ -106,6 +125,8 @@ struct Machine<'p, 'h> {
     regs: Vec<Value>,
     pc: usize,
     txn: Option<Mode>,
+    /// Per cursor: its keyspace's tree, looked up at `begin`.
+    roots: Vec<Root>,
     stats: Stats,
     trace: bool,
     host: &'h mut dyn Host,
@@ -183,6 +204,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             regs: vec![Value::Null; p.regs.len()],
             pc: 0,
             txn: None,
+            roots: vec![Root::Missing; p.cursors.len()],
             stats: Stats::default(),
             trace,
             host,
@@ -224,14 +246,21 @@ impl<'p, 'h> Machine<'p, 'h> {
     ) -> Result<(), VmError> {
         loop {
             let stop = {
-                let root = pager.header().kv_root;
-                let tree = match self.txn {
-                    Some(_) if root != 0 => Some(BTree::open(pager, root)),
-                    _ => None,
-                };
+                // One tree per cursor: two cursors on one keyspace share
+                // its root, and every write is seen by both (spec 2.3).
+                let trees: Vec<Option<BTree>> = self
+                    .roots
+                    .iter()
+                    .map(|r| match (self.txn, r) {
+                        (Some(_), Root::At(root)) => {
+                            Some(BTree::open(pager, *root))
+                        }
+                        _ => None,
+                    })
+                    .collect();
                 let mut cursors: Vec<Cur> =
                     self.p.cursors.iter().map(|_| Cur::Closed).collect();
-                self.exec(tree.as_ref(), &mut cursors, out)?
+                self.exec(&trees, &mut cursors, out)?
             };
             let at = Some(self.pc - 1);
             let done = match stop {
@@ -251,17 +280,28 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 
     fn begin(&mut self, pager: &Pager, mode: Mode) -> Result<(), StoreError> {
+        let uses_kv = self.p.cursors.iter().any(|c| c.keyspace == KV);
         match mode {
             Mode::Read => pager.begin()?,
             Mode::Write => {
                 pager.begin_write()?;
-                // Until chapter 12's catalog a file has one tree; the
-                // first write transaction creates it, as `kv put` does.
-                if pager.header().kv_root == 0 {
+                // Chapter 5's tree is made by the first write transaction
+                // of a program that uses it, as `kv put` does (spec 8.2.9).
+                if uses_kv && pager.header().kv_root == 0 {
                     let t = BTree::create(pager)?;
                     pager.update_header(|h| h.kv_root = t.root());
                 }
             }
+        }
+        // Names to roots, in this transaction's snapshot: a keyspace
+        // another connection made or dropped before it began is seen,
+        // one made after it is not (spec 5.1).
+        for (i, c) in self.p.cursors.iter().enumerate() {
+            self.roots[i] = match catalog::lookup(pager, &c.keyspace)? {
+                None => Root::Missing,
+                Some(ks) if ks.root == 0 => Root::Empty,
+                Some(ks) => Root::At(ks.root),
+            };
         }
         self.txn = Some(mode);
         Ok(())
@@ -270,7 +310,7 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// The fetch-execute loop, until an instruction needs the pager.
     fn exec<'t>(
         &mut self,
-        tree: Option<&'t BTree<'t>>,
+        trees: &'t [Option<BTree<'t>>],
         cur: &mut [Cur<'t>],
         out: &mut dyn FnMut(&[Value]),
     ) -> Result<Stop, VmError> {
@@ -298,7 +338,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             self.pc += 1;
             self.stats.steps += 1;
-            let r = self.step(ins, tree, cur, out);
+            let r = self.step(ins, trees, cur, out);
             if self.trace {
                 self.trace_line(at, &ins);
             }
@@ -315,11 +355,13 @@ impl<'p, 'h> Machine<'p, 'h> {
     fn step<'t>(
         &mut self,
         ins: Instr,
-        tree: Option<&'t BTree<'t>>,
+        trees: &'t [Option<BTree<'t>>],
         cur: &mut [Cur<'t>],
         out: &mut dyn FnMut(&[Value]),
     ) -> Result<Option<Stop>, Fault> {
         let [a, b, c] = ins.a.map(|x| x as usize);
+        // The tree of the cursor operand, for the cursor instructions.
+        let tree = |n: usize| trees.get(n).and_then(Option::as_ref);
         match ins.op {
             Op::Nop => {}
             Op::Halt => return Ok(Some(Stop::Halt)),
@@ -412,6 +454,9 @@ impl<'p, 'h> Machine<'p, 'h> {
                         return Err(no_txn());
                     };
                     let write = self.p.cursors[a].mode == Mode::Write;
+                    if write && self.p.cursors[a].keyspace == CATALOG {
+                        return Err(system_catalog());
+                    }
                     if write && txn == Mode::Read {
                         return Err(fault(
                             "25006",
@@ -420,9 +465,18 @@ impl<'p, 'h> Machine<'p, 'h> {
                         ));
                     }
                 }
-                cur[a] = match tree {
-                    Some(t) => Cur::Open(Cursor::new(t)),
-                    None => Cur::Empty,
+                // Whether the keyspace exists is the data's answer, so
+                // this is checked in verified runs too (spec 10.8).
+                cur[a] = match (self.roots[a], tree(a)) {
+                    (Root::Missing, _) => {
+                        let ks = &self.p.cursors[a].keyspace;
+                        return Err(fault(
+                            "42P01",
+                            format!("keyspace \"{ks}\" does not exist"),
+                        ));
+                    }
+                    (_, Some(t)) => Cur::Open(Cursor::new(t)),
+                    (_, None) => Cur::Empty,
                 };
             }
             Op::Close => cur[a] = Cur::Closed,
@@ -446,7 +500,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 self.bytes(b, "a key")?;
                 let cs = self.cursor(open(cur, a))?;
                 let k = self.get_bytes(b);
-                let on = match (cs, tree) {
+                let on = match (cs, tree(a)) {
                     (Cur::Open(cs), Some(t)) => {
                         let how = match ins.op {
                             Op::SeekLe => Seek::Le,
@@ -497,8 +551,9 @@ impl<'p, 'h> Machine<'p, 'h> {
                 self.cursor(open(cur, a))?;
                 // An open write cursor means a write transaction, and
                 // `begin write` made sure the tree exists.
-                let t = tree.expect("write transactions have a tree");
-                self.write(ins.op, t, b, c)?;
+                let t = tree(a).expect("write transactions have a tree");
+                let ks = &self.p.cursors[a].keyspace;
+                self.write(ins.op, t, ks, b, c)?;
             }
             Op::Begin => {
                 if self.rule() && self.txn.is_some() {
@@ -532,6 +587,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         &mut self,
         op: Op,
         t: &BTree<'_>,
+        keyspace: &str,
         k: usize,
         v: usize,
     ) -> Result<(), Fault> {
@@ -549,7 +605,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                         "23505",
                         format!(
                             "duplicate key value violates unique \
-                             constraint \"kv\": key {} already exists",
+                             constraint \"{keyspace}\": key {} already exists",
                             show_key(key)
                         ),
                     ));
@@ -658,6 +714,15 @@ impl<'p, 'h> Machine<'p, 'h> {
 fn too_long(what: &str, len: usize, max: usize) -> Fault {
     let msg = format!("{what} of {len} bytes is over the limit of {max}");
     fault("54000", msg)
+}
+
+/// Spec 10.4: no program writes the catalog; the host does, through
+/// the store, so that a root page in it is always a tree's root.
+pub(crate) fn system_catalog() -> Fault {
+    fault(
+        "42501",
+        "permission denied: \"catalog\" is a system catalog",
+    )
 }
 
 fn no_txn() -> Fault {

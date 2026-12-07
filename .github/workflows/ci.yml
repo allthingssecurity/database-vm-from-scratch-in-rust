@@ -119,6 +119,14 @@ jobs:
       - name: Chapter 11 (PowerShell)
         if: runner.os == 'Windows'
         run: ..\ch11-verifier\run.ps1
+      # Keyspaces in the catalog, the key-value front end, the library
+      # API's sessions app, and the suite's kv/ scripts.
+      - name: Chapter 12 (bash)
+        if: runner.os != 'Windows'
+        run: ../ch12-catalog/run.sh
+      - name: Chapter 12 (PowerShell)
+        if: runner.os == 'Windows'
+        run: ..\ch12-catalog\run.ps1
       # The files this runner wrote, for the interchange job below.
       - name: Keep the database files
         uses: actions/upload-artifact@v7
@@ -203,6 +211,9 @@ jobs:
       # Every verdict, run and transcript the same native and under wasmtime.
       - name: Chapter 11
         run: ../ch11-verifier/run.sh
+      # The story and the sessions app native and under wasmtime, compared.
+      - name: Chapter 12
+        run: ../ch12-catalog/run.sh
       - name: Keep the files the wasm build wrote
         uses: actions/upload-artifact@v7
         with:

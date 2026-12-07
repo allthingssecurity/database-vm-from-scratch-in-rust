@@ -14,9 +14,13 @@
 //! Chapter 8 makes a commit durable on every disk: sync modes per
 //! platform, a sync of the directory after a file is created, a WAL
 //! written ahead with zeros, and a failed sync that stops the pager.
+//!
+//! Chapter 12 gives the trees names: the catalog, a tree of its own,
+//! maps each keyspace's name to its root page and its schema.
 #![deny(unsafe_code)]
 
 pub mod btree;
+pub mod catalog;
 pub mod check;
 pub mod cursor;
 mod error;

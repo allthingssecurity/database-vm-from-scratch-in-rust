@@ -36,6 +36,9 @@ pub enum StoreError {
     Snapshot,
     /// `begin` or `checkpoint` while a transaction is open.
     InTransaction,
+    /// A name the catalog does not have, already has, or refuses
+    /// (chapter 12): PostgreSQL's code for the same condition on a table.
+    Catalog { code: &'static str, msg: String },
 }
 
 impl StoreError {
@@ -50,6 +53,7 @@ impl StoreError {
             StoreError::Sync(..) => Some("58030"),
             // PostgreSQL's program_limit_exceeded (chapter 10).
             StoreError::KeyTooLong { .. } => Some("54000"),
+            StoreError::Catalog { code, .. } => Some(code),
             _ => None,
         }
     }
@@ -94,6 +98,7 @@ impl fmt::Display for StoreError {
                 "an earlier write or sync failed; reopen the database to \
                  recover"
             ),
+            StoreError::Catalog { msg, .. } => write!(f, "{msg}"),
             StoreError::ValueTooLong { len } => write!(
                 f,
                 "value of {len} bytes is over the limit of {}",

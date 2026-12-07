@@ -7,6 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+platodb = { path = "../platodb" }
 platodb-format = { path = "../platodb-format" }
 platodb-store = { path = "../platodb-store" }
 platodb-vm = { path = "../platodb-vm" }

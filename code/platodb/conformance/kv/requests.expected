@@ -1,0 +1,82 @@
+> create sessions key=text value=int,timestamp
+created sessions (text) -> (int, timestamp)
+> create user_sessions key=int,text
+created user_sessions (int, text) -> ()
+> batch put sessions 'Qa' 1 ts:10 ; put user_sessions 1 'Qa'
+0 rows, 2 changes
+> batch put sessions 'Qb' 2 ts:20 ; put user_sessions 2 'Qb'
+0 rows, 2 changes
+> batch put sessions 'Qc' 2 ts:30 ; put user_sessions 2 'Qc'
+0 rows, 2 changes
+> batch put sessions 'Qd' 3 ts:40 ; put user_sessions 3 'Qd'
+0 rows, 2 changes
+> batch put sessions 'Qe' 2 ts:50 ; put user_sessions 2 'Qe'
+0 rows, 2 changes
+> scan sessions
+('Qa', 1, ts:10)
+('Qb', 2, ts:20)
+('Qc', 2, ts:30)
+('Qd', 3, ts:40)
+('Qe', 2, ts:50)
+5 rows, 0 changes
+> scan sessions limit 2
+('Qa', 1, ts:10)
+('Qb', 2, ts:20)
+2 rows, 0 changes
+> scan sessions from 'Qc'
+('Qc', 2, ts:30)
+('Qd', 3, ts:40)
+('Qe', 2, ts:50)
+3 rows, 0 changes
+> scan sessions from 'Qbb' limit 2
+('Qc', 2, ts:30)
+('Qd', 3, ts:40)
+2 rows, 0 changes
+> scan sessions from 'Z'
+0 rows, 0 changes
+> scan user_sessions prefix 2
+(2, 'Qb')
+(2, 'Qc')
+(2, 'Qe')
+3 rows, 0 changes
+> scan user_sessions prefix 2 limit 1
+(2, 'Qb')
+1 row, 0 changes
+> scan user_sessions prefix 4
+0 rows, 0 changes
+> scan user_sessions prefix 2 'Qc'
+(2, 'Qc')
+1 row, 0 changes
+> scan user_sessions from 2 'Qc'
+(2, 'Qc')
+(2, 'Qe')
+(3, 'Qd')
+3 rows, 0 changes
+> get user_sessions 2 'Qc'
+(2, 'Qc')
+1 row, 0 changes
+> get user_sessions 2 'Qz'
+0 rows, 0 changes
+> scan sessions prefix
+a scan of sessions with prefix or from takes 1 key value
+> scan sessions limit 0
+a limit is at least 1
+> scan sessions from 'a' 'b'
+a scan of sessions with prefix or from takes 1 key value
+> batch del sessions 'Qe' ; del user_sessions 2 'Qe'
+0 rows, 2 changes
+> scan user_sessions prefix 2
+(2, 'Qb')
+(2, 'Qc')
+2 rows, 0 changes
+> batch put sessions 'Qf' 4 ts:60 ; put sessions 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk' 4 ts:60
+error 54000: instruction 5 (make_key r6, r3..r3): key of 523 bytes is over the limit of 512
+> get sessions 'Qf'
+0 rows, 0 changes
+> batch get sessions 'Qa'
+a batch holds puts and deletes
+> put user_sessions NULL 'Qn'
+0 rows, 1 change
+> scan user_sessions prefix NULL
+(NULL, 'Qn')
+1 row, 0 changes

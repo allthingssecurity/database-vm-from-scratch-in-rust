@@ -7,12 +7,15 @@
 //! (PLATODB_SYNC); chapter 9 adds `asm`, `disasm` and `run`, the virtual
 //! machine; chapter 10 gives `run` a host (PLATODB_NOW, PLATODB_SEED);
 //! chapter 11 adds `verify`, the stored programs (`store`, `call`,
-//! `programs`) and fuel (PLATODB_FUEL).
+//! `programs`) and fuel (PLATODB_FUEL); chapter 12 adds keyspaces
+//! (`keyspace`, `keyspaces`, `catalog`), the key-value front end (`kv OP
+//! FILE KEYSPACE ...`) and `explain`.
 //! Later chapters add `sql` and `serve`.
 #![forbid(unsafe_code)]
 
 mod crash;
 mod debug;
+mod front;
 mod hermitage;
 mod inspect;
 mod kv;
@@ -36,6 +39,15 @@ usage: platodb [--version | --help]
        platodb kv get FILE KEY
        platodb kv del FILE KEY
        platodb kv scan FILE [from=KEY to=KEY reverse=yes limit=N]
+       platodb keyspace create FILE NAME key=TYPE,... [value=TYPE,...]
+       platodb keyspace drop FILE NAME
+       platodb keyspaces FILE          keyspaces and their schemas
+       platodb catalog FILE            the catalog's keys and rows
+       platodb kv get|put|del FILE KEYSPACE VALUE...  the KV front end
+       platodb kv scan FILE KEYSPACE [prefix V...|from V...] [limit N]
+       platodb kv batch FILE OP KEYSPACE VALUE... [; OP ...]
+       platodb explain FILE get|put|del|scan|batch KEYSPACE ...
+                                       the program a request compiles to
        platodb session FILE [busy=MS]  transactions, one command a line
        platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
        platodb disasm PROGRAM.pbc      a program as assembly
@@ -86,6 +98,8 @@ enum Command {
     Inspect(String),
     Debug(String, Vec<String>),
     Kv(Vec<String>),
+    /// Chapter 12: `kv OP FILE KEYSPACE ...`, through the front end.
+    Front(String, Vec<String>),
     Session(Vec<String>),
     /// `asm`, `disasm`, `run`: the virtual machine (chapter 9); `verify`,
     /// `store`, `call`, `programs` (chapter 11).
@@ -106,6 +120,11 @@ fn parse(args: &[String]) -> Command {
             Command::Debug(args[1].clone(), args[2..].to_vec())
         }
         Some("kv") if args.len() >= 3 => Command::Kv(rest()),
+        Some(c @ ("keyspace" | "keyspaces" | "catalog" | "explain"))
+            if args.len() >= 2 =>
+        {
+            Command::Front(c.to_string(), rest())
+        }
         Some("session") if args.len() >= 2 => Command::Session(rest()),
         Some(
             c @ ("asm" | "disasm" | "run" | "verify" | "store" | "call"
@@ -141,7 +160,17 @@ fn main() -> ExitCode {
         Command::Init(path) => inspect::init(&path),
         Command::Inspect(path) => inspect::inspect(&path),
         Command::Debug(tool, values) => debug::run(&tool, &values),
+        // Chapter 12: a request that names a keyspace of the file goes to
+        // the front end; chapter 5's form (`kv get FILE KEY`) stays.
+        Command::Kv(args) if front::names_keyspace(&args) => front::kv(&args),
         Command::Kv(args) => kv::run(&args),
+        Command::Front(cmd, args) => match cmd.as_str() {
+            "kv" => front::kv(&args),
+            "keyspace" => front::keyspace(&args),
+            "keyspaces" => front::keyspaces(&args),
+            "catalog" => front::dump(&args),
+            _ => front::explain(&args),
+        },
         Command::Session(args) => session::run(&args),
         Command::Vm(cmd, args) => match cmd.as_str() {
             "asm" => vm::asm(&args),

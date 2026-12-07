@@ -1,0 +1,32 @@
+# The requests of the key-value front end (spec 5.4): get, put, del,
+# scan with a prefix, a start and a limit, and batches, which are one
+# transaction: all their writes happen, or none.
+create sessions key=text value=int,timestamp
+create user_sessions key=int,text
+batch put sessions 'Qa' 1 ts:10 ; put user_sessions 1 'Qa'
+batch put sessions 'Qb' 2 ts:20 ; put user_sessions 2 'Qb'
+batch put sessions 'Qc' 2 ts:30 ; put user_sessions 2 'Qc'
+batch put sessions 'Qd' 3 ts:40 ; put user_sessions 3 'Qd'
+batch put sessions 'Qe' 2 ts:50 ; put user_sessions 2 'Qe'
+scan sessions
+scan sessions limit 2
+scan sessions from 'Qc'
+scan sessions from 'Qbb' limit 2
+scan sessions from 'Z'
+scan user_sessions prefix 2
+scan user_sessions prefix 2 limit 1
+scan user_sessions prefix 4
+scan user_sessions prefix 2 'Qc'
+scan user_sessions from 2 'Qc'
+get user_sessions 2 'Qc'
+get user_sessions 2 'Qz'
+scan sessions prefix
+scan sessions limit 0
+scan sessions from 'a' 'b'
+batch del sessions 'Qe' ; del user_sessions 2 'Qe'
+scan user_sessions prefix 2
+batch put sessions 'Qf' 4 ts:60 ; put sessions 'kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk' 4 ts:60
+get sessions 'Qf'
+batch get sessions 'Qa'
+put user_sessions NULL 'Qn'
+scan user_sessions prefix NULL
