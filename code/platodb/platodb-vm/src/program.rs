@@ -41,15 +41,18 @@ pub enum Type {
     Text = 4,
     Bytes = 5,
     Timestamp = 6,
+    /// Chapter 16: a document (spec 2.1.8, 3.3).
+    Json = 7,
 }
 
-pub const TYPES: [(Type, &str); 6] = [
+pub const TYPES: [(Type, &str); 7] = [
     (Type::Bool, "bool"),
     (Type::Int, "int"),
     (Type::Float, "float"),
     (Type::Text, "text"),
     (Type::Bytes, "bytes"),
     (Type::Timestamp, "timestamp"),
+    (Type::Json, "json"),
 ];
 
 impl Type {
@@ -75,6 +78,7 @@ impl Type {
             Value::Text(_) => Type::Text,
             Value::Bytes(_) => Type::Bytes,
             Value::Timestamp(_) => Type::Timestamp,
+            Value::Json(_) => Type::Json,
         })
     }
 }
@@ -92,12 +96,17 @@ pub struct RegDecl {
 /// set of keys and rows that the run fills with `put` and then reads in
 /// key order. Chapter 15 adds the hash table (spec 2.3.2): a cursor on
 /// no keyspace that the run fills with `put` and then probes by key.
+/// Chapter 16 adds the item cursor (spec 2.3.3): the items a JSON path
+/// selects from one document, which `json_path` fills and `first`,
+/// `next` and `value` read. Its declaration names the path where other
+/// cursors name a keyspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Read = 0,
     Write = 1,
     Sort = 2,
     Hash = 3,
+    Items = 4,
 }
 
 impl Mode {
@@ -107,13 +116,14 @@ impl Mode {
             Mode::Write => "write",
             Mode::Sort => "sort",
             Mode::Hash => "hash",
+            Mode::Items => "items",
         }
     }
 
-    /// A sorter or a hash table: a cursor the run fills itself, on no
-    /// keyspace and in no tree.
+    /// A sorter, a hash table or an item cursor: a cursor the run fills
+    /// itself, on no keyspace and in no tree.
     pub fn is_temp(self) -> bool {
-        matches!(self, Mode::Sort | Mode::Hash)
+        matches!(self, Mode::Sort | Mode::Hash | Mode::Items)
     }
 }
 
@@ -349,6 +359,12 @@ impl Program {
         // A sorter has no keyspace, so no name (chapter 14).
         for c in &self.cursors {
             match c.mode {
+                // Chapter 16: an item cursor's name is its JSON path,
+                // which must parse (a bad one is refused at load time).
+                Mode::Items => {
+                    crate::jsonpath::Path::parse(&c.keyspace)
+                        .map_err(|e| (0, format!("cursor path: {}", e.msg)))?;
+                }
                 Mode::Sort | Mode::Hash if c.keyspace.is_empty() => {}
                 Mode::Sort | Mode::Hash => {
                     let what = c.mode.name();
@@ -472,6 +488,7 @@ fn decode_cursors(at: usize, b: &[u8]) -> Result<Vec<CursorDecl>, LoadError> {
             Some(1) => Mode::Write,
             Some(2) => Mode::Sort,
             Some(3) => Mode::Hash,
+            Some(4) => Mode::Items,
             Some(m) => {
                 return Err(bad(at + pos, format!("cursor {i}: mode {m}")));
             }

@@ -1,0 +1,325 @@
+> CREATE COLLECTION profiles
+created table profiles (int) -> (json)
+> INSERT INTO profiles VALUES (1, '{"name": "Kalo", "city": "Pune", "age": 31, "tags": ["rust", "go"], "links": [{"kind": "github", "url": "g/kalo"}, {"kind": "blog", "url": "b/kalo"}]}'), (2, '{"name": "Ada", "city": "Oslo", "age": "40", "links": []}'), (3, '{"name": "Bo", "age": 2.5, "settings": {"theme": "dark"}}'), (4, '{"name": "Cy", "city": "Pune", "links": [{"kind": "github", "url": "g/cy"}]}')
+0 rows, 4 changes
+> SELECT * FROM profiles WHERE id = 3
+columns: id int, doc json
+(3, json'{"age": 2.5, "name": "Bo", "settings": {"theme": "dark"}}')
+1 row, 0 changes
+> INSERT INTO profiles VALUES (5, '{"name": }')
+error 22P02: invalid input syntax for type json: unexpected "}" at offset 9
+LINE 1: INSERT INTO profiles VALUES (5, '{"name": }')
+                                        ^
+> INSERT INTO profiles VALUES (5, NULL)
+error 23502: instruction 9 (fail k2, k3): null value in column "doc" of relation "profiles" violates not-null constraint
+> SELECT JSON '{"b": 1, "a": [true, null, 1e2, "xé"], "b": 2}', CAST('[1, 2]' AS json), CAST(JSON '{"a": 1}' AS text)
+columns: json json, json json, json text
+(json'{"a": [true, null, 100.0, "xé"], "b": 2}', json'[1, 2]', '{"a": 1}')
+1 row, 0 changes
+> SELECT length(CAST(doc AS bytes)), length(CAST(doc AS text)) FROM profiles WHERE id = 1
+columns: length int, length int
+(159, 150)
+1 row, 0 changes
+> SELECT id, JSON_VALUE(doc, '$.name'), JSON_VALUE(doc, '$.age' RETURNING int), JSON_VALUE(doc, '$.age' RETURNING float) FROM profiles
+columns: id int, json_value text, json_value int, json_value float
+(1, 'Kalo', 31, 31.0)
+(2, 'Ada', 40, 40.0)
+(3, 'Bo', NULL, 2.5)
+(4, 'Cy', NULL, NULL)
+4 rows, 0 changes
+> SELECT JSON_VALUE(doc, '$.tags'), JSON_VALUE(doc, '$.tags[1]'), JSON_VALUE(doc, '$.links[*].kind') FROM profiles WHERE id = 1
+columns: json_value text, json_value text, json_value text
+(NULL, 'go', NULL)
+1 row, 0 changes
+> SELECT JSON_VALUE(doc, '$.city' DEFAULT 'nowhere' ON EMPTY), JSON_VALUE(doc, '$.age' RETURNING int DEFAULT -1 ON ERROR) FROM profiles WHERE id = 3
+columns: json_value text, json_value int
+('nowhere', -1)
+1 row, 0 changes
+> SELECT JSON_VALUE(doc, '$.age' RETURNING int ERROR ON ERROR) FROM profiles WHERE id = 3
+columns: json_value int
+error 22P02: instruction 9 (json_scalar r0, r5, L10): invalid input syntax for type int: "2.5"
+> SELECT JSON_VALUE(doc, 'strict $.city' ERROR ON ERROR) FROM profiles WHERE id = 3
+columns: json_value text
+error 2203A: instruction 7 (json_path c1, r1, L8): JSON object does not contain key "city"
+> SELECT JSON_VALUE(doc, 'lax $.city' ERROR ON ERROR) FROM profiles WHERE id = 3
+columns: json_value text
+(NULL)
+1 row, 0 changes
+> SELECT JSON_VALUE(doc, '$.tags' ERROR ON ERROR) FROM profiles WHERE id = 1
+columns: json_value text
+error 2203F: instruction 9 (json_scalar r0, r5, L10): JSON path expression in JSON_VALUE must return single scalar item
+> SELECT JSON_VALUE(doc, '$.city' ERROR ON EMPTY) FROM profiles
+error 0A000: ERROR ON EMPTY is not supported in platodb (a strict path makes a missing member an error)
+LINE 1: SELECT JSON_VALUE(doc, '$.city' ERROR ON EMPTY) FROM profiles
+               ^
+> EXPLAIN SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE id = 2
+.program select.profiles
+.reg r0 text
+.reg r1 json
+.reg r2 int
+.reg r3 bytes
+.reg r4 bytes
+.reg r5 json
+.reg r6 text
+.const k0 2
+.cursor c0 profiles read
+.items c1 '$.name'
+.result json_value text
+
+        load r2, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        make_key r3, r2..r2          ; 3
+        seek_eq c0, r3, L13          ; 4
+        value r4, c0                 ; 5
+        column r1, r4, 0             ; 6
+        json_path c1, r1, L8         ; 7
+L8:     json_one r5, c1, L11         ; 8
+        json_scalar r0, r5, L11      ; 9
+        jump L12                     ; 10
+L11:    move r0, r6                  ; 11
+L12:    emit r0..r0                  ; 12
+L13:    halt                         ; 13
+> SELECT id, JSON_QUERY(doc, '$.links[*].url' WITH WRAPPER), JSON_QUERY(doc, '$.links[0]'), JSON_QUERY(doc, '$.tags[*]' WITH CONDITIONAL WRAPPER) FROM profiles
+columns: id int, json_query json, json_query json, json_query json
+(1, json'["g/kalo", "b/kalo"]', json'{"kind": "github", "url": "g/kalo"}', json'["rust", "go"]')
+(2, NULL, NULL, NULL)
+(3, NULL, NULL, NULL)
+(4, json'["g/cy"]', json'{"kind": "github", "url": "g/cy"}', NULL)
+4 rows, 0 changes
+> SELECT JSON_QUERY(doc, '$.tags[*]') FROM profiles WHERE id = 1
+columns: json_query json
+(NULL)
+1 row, 0 changes
+> SELECT JSON_QUERY(doc, '$.tags[*]' ERROR ON ERROR) FROM profiles WHERE id = 1
+columns: json_query json
+error 22034: instruction 8 (json_one r0, c1, L9): JSON path expression must return single item
+> SELECT JSON_QUERY(doc, '$.settings' RETURNING text EMPTY OBJECT ON EMPTY) FROM profiles WHERE id = 2
+columns: json_query text
+('{}')
+1 row, 0 changes
+> SELECT id FROM profiles WHERE JSON_EXISTS(doc, '$.links ? (@.kind == "github")')
+columns: id int
+(1)
+(4)
+2 rows, 0 changes
+> SELECT id, JSON_EXISTS(doc, '$.settings.theme'), JSON_EXISTS(doc, 'strict $.links[5]'), JSON_EXISTS(doc, 'lax $.links[5]') FROM profiles WHERE id = 1
+columns: id int, json_exists bool, json_exists bool, json_exists bool
+(1, false, false, false)
+1 row, 0 changes
+> SELECT JSON_EXISTS(doc, 'strict $.links[5]' ERROR ON ERROR) FROM profiles WHERE id = 1
+columns: json_exists bool
+error 22033: instruction 8 (json_path c1, r1, L9): jsonpath array subscript is out of bounds
+> SELECT id FROM profiles WHERE JSON_EXISTS(doc, '$ ? (@.age > 30)')
+columns: id int
+(1)
+1 row, 0 changes
+> SELECT JSON_QUERY(doc, '$.links ? (@.kind != "blog" && exists (@.url)).url' WITH WRAPPER), JSON_QUERY(doc, '$.links.kind' WITH WRAPPER), JSON_QUERY(doc, 'strict $.links.kind' WITH WRAPPER) FROM profiles WHERE id = 1
+columns: json_query json, json_query json, json_query json
+(json'["g/kalo"]', json'["github", "blog"]', NULL)
+1 row, 0 changes
+> SELECT JSON_VALUE(doc, '$.links[last].url'), JSON_QUERY(doc, '$.tags[0 to last]' WITH WRAPPER), JSON_QUERY(doc, '$.*' WITH WRAPPER) FROM profiles WHERE id = 4
+columns: json_value text, json_query json, json_query json
+('g/cy', NULL, json'["Pune", [{"kind": "github", "url": "g/cy"}], "Cy"]')
+1 row, 0 changes
+> SELECT JSON_VALUE(doc, '$.links[') FROM profiles
+error 42601: syntax error in JSON path at position 8: expected an array index
+LINE 1: SELECT JSON_VALUE(doc, '$.links[') FROM profiles
+                               ^
+> SELECT p.id, jt.n, jt.kind, jt.url FROM profiles p, JSON_TABLE(p.doc, '$.links[*]' COLUMNS (n FOR ORDINALITY, kind text PATH '$.kind', url text)) AS jt ORDER BY 1, 2
+columns: id int, n int, kind text, url text
+(1, 1, 'github', 'g/kalo')
+(1, 2, 'blog', 'b/kalo')
+(4, 1, 'github', 'g/cy')
+3 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT jt.kind, count(*) FROM profiles p, JSON_TABLE(p.doc, '$.links[*]' COLUMNS (kind text)) jt WHERE jt.kind <> 'blog' GROUP BY jt.kind
+1 scan profiles AS p (est 1000 rows, cost 3000)
+2 nested loop, items of '$.links[*]' in p.doc: JSON_TABLE jt, filter jt.kind <> 'blog'
+then group by, in a sorter
+> SELECT jt.kind, count(*) FROM profiles p, JSON_TABLE(p.doc, '$.links[*]' COLUMNS (kind text)) jt WHERE jt.kind <> 'blog' GROUP BY jt.kind
+columns: kind text, count int
+('github', 2)
+1 row, 0 changes
+> SELECT * FROM JSON_TABLE('[1, "2", 3.5, {"a": 1}, null]', '$[*]' COLUMNS (i FOR ORDINALITY, v int PATH '$', t text PATH '$', j json PATH '$', a bool EXISTS PATH '$.a'))
+columns: i int, v int, t text, j json, a bool
+(1, 1, '1', json'1', false)
+(2, 2, '2', json'"2"', false)
+(3, NULL, '3.5', json'3.5', false)
+(4, NULL, NULL, json'{"a": 1}', true)
+(5, NULL, NULL, json'null', false)
+5 rows, 0 changes
+> SELECT * FROM JSON_TABLE(1, '$' COLUMNS (v int))
+error 42804: JSON_TABLE needs a json document, not int
+LINE 1: SELECT * FROM JSON_TABLE(1, '$' COLUMNS (v int))
+                                 ^
+> CREATE TABLE cities (name text PRIMARY KEY, country text)
+created table cities (text) -> (text)
+> INSERT INTO cities VALUES ('Pune', 'India'), ('Oslo', 'Norway')
+0 rows, 2 changes
+> EXPLAIN QUERY PLAN SELECT JSON_VALUE(p.doc, '$.name'), c.country FROM profiles p, cities c WHERE c.name = JSON_VALUE(p.doc, '$.city') ORDER BY 1
+1 scan profiles AS p (est 1000 rows, cost 3000)
+2 nested loop, seek cities AS c by its key (c.name = JSON_VALUE(p.doc, '$.city')) (est 1000 rows, cost 7000)
+then order by, in a sorter
+> SELECT JSON_VALUE(p.doc, '$.name'), c.country FROM profiles p, cities c WHERE c.name = JSON_VALUE(p.doc, '$.city') ORDER BY 1
+columns: json_value text, country text
+('Ada', 'Norway')
+('Cy', 'India')
+('Kalo', 'India')
+3 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT id FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Pune'
+1 scan profiles, filter JSON_VALUE(doc, '$.city') = 'Pune' (est 5 rows, cost 3000)
+> CREATE INDEX profiles_city ON profiles (JSON_VALUE(doc, '$.city'))
+created index profiles_city on profiles, 4 entries
+> EXPLAIN SELECT id FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Pune'
+.program select.profiles
+.reg r0 int
+.reg r1 text
+.reg r2 bytes
+.reg r3 bytes
+.reg r4 bool
+.const k0 'Pune'
+.cursor c0 profiles read
+.cursor c1 profiles_city read
+.result id int
+
+        load r1, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        make_key r2, r1..r1          ; 4
+        seek_ge c1, r2, L12          ; 5
+L6:     key r3, c1                   ; 6
+        starts_with r4, r3, r2       ; 7
+        jump_if_not r4, L12          ; 8
+        key_column r0, r3, 1         ; 9
+        emit r0..r0                  ; 10
+        next c1, L6                  ; 11
+L12:    halt                         ; 12
+> SELECT id FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Pune'
+columns: id int
+(1)
+(4)
+2 rows, 0 changes
+> SELECT id FROM profiles WHERE JSON_VALUE(doc, 'lax $."city"') = 'Pune'
+columns: id int
+(1)
+(4)
+2 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT id FROM profiles WHERE JSON_VALUE(doc, '$.city' RETURNING text DEFAULT 'x' ON EMPTY) = 'Pune'
+1 scan profiles, filter JSON_VALUE(doc, '$.city' DEFAULT 'x' ON EMPTY) = 'Pune' (est 5 rows, cost 3000)
+> CREATE INDEX profiles_age ON profiles (JSON_VALUE(doc, '$.age' RETURNING int))
+created index profiles_age on profiles, 4 entries
+> SELECT id, JSON_VALUE(doc, '$.age' RETURNING int) FROM profiles WHERE JSON_VALUE(doc, '$.age' RETURNING int) > 30
+columns: id int, json_value int
+(1, 31)
+(2, 40)
+2 rows, 0 changes
+> EXPLAIN INSERT INTO profiles VALUES (5, '{"city": "Lima", "age": 5}')
+.program insert.profiles
+.reg r0 int
+.reg r1 json
+.reg r2 bytes
+.reg r3 bytes
+.reg r4 int
+.reg r5 json
+.reg r6 bytes
+.reg r7 int
+.reg r8 int
+.reg r9 bytes
+.reg r10 text
+.reg r11 json
+.reg r12 bytes
+.reg r13 text
+.reg r14 int
+.reg r15 bytes
+.const k0 5
+.const k1 json'{"age": 5, "city": "Lima"}'
+.const k2 NULL
+.cursor c0 profiles write
+.cursor c1 profiles_age write
+.cursor c2 profiles_city write
+.items c3 '$.age'
+.items c4 '$.city'
+
+        begin write                  ; 0
+        open c0                      ; 1
+        open c1                      ; 2
+        open c2                      ; 3
+        load r0, k0                  ; 4
+        load r1, k1                  ; 5
+        make_key r2, r0..r0          ; 6
+        make_row r3, r1..r1          ; 7
+        insert c0, r2, r3            ; 8
+        json_path c3, r1, L10        ; 9
+L10:    json_one r5, c3, L13         ; 10
+        json_scalar r4, r5, L13      ; 11
+        jump L14                     ; 12
+L13:    load r4, k2                  ; 13
+L14:    move r7, r4                  ; 14
+        move r8, r0                  ; 15
+        make_key r6, r7..r8          ; 16
+        make_row r9, r2..r2          ; 17
+        insert c1, r6, r9            ; 18
+        json_path c4, r1, L20        ; 19
+L20:    json_one r11, c4, L23        ; 20
+        json_scalar r10, r11, L23    ; 21
+        jump L24                     ; 22
+L23:    load r10, k2                 ; 23
+L24:    move r13, r10                ; 24
+        move r14, r0                 ; 25
+        make_key r12, r13..r14       ; 26
+        make_row r15, r2..r2         ; 27
+        insert c2, r12, r15          ; 28
+        halt                         ; 29
+> INSERT INTO profiles VALUES (5, '{"city": "Lima", "age": 5}')
+0 rows, 3 changes
+> UPDATE profiles SET doc = '{"name": "Cy", "city": "Oslo"}' WHERE JSON_VALUE(doc, '$.city') = 'Pune' AND id = 4
+0 rows, 5 changes
+> DELETE FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Lima'
+0 rows, 3 changes
+> SELECT id, JSON_VALUE(doc, '$.city') FROM profiles WHERE JSON_VALUE(doc, '$.city') IS NOT NULL ORDER BY 2, 1
+columns: id int, json_value text
+(2, 'Oslo')
+(4, 'Oslo')
+(1, 'Pune')
+3 rows, 0 changes
+> CREATE INDEX bad ON profiles (JSON_QUERY(doc, '$.tags'))
+error 0A000: a path index is JSON_VALUE(column, 'path' [RETURNING type]) in platodb
+LINE 1: CREATE INDEX bad ON profiles (JSON_QUERY(doc, '$.tags'))
+                                      ^
+> CREATE INDEX bad ON profiles (JSON_VALUE(doc, '$.city' DEFAULT 'x' ON EMPTY))
+error 0A000: a path index is JSON_VALUE(column, 'path' [RETURNING type]) in platodb
+LINE 1: CREATE INDEX bad ON profiles (JSON_VALUE(doc, '$.city' DEFAULT 'x' ON EMPTY))
+                                      ^
+> CREATE INDEX bad ON profiles (JSON_VALUE(id, '$.city'))
+error 42804: JSON_VALUE needs a json document, not int
+LINE 1: CREATE INDEX bad ON profiles (JSON_VALUE(id, '$.city'))
+                                                 ^
+> CREATE INDEX bad ON profiles (length(doc))
+error 0A000: platodb indexes columns, and paths with JSON_VALUE
+LINE 1: CREATE INDEX bad ON profiles (length(doc))
+                                      ^
+> SELECT JSON_VALUE(id, '$.a') FROM profiles
+error 42804: JSON_VALUE needs a json document, not int
+LINE 1: SELECT JSON_VALUE(id, '$.a') FROM profiles
+                          ^
+> SELECT JSON_VALUE(doc, '$.a' RETURNING json) FROM profiles
+error 42804: JSON_VALUE cannot return type json
+LINE 1: SELECT JSON_VALUE(doc, '$.a' RETURNING json) FROM profiles
+                                               ^
+> SELECT JSON_QUERY(doc, '$.a' RETURNING int) FROM profiles
+error 42804: JSON_QUERY cannot return type int
+LINE 1: SELECT JSON_QUERY(doc, '$.a' RETURNING int) FROM profiles
+                                               ^
+> SELECT JSON_EXISTS(doc, '$.a' DEFAULT 1 ON ERROR) FROM profiles
+error 42601: invalid DEFAULT 1 ON ERROR behavior for JSON_EXISTS
+LINE 1: SELECT JSON_EXISTS(doc, '$.a' DEFAULT 1 ON ERROR) FROM profiles
+               ^
+> SELECT JSON_VALUE(doc, $1) FROM profiles
+error 0A000: platodb takes a JSON path as a string literal
+LINE 1: SELECT JSON_VALUE(doc, $1) FROM profiles
+                               ^
+> SELECT doc + 1 FROM profiles
+error 42883: operator does not exist: json + int
+LINE 1: SELECT doc + 1 FROM profiles
+                   ^

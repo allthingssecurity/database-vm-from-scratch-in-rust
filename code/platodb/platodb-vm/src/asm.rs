@@ -229,6 +229,19 @@ fn directive(p: &mut Program, text: &str) -> Result<(), String> {
                 mode: Mode::Hash,
             });
         }
+        // Chapter 16: an item cursor, over the items a JSON path takes
+        // from a document (spec 2.3.3): `.items c0 '$.links[*]'`.
+        (".items", [c, ..]) => {
+            declared(c, 'c', p.cursors.len(), "cursor")?;
+            let path = match parse_value(rest[c.len()..].trim()) {
+                Ok(Value::Text(t)) => t,
+                _ => return Err(format!("bad path in '{text}'")),
+            };
+            p.cursors.push(CursorDecl {
+                keyspace: path,
+                mode: Mode::Items,
+            });
+        }
         // Chapter 13: a column of the program's results, in order. A
         // name that is not a plain word is written as a text literal.
         (".result", [.., ty]) if words.len() >= 2 => {

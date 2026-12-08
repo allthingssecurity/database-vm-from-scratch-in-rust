@@ -8,6 +8,12 @@
 //! `most_common_vals`, `most_common_freqs`, `histogram_bounds`), kept
 //! as counts rather than fractions so that every build prints the same.
 //!
+//! Chapter 16: a path index's `JSON_VALUE` is a column too (a virtual
+//! one), and ANALYZE gathers its statistics, under its text as the
+//! column name, as PostgreSQL gathers them for an index's expressions.
+//! A document column keeps its counts but no values: whole documents
+//! are not what a WHERE clause compares.
+//!
 //! ANALYZE reads every row. PostgreSQL reads a sample of 300 times its
 //! statistics target (30,000 rows by default); for the tables of this
 //! book, every row is cheap, and the numbers never depend on chance.
@@ -56,14 +62,27 @@ pub struct TableStats {
 pub fn analyze(t: &Table, rows: &[Vec<Value>]) -> Vec<Vec<Value>> {
     let n = rows.len() as u64;
     let mut out = Vec::new();
-    for (c, col) in t.columns.iter().enumerate() {
+    let paths: Vec<Option<platodb_vm::jsonpath::Path>> = t
+        .virt
+        .iter()
+        .map(|v| platodb_vm::jsonpath::Path::parse(&v.path).ok())
+        .collect();
+    for c in 0..t.width() {
         // Values by their key bytes: the key encoding sorts as the
         // values do (spec 3.2), so the map's keys, sorted, are the
         // values in order.
         let mut counts: HashMap<Vec<u8>, (Value, u64)> = HashMap::new();
         let (mut nulls, mut bytes) = (0u64, 0u64);
         for r in rows {
-            let v = r.get(c).cloned().unwrap_or(Value::Null);
+            let stored = r.get(t.stored_of(c)).cloned();
+            let v = match (t.virtual_of(c), stored) {
+                (_, None) => Value::Null,
+                (None, Some(v)) => v,
+                (Some(x), Some(doc)) => match &paths[c - t.columns.len()] {
+                    Some(p) => platodb_vm::json_value(&doc, p, x.ty),
+                    None => Value::Null,
+                },
+            };
             if v == Value::Null {
                 nulls += 1;
                 continue;
@@ -72,10 +91,14 @@ pub fn analyze(t: &Table, rows: &[Vec<Value>]) -> Vec<Vec<Value>> {
             bytes += k.len() as u64;
             counts.entry(k).or_insert((v, 0)).1 += 1;
         }
-        let s = summarize(counts, nulls, bytes);
+        let mut s = summarize(counts, nulls, bytes);
+        if t.ty(c) == platodb_vm::program::Type::Json {
+            s.common.clear();
+            s.histogram.clear();
+        }
         out.push(vec![
             Value::Text(t.name.clone()),
-            Value::Text(col.name.clone()),
+            Value::Text(t.col_name(c)),
             Value::Int(n as i64),
             Value::Int(s.nulls as i64),
             Value::Int(s.distinct as i64),
@@ -187,7 +210,7 @@ pub fn values(s: &str) -> Option<Vec<Value>> {
 pub fn read(t: &Table, stat_rows: &[Vec<Value>]) -> Option<TableStats> {
     let mut ts = TableStats {
         rows: 0,
-        columns: vec![None; t.columns.len()],
+        columns: vec![None; t.width()],
     };
     let mut any = false;
     for r in stat_rows {
@@ -199,8 +222,8 @@ pub fn read(t: &Table, stat_rows: &[Vec<Value>]) -> Option<TableStats> {
             Some(Value::Int(n)) if *n >= 0 => Some(*n as u64),
             _ => None,
         };
-        let Some(c) =
-            text(1).and_then(|n| t.columns.iter().position(|x| x.name == n))
+        let Some(c) = text(1)
+            .and_then(|n| (0..t.width()).position(|c| t.col_name(c) == n))
         else {
             continue;
         };

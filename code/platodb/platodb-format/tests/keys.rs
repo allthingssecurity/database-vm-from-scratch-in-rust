@@ -30,7 +30,8 @@ fn byte_exact_vectors() {
         assert_eq!(encode_dir(&parts), want, "{line}");
         n += 1;
     }
-    assert_eq!(n, 33);
+    // 33 until chapter 16 added a document.
+    assert_eq!(n, 34);
 }
 
 /// Floats come back canonical: the key cannot tell -0.0 from 0.0 or one

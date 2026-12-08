@@ -76,6 +76,9 @@ fn arguments(p: &Program) -> Vec<Value> {
             Type::Text => Value::Text("row 3".into()),
             Type::Bytes => Value::Bytes(key::encode(&[Value::Int(3)])),
             Type::Timestamp => Value::Timestamp(crate::HOST.now),
+            Type::Json => Value::Json(
+                platodb_format::json::parse(r#"{"n": 3}"#).expect("valid json"),
+            ),
         })
         .collect()
 }

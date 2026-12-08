@@ -6,6 +6,8 @@ use std::fmt;
 
 /// One value. Text is UTF-8 by construction (a Rust `String`); bytes are
 /// anything. A timestamp is microseconds since 1970-01-01T00:00:00Z.
+/// Chapter 16: a document, as its binary encoding (spec 3.3), which only
+/// `json::parse`, `json::encode` and a validating decoder make.
 #[derive(Debug, Clone)]
 pub enum Value {
     Null,
@@ -15,6 +17,7 @@ pub enum Value {
     Text(String),
     Bytes(Vec<u8>),
     Timestamp(i64),
+    Json(Vec<u8>),
 }
 
 /// The bits every NaN becomes: positive, quiet, no payload.
@@ -42,7 +45,8 @@ pub fn fold_nocase(s: &str) -> String {
 
 impl Value {
     /// The type's place in the key order: NULL first, then bool, int,
-    /// float, text, bytes, timestamp, as their key tags are ordered.
+    /// float, text, bytes, timestamp, json, as their key tags are
+    /// ordered.
     pub fn rank(&self) -> u8 {
         match self {
             Value::Null => 0,
@@ -52,6 +56,7 @@ impl Value {
             Value::Text(_) => 4,
             Value::Bytes(_) => 5,
             Value::Timestamp(_) => 6,
+            Value::Json(_) => 7,
         }
     }
 
@@ -64,6 +69,7 @@ impl Value {
             Value::Text(_) => "text",
             Value::Bytes(_) => "bytes",
             Value::Timestamp(_) => "timestamp",
+            Value::Json(_) => "json",
         }
     }
 
@@ -82,6 +88,10 @@ impl Value {
             (Text(a), Text(b)) => a.as_bytes().cmp(b.as_bytes()),
             (Bytes(a), Bytes(b)) => a.cmp(b),
             (Timestamp(a), Timestamp(b)) => a.cmp(b),
+            // Documents order by their encodings: an order every build
+            // agrees on, equal exactly when the documents are (spec
+            // 3.3), though not one a person would choose.
+            (Json(a), Json(b)) => a.cmp(b),
             _ => self.rank().cmp(&other.rank()),
         }
     }
@@ -109,8 +119,9 @@ impl Ord for Value {
 }
 
 /// Values print as platodb literals: NULL, true, 42, 2.5, nan, inf,
-/// 'it''s', x'00ff', ts:1700000000000000. Control characters and the
-/// backslash in text print as \xNN escapes, so output stays one line.
+/// 'it''s', x'00ff', ts:1700000000000000, json'{"a": 1}'. Control
+/// characters and the backslash in text print as \xNN escapes, so
+/// output stays one line.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -122,20 +133,16 @@ impl fmt::Display for Value {
                 write!(f, "{}", if *x > 0.0 { "inf" } else { "-inf" })
             }
             Value::Float(x) => write!(f, "{x:?}"),
-            Value::Text(s) => {
-                write!(f, "'")?;
-                for c in s.chars() {
-                    match c {
-                        '\'' => write!(f, "''")?,
-                        '\\' => write!(f, "\\\\")?,
-                        c if (c as u32) < 0x20 || c == '\x7f' => {
-                            write!(f, "\\x{:02x}", c as u32)?
-                        }
-                        c => write!(f, "{c}")?,
-                    }
+            Value::Text(s) => quoted(f, s),
+            // A document as its JSON text; bytes that are not a valid
+            // encoding (a bug, never stored) print as hex.
+            Value::Json(b) => match crate::json::to_text(b) {
+                Ok(t) => {
+                    write!(f, "json")?;
+                    quoted(f, &t)
                 }
-                write!(f, "'")
-            }
+                Err(_) => write!(f, "json:x'{}'", crate::key::hex(b)),
+            },
             Value::Bytes(b) => {
                 write!(f, "x'")?;
                 for byte in b {
@@ -146,6 +153,23 @@ impl fmt::Display for Value {
             Value::Timestamp(t) => write!(f, "ts:{t}"),
         }
     }
+}
+
+/// Text as a literal: in quotes, `'` doubled, control characters and
+/// the backslash as \xNN and \\.
+fn quoted(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
+    write!(f, "'")?;
+    for c in s.chars() {
+        match c {
+            '\'' => write!(f, "''")?,
+            '\\' => write!(f, "\\\\")?,
+            c if (c as u32) < 0x20 || c == '\x7f' => {
+                write!(f, "\\x{:02x}", c as u32)?
+            }
+            c => write!(f, "{c}")?,
+        }
+    }
+    write!(f, "'")
 }
 
 #[cfg(test)]

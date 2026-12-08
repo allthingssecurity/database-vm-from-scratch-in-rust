@@ -18,6 +18,9 @@
 //! `PLATODB_DISABLE=hash,nested,index` keeps the planner from choosing
 //! those join methods (hash joins, nested loops that scan, nested loops
 //! that seek), unless nothing else can do the join: to compare plans.
+//!
+//! Chapter 16: a run that read documents adds the items its SQL/JSON
+//! paths selected.
 
 use crate::inspect::options;
 use crate::kv;
@@ -94,6 +97,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         let n = db.page_fetches() - before;
                         let w = if n == 1 { "fetch" } else { "fetches" };
                         line.push_str(&format!(", {n} page {w}"));
+                    }
+                    if s.json_items > 0 {
+                        line.push_str(&format!(
+                            ", {} from paths",
+                            kv::count(s.json_items, "item")
+                        ));
                     }
                     if s.sorted > 0 {
                         line.push_str(&format!(

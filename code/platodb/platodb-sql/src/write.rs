@@ -43,9 +43,21 @@ pub fn index_key(
     col: &dyn Fn(usize) -> u32,
 ) -> u32 {
     let (t, ix) = (&s.table, &s.indexes[i]);
-    let mut regs: Vec<u32> = ix.columns.iter().map(|c| col(c.0)).collect();
-    let mut tys: Vec<Type> =
-        ix.columns.iter().map(|c| t.columns[c.0].ty).collect();
+    // Chapter 16: a path's value, computed from the row's document.
+    let term = |g: &mut Gen, c: usize| match t.virtual_of(c) {
+        None => col(c),
+        Some(v) => {
+            let r = g.reg(v.ty);
+            let j = crate::json::virtual_expr(v, v.doc);
+            crate::json::emit(g, &j, col(v.doc), r);
+            r
+        }
+    };
+    let mut regs: Vec<u32> = Vec::new();
+    for c in &ix.columns {
+        regs.push(term(g, c.0));
+    }
+    let mut tys: Vec<Type> = ix.columns.iter().map(|c| t.ty(c.0)).collect();
     let mut dirs: Vec<Dir> = ix.columns.iter().map(|c| c.1).collect();
     let n = regs.len();
     for &k in &t.key {
@@ -57,8 +69,11 @@ pub fn index_key(
     let nullable: Vec<u32> = ix
         .columns
         .iter()
-        .filter(|c| !t.columns[c.0].not_null)
-        .map(|c| col(c.0))
+        .enumerate()
+        .filter(|(_, c)| {
+            t.virtual_of(c.0).is_some() || !t.columns[c.0].not_null
+        })
+        .map(|(j, _)| regs[j])
         .collect();
     if !ix.unique {
         query::make_key_into(g, dst, &regs, &tys, &dirs);
@@ -427,9 +442,25 @@ fn bind_filter(
     Ok(c)
 }
 
-/// The columns' registers: one per column, for every column.
+/// The columns' registers: one per stored column; a virtual column
+/// (chapter 16) gets one when a test reads it.
 fn homes(g: &mut Gen, t: &Table) {
-    g.home = t.columns.iter().map(|c| Some(g.reg(c.ty))).collect();
+    g.home = (0..t.width())
+        .map(|c| (c < t.columns.len()).then(|| g.reg(t.ty(c))))
+        .collect();
+}
+
+/// The columns `es` read get registers, if they have none yet.
+fn homes_for(g: &mut Gen, t: &Table, es: &[TExpr]) {
+    let mut cols = Vec::new();
+    for e in es {
+        e.columns(&mut cols);
+    }
+    for c in cols {
+        if g.home[c].is_none() {
+            g.home[c] = Some(g.reg(t.ty(c)));
+        }
+    }
 }
 
 pub fn delete(
@@ -440,6 +471,7 @@ pub fn delete(
     let t = &s.table;
     let mut b = Binder::new(Scope::one(t, t.name.clone()));
     let filter = bind_filter(&mut b, &d.filter)?;
+    let filter = virtualize(t, filter);
     let params = param_types(&b)?;
     let mut g = Gen::new(format!("delete.{}", t.name));
     g.params = g.regs(&params, true);
@@ -452,15 +484,16 @@ pub fn delete(
     }
     let mut used = first.clone();
     for ix in &s.indexes {
-        for c in ix.columns.iter().map(|c| c.0).chain(t.key.iter().copied()) {
+        let cols = ix.columns.iter().map(|c| t.stored_of(c.0));
+        for c in cols.chain(t.key.iter().copied()) {
             if !used.contains(&c) {
                 used.push(c);
             }
         }
     }
-    g.home = vec![None; t.columns.len()];
+    g.home = vec![None; t.width()];
     for &c in &used {
-        g.home[c] = Some(g.reg(t.columns[c].ty));
+        g.home[c] = Some(g.reg(t.ty(c)));
     }
     g.hoist = true;
     hoist_all(&mut g, &access, &rest, &[]);
@@ -574,6 +607,7 @@ pub fn update(
         set.push((n, v));
     }
     let filter = bind_filter(&mut b, &u.filter)?;
+    let filter = virtualize(t, filter);
     let params = param_types(&b)?;
     let mut g = Gen::new(format!("update.{}", t.name));
     g.params = g.regs(&params, true);
@@ -583,7 +617,8 @@ pub fn update(
     // all of them when the key changes (every entry holds the key).
     let affected: Vec<usize> = (0..s.indexes.len())
         .filter(|&i| {
-            moves_key || s.indexes[i].columns.iter().any(|c| sets(c.0))
+            moves_key
+                || s.indexes[i].columns.iter().any(|c| sets(t.stored_of(c.0)))
         })
         .collect();
     let every: Vec<usize> = (0..t.columns.len()).collect();
@@ -600,6 +635,7 @@ pub fn update(
     }
     let used: Vec<usize> = (0..t.columns.len()).collect();
     homes(&mut g, t);
+    homes_for(&mut g, t, &rest);
     g.hoist = true;
     let set_exprs: Vec<&TExpr> = set.iter().map(|x| &x.1).collect();
     hoist_all(&mut g, &access, &rest, &set_exprs);
@@ -702,9 +738,7 @@ pub fn update(
             let k = g.reg(Type::Bytes);
             g.op(Op::Key, [k, cs, 0]);
             let miss = g.op(Op::SeekEq, [tc, k, 0]);
-            g.home = (0..t.columns.len())
-                .map(|c| Some(g.reg(t.columns[c].ty)))
-                .collect();
+            homes(&mut g, t);
             let mut sc2 = Scan {
                 tc,
                 base: 0,
@@ -728,4 +762,13 @@ pub fn update(
     }
     g.op(Op::Halt, [0, 0, 0]);
     Ok(g.finish())
+}
+
+/// Chapter 16: the paths of a filter that a path index holds, as its
+/// virtual columns, so the planner can seek the index.
+fn virtualize(t: &Table, filter: Vec<TExpr>) -> Vec<TExpr> {
+    filter
+        .into_iter()
+        .map(|e| crate::json::virtualize(e, &[(t, 0)]))
+        .collect()
 }

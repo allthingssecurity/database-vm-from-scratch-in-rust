@@ -21,6 +21,11 @@ pub fn disassemble(p: &Program) -> String {
         let _ = match c.mode {
             Mode::Sort => writeln!(out, ".sorter c{i}"),
             Mode::Hash => writeln!(out, ".hash c{i}"),
+            Mode::Items => writeln!(
+                out,
+                ".items c{i} {}",
+                platodb_format::Value::Text(c.keyspace.clone())
+            ),
             m => writeln!(out, ".cursor c{i} {} {}", c.keyspace, m.name()),
         };
     }

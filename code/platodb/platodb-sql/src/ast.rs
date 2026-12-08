@@ -52,16 +52,21 @@ pub enum Stmt {
     /// the plan the planner chose, with its estimates, and for ANALYZE
     /// the counts of a run beside them.
     ExplainPlan(Box<Stmt>, bool),
+    /// Chapter 16. `CREATE COLLECTION name`: a table of documents,
+    /// `(id int PRIMARY KEY, doc json NOT NULL)`.
+    CreateCollection(Ident),
 }
 
-/// `CREATE [UNIQUE] INDEX name ON table (col [ASC|DESC], ...)`
+/// `CREATE [UNIQUE] INDEX name ON table (term [ASC|DESC], ...)`
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateIndex {
     pub name: Ident,
     pub table: Ident,
     pub unique: bool,
-    /// Each column, and true if it is descending.
-    pub columns: Vec<(Ident, bool)>,
+    /// Each term, and true if it is descending. A term is a column, or
+    /// (chapter 16) `JSON_VALUE(col, 'path' [RETURNING type])`: a path
+    /// index.
+    pub columns: Vec<(Expr, bool)>,
 }
 
 /// `UPDATE t SET col = e, ... [WHERE e]`
@@ -153,6 +158,83 @@ pub enum Item {
 pub struct TableRef {
     pub name: Ident,
     pub alias: Option<Ident>,
+    /// Chapter 16: `JSON_TABLE(...)`, whose rows are the items of a
+    /// path in a document; `name` is then `json_table`.
+    pub json: Option<Box<JsonTable>>,
+}
+
+/// Chapter 16. `JSON_TABLE(doc, 'path' COLUMNS (col ..., ...))`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonTable {
+    pub doc: Expr,
+    pub path: Str,
+    pub columns: Vec<JtColumn>,
+}
+
+/// A column of JSON_TABLE: `n FOR ORDINALITY`, `n type [PATH 'p']`, or
+/// `n type EXISTS [PATH 'p']`. Without PATH, the path is `$.n`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JtColumn {
+    pub name: Ident,
+    pub kind: JtKind,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum JtKind {
+    Ordinality,
+    Value(TypeName, Option<Str>),
+    Exists(TypeName, Option<Str>),
+}
+
+/// A string literal and where it was: a JSON path, whose errors point
+/// into the SQL text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Str {
+    pub text: String,
+    pub pos: Pos,
+}
+
+/// Chapter 16: the SQL/JSON query functions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonFunc {
+    Value,
+    Query,
+    Exists,
+}
+
+/// JSON_QUERY's array wrapper.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrapper {
+    Without,
+    Conditional,
+    Unconditional,
+}
+
+/// What a SQL/JSON function gives ON EMPTY or ON ERROR.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Behavior {
+    Null,
+    Error,
+    True,
+    False,
+    Unknown,
+    EmptyArray,
+    EmptyObject,
+    Default(Box<Expr>),
+}
+
+/// `JSON_VALUE(doc, 'path' [RETURNING t] [b ON EMPTY] [b ON ERROR])`,
+/// `JSON_QUERY(... [WITH [CONDITIONAL|UNCONDITIONAL] WRAPPER] ...)`,
+/// `JSON_EXISTS(doc, 'path' [b ON ERROR])`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonCall {
+    pub func: JsonFunc,
+    pub doc: Expr,
+    pub path: Str,
+    pub returning: Option<TypeName>,
+    pub wrapper: Wrapper,
+    pub on_empty: Option<Behavior>,
+    pub on_error: Option<Behavior>,
 }
 
 /// One table of FROM (chapter 15) and how it was joined to the tables
@@ -250,6 +332,8 @@ pub enum Kind {
     In(Box<Expr>, Vec<Expr>, bool),
     /// `e [NOT] LIKE p`.
     Like(Box<Expr>, Box<Expr>, bool),
+    /// Chapter 16: JSON_VALUE, JSON_QUERY, JSON_EXISTS.
+    Json(Box<JsonCall>),
 }
 
 impl BinOp {
@@ -481,7 +565,80 @@ impl fmt::Display for Expr {
                 let r = bp::RANGE.1;
                 write!(f, "{} {n}LIKE {}", At(e, r), At(p, r))
             }
+            Kind::Json(j) => write!(f, "{j}"),
         }
+    }
+}
+
+impl fmt::Display for Behavior {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Behavior::Null => write!(f, "NULL"),
+            Behavior::Error => write!(f, "ERROR"),
+            Behavior::True => write!(f, "TRUE"),
+            Behavior::False => write!(f, "FALSE"),
+            Behavior::Unknown => write!(f, "UNKNOWN"),
+            Behavior::EmptyArray => write!(f, "EMPTY ARRAY"),
+            Behavior::EmptyObject => write!(f, "EMPTY OBJECT"),
+            Behavior::Default(e) => write!(f, "DEFAULT {e}"),
+        }
+    }
+}
+
+impl fmt::Display for JsonCall {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self.func {
+            JsonFunc::Value => "JSON_VALUE",
+            JsonFunc::Query => "JSON_QUERY",
+            JsonFunc::Exists => "JSON_EXISTS",
+        };
+        write!(f, "{name}({}, {}", self.doc, quote(&self.path.text))?;
+        if let Some(t) = &self.returning {
+            write!(f, " RETURNING {}", t.name)?;
+        }
+        match self.wrapper {
+            Wrapper::Without => {}
+            Wrapper::Conditional => write!(f, " WITH CONDITIONAL WRAPPER")?,
+            Wrapper::Unconditional => write!(f, " WITH WRAPPER")?,
+        }
+        if let Some(b) = &self.on_empty {
+            write!(f, " {b} ON EMPTY")?;
+        }
+        if let Some(b) = &self.on_error {
+            write!(f, " {b} ON ERROR")?;
+        }
+        write!(f, ")")
+    }
+}
+
+impl fmt::Display for JsonTable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let cols: Vec<String> = self
+            .columns
+            .iter()
+            .map(|c| {
+                let path = |p: &Option<Str>| match p {
+                    Some(p) => format!(" PATH {}", quote(&p.text)),
+                    None => String::new(),
+                };
+                match &c.kind {
+                    JtKind::Ordinality => format!("{} FOR ORDINALITY", c.name),
+                    JtKind::Value(t, p) => {
+                        format!("{} {}{}", c.name, t.name, path(p))
+                    }
+                    JtKind::Exists(t, p) => {
+                        format!("{} {} EXISTS{}", c.name, t.name, path(p))
+                    }
+                }
+            })
+            .collect();
+        write!(
+            f,
+            "JSON_TABLE({}, {} COLUMNS ({}))",
+            self.doc,
+            quote(&self.path.text),
+            cols.join(", ")
+        )
     }
 }
 
@@ -493,6 +650,7 @@ impl fmt::Display for Stmt {
             Stmt::ExplainPlan(s, true) => write!(f, "EXPLAIN ANALYZE {s}"),
             Stmt::Analyze(None) => write!(f, "ANALYZE"),
             Stmt::Analyze(Some(t)) => write!(f, "ANALYZE {t}"),
+            Stmt::CreateCollection(n) => write!(f, "CREATE COLLECTION {n}"),
             Stmt::CreateTable(c) => {
                 let mut parts: Vec<String> = c
                     .columns
@@ -590,7 +748,10 @@ impl fmt::Display for Stmt {
                         Join::Cross => write!(f, " CROSS JOIN ")?,
                         Join::On(_) => write!(f, " JOIN ")?,
                     }
-                    write!(f, "{}", it.table.name)?;
+                    match &it.table.json {
+                        Some(j) => write!(f, "{j}")?,
+                        None => write!(f, "{}", it.table.name)?,
+                    }
                     if let Some(a) = &it.table.alias {
                         write!(f, " AS {a}")?;
                     }

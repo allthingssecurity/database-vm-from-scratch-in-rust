@@ -9,6 +9,8 @@
 //!          int, timestamp: zigzag varint
 //!          float: 8 bytes, little-endian IEEE 754
 //!          text, bytes: length:varint, then the bytes
+//!          json (chapter 16): length:varint, then the document's
+//!          encoding (spec 3.3), checked when read
 //! ```
 
 use crate::value::{CANONICAL_NAN, Value};
@@ -22,6 +24,7 @@ pub const T_FLOAT: u8 = 4;
 pub const T_TEXT: u8 = 5;
 pub const T_BYTES: u8 = 6;
 pub const T_TIMESTAMP: u8 = 7;
+pub const T_JSON: u8 = 8;
 
 /// Spec 3.5: at most 4,096 columns in a row.
 pub const MAX_COLUMNS: u64 = 4096;
@@ -39,6 +42,7 @@ pub fn encode(values: &[Value]) -> Vec<u8> {
             Value::Text(_) => T_TEXT,
             Value::Bytes(_) => T_BYTES,
             Value::Timestamp(_) => T_TIMESTAMP,
+            Value::Json(_) => T_JSON,
         });
     }
     for v in values {
@@ -58,7 +62,7 @@ pub fn encode(values: &[Value]) -> Vec<u8> {
                 out.extend_from_slice(&bits.to_le_bytes());
             }
             Value::Text(s) => put_bytes(&mut out, s.as_bytes()),
-            Value::Bytes(b) => put_bytes(&mut out, b),
+            Value::Bytes(b) | Value::Json(b) => put_bytes(&mut out, b),
             Value::Null | Value::Bool(_) => {}
         }
     }
@@ -105,6 +109,16 @@ pub fn decode(buf: &[u8]) -> Result<Vec<Value>, FormatError> {
                 }
                 Value::Float(f)
             }
+            // A document read from a file is checked before any
+            // reader trusts its offsets (spec 3.3).
+            T_JSON => {
+                let len = varint::get(buf, &mut pos)?;
+                let body_at = pos;
+                let len = usize::try_from(len).unwrap_or(usize::MAX);
+                let b = take(buf, &mut pos, len, "json")?;
+                crate::json::validate(b).map_err(|e| shift(e, body_at))?;
+                Value::Json(b.to_vec())
+            }
             T_TEXT | T_BYTES => {
                 let len = varint::get(buf, &mut pos)?;
                 let body_at = pos;
@@ -132,6 +146,40 @@ pub fn decode(buf: &[u8]) -> Result<Vec<Value>, FormatError> {
         return Err(FormatError::Trailing { offset: pos });
     }
     Ok(values)
+}
+
+/// An error inside a nested value, with its offset made relative to the
+/// whole row.
+fn shift(e: FormatError, by: usize) -> FormatError {
+    use FormatError::*;
+    match e {
+        Truncated { what, offset } => Truncated {
+            what,
+            offset: offset + by,
+        },
+        BadTag { tag, offset } => BadTag {
+            tag,
+            offset: offset + by,
+        },
+        NotCanonical { what, offset } => NotCanonical {
+            what,
+            offset: offset + by,
+        },
+        BadUtf8 { offset } => BadUtf8 {
+            offset: offset + by,
+        },
+        BadVarint { offset } => BadVarint {
+            offset: offset + by,
+        },
+        Trailing { offset } => Trailing {
+            offset: offset + by,
+        },
+        BadJson { what, offset } => BadJson {
+            what,
+            offset: offset + by,
+        },
+        e => e,
+    }
 }
 
 fn take<'a>(

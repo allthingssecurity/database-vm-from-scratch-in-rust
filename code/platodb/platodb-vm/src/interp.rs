@@ -37,6 +37,7 @@ use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
 use crate::hash::HashTable;
 use crate::host::{Host, splitmix64};
+use crate::jsonpath::Path;
 use crate::op::{Instr, Op};
 use crate::program::{Mode, Program, Type};
 use crate::sort::Sorter;
@@ -79,6 +80,8 @@ pub struct Stats {
     pub hash_batches: u64,
     pub hash_pages_written: u64,
     pub hash_pages_read: u64,
+    /// Chapter 16: the items JSON paths selected from documents.
+    pub json_items: u64,
 }
 
 /// An error a program can see: a SQLSTATE where one fits, the message,
@@ -147,10 +150,23 @@ enum Slot {
     Temp,
 }
 
-/// What a sorter or hash table cursor holds (chapters 14 and 15).
+/// What a sorter, hash table or item cursor holds (chapters 14, 15
+/// and 16).
 enum Temp {
     Sort(Sorter),
     Hash(HashTable),
+    Items(Items),
+}
+
+/// An item cursor (chapter 16, spec 2.3.3): its path, parsed once, and
+/// the items `json_path` last found with it, copied out of the document
+/// so that the register may change while the cursor is read.
+struct Items {
+    path: Path,
+    list: Vec<Vec<u8>>,
+    /// The item the cursor stands on; None before the first and after
+    /// the last.
+    at: Option<usize>,
 }
 
 /// Where a cursor's keyspace is, as the catalog said when the
@@ -568,7 +584,9 @@ impl<'p, 'h> Machine<'p, 'h> {
     fn begin(&mut self, pager: &Pager, mode: Mode) -> Result<(), StoreError> {
         let uses_kv = self.p.cursors.iter().any(|c| c.keyspace == KV);
         match mode {
-            Mode::Read | Mode::Sort | Mode::Hash => pager.begin()?,
+            Mode::Read | Mode::Sort | Mode::Hash | Mode::Items => {
+                pager.begin()?
+            }
             Mode::Write => {
                 pager.begin_write()?;
                 // Chapter 5's tree is made by the first write transaction
@@ -792,11 +810,120 @@ impl<'p, 'h> Machine<'p, 'h> {
                 self.retire(a);
                 cur[a] = Cur::Closed;
             }
-            Op::First if matches!(cur[a], Cur::Temp) => {
-                let Some(Temp::Sort(s)) = self.temps[a].as_mut() else {
-                    unreachable!("first on a hash table is refused above");
+            // Spec 8.2.12 (chapter 16): the items of the path in the
+            // document. An error (strict mode) jumps to `c`; with `c` the
+            // next instruction there is nowhere else to go, so the error
+            // is raised instead, as ERROR ON ERROR asks.
+            Op::JsonPath => {
+                let it = match self.temps[a].take() {
+                    Some(Temp::Items(it)) => it,
+                    _ => {
+                        let text = &self.p.cursors[a].keyspace;
+                        let path = Path::parse(text)
+                            .map_err(|e| fault(e.code, e.msg))?;
+                        Items {
+                            path,
+                            list: Vec::new(),
+                            at: None,
+                        }
+                    }
                 };
-                if !s.first(self.host)? {
+                let mut it = it;
+                it.list.clear();
+                it.at = None;
+                cur[a] = Cur::Temp;
+                let r = match &self.regs[b] {
+                    Value::Null => Ok(()),
+                    Value::Json(doc) => match it.path.eval(doc) {
+                        Ok(items) => {
+                            it.list
+                                .extend(items.into_iter().map(<[u8]>::to_vec));
+                            Ok(())
+                        }
+                        Err(e) => Err(fault(e.code, e.msg)),
+                    },
+                    v => Err(fault(
+                        "42804",
+                        format!("r{b} should hold json, it holds {v}"),
+                    )),
+                };
+                self.stats.json_items += it.list.len() as u64;
+                self.temps[a] = Some(Temp::Items(it));
+                if let Err(f) = r {
+                    if f.code == Some("42804") || c == self.pc {
+                        return Err(f);
+                    }
+                    self.pc = c;
+                }
+            }
+            Op::JsonScalar => {
+                let r = match &self.regs[b] {
+                    Value::Null => Ok(Value::Null),
+                    Value::Json(item) => json_scalar(item, self.p.regs[a].ty),
+                    v => Err(fault(
+                        "42804",
+                        format!("r{b} should hold json, it holds {v}"),
+                    )),
+                };
+                match r {
+                    Ok(v) => self.set(a, v)?,
+                    Err(f) if f.code == Some("42804") || c == self.pc => {
+                        return Err(f);
+                    }
+                    Err(_) => {
+                        self.set(a, Value::Null)?;
+                        self.pc = c;
+                    }
+                }
+            }
+            // The cursor's one item; NULL for none. More than one is an
+            // error, with `json_path`'s rule for `c`.
+            Op::JsonOne => {
+                let Some(Temp::Items(it)) = self.temps[b].as_ref() else {
+                    return Err(not_for_temp(self.p, &ins, b));
+                };
+                match it.list.as_slice() {
+                    [] => self.set(a, Value::Null)?,
+                    [one] => {
+                        let v = Value::Json(one.clone());
+                        self.set(a, v)?;
+                    }
+                    _ if c == self.pc => {
+                        return Err(fault(
+                            "22034",
+                            "JSON path expression must return single \
+                             item",
+                        ));
+                    }
+                    _ => {
+                        self.set(a, Value::Null)?;
+                        self.pc = c;
+                    }
+                }
+            }
+            Op::JsonWrap => {
+                let Some(Temp::Items(it)) = self.temps[b].as_ref() else {
+                    return Err(not_for_temp(self.p, &ins, b));
+                };
+                let v = if c == 1 && it.list.len() == 1 {
+                    it.list[0].clone()
+                } else {
+                    let parts: Vec<&[u8]> =
+                        it.list.iter().map(Vec::as_slice).collect();
+                    platodb_format::json::array_of(&parts)
+                };
+                self.set(a, Value::Json(v))?;
+            }
+            Op::First if matches!(cur[a], Cur::Temp) => {
+                let found = match self.temps[a].as_mut() {
+                    Some(Temp::Sort(s)) => s.first(self.host)?,
+                    Some(Temp::Items(it)) => {
+                        it.at = (!it.list.is_empty()).then_some(0);
+                        it.at.is_some()
+                    }
+                    _ => unreachable!("first on a hash table is refused"),
+                };
+                if !found {
                     self.pc = b;
                 }
             }
@@ -814,16 +941,34 @@ impl<'p, 'h> Machine<'p, 'h> {
                         }
                         h.next()
                     }
+                    Some(Temp::Items(it)) => {
+                        let Some(i) = it.at else {
+                            return Err(not_on_key(a));
+                        };
+                        it.at = (i + 1 < it.list.len()).then_some(i + 1);
+                        it.at.is_some()
+                    }
                     None => unreachable!("an open temp cursor"),
                 };
                 if on {
                     self.pc = b;
                 }
             }
+            Op::Value if matches!(self.temps[b], Some(Temp::Items(_))) => {
+                let Some(Temp::Items(it)) = self.temps[b].as_ref() else {
+                    unreachable!("matched above");
+                };
+                let Some(i) = it.at else {
+                    return Err(not_on_key(b));
+                };
+                let v = Value::Json(it.list[i].clone());
+                self.set(a, v)?;
+            }
             Op::Key | Op::Value if matches!(cur[b], Cur::Temp) => {
                 let pair = match self.temps[b].as_ref() {
                     Some(Temp::Sort(s)) => s.current(),
                     Some(Temp::Hash(h)) => h.current(),
+                    Some(Temp::Items(_)) => unreachable!("refused above"),
                     None => unreachable!("an open temp cursor"),
                 };
                 let Some((k, v)) = pair else {
@@ -840,7 +985,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 match self.temps[a].as_mut() {
                     Some(Temp::Sort(s)) => s.put(&k, &v, self.host)?,
                     Some(Temp::Hash(h)) => h.put(&k, &v, self.host)?,
-                    None => unreachable!("an open temp cursor"),
+                    _ => unreachable!("an open sorter or hash table"),
                 }
             }
             // Chapter 15: the probe of a hash join, and its next batch.
@@ -1089,7 +1234,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 self.stats.hash_pages_written += h.stats.pages_written;
                 self.stats.hash_pages_read += h.stats.pages_read;
             }
-            None => {}
+            Some(Temp::Items(_)) | None => {}
         }
     }
 
@@ -1220,6 +1365,33 @@ pub const FAIL_CODES: &[&str] = &[
     "23502", "23505", "23514", "21000", "2201W", "2201X", "P0001",
 ];
 
+/// `json_scalar` (spec 8.2.12): a JSON scalar as a value of type `to`,
+/// read as its text would be (spec 11.6): a string as its characters,
+/// a number as its digits, true and false as those words, and `null`
+/// as NULL. So `"42"` and `42` both give the int 42, and 1.5 gives no
+/// int at all (22P02), as in PostgreSQL. An array or object is no
+/// scalar (2203F).
+pub(crate) fn json_scalar(item: &[u8], to: Type) -> Result<Value, Fault> {
+    use platodb_format::json::{self, Node};
+    let text = match json::node(item)
+        .map_err(|e| fault("XX001", format!("json: {e}")))?
+    {
+        Node::Null => return Ok(Value::Null),
+        Node::Bool(b) => b.to_string(),
+        Node::Int(i) => i.to_string(),
+        Node::Float(f) => json::float_text(f),
+        Node::Str(s) => s.to_string(),
+        Node::Array(_) | Node::Object(_) => {
+            return Err(fault(
+                "2203F",
+                "JSON path expression in JSON_VALUE must return single \
+                 scalar item",
+            ));
+        }
+    };
+    crate::input::parse(&text, to).map_err(|(code, msg)| fault(code, msg))
+}
+
 pub(crate) fn fail_code(code: &str) -> Option<&'static str> {
     FAIL_CODES.iter().find(|c| **c == code).copied()
 }
@@ -1232,6 +1404,7 @@ pub(crate) fn fail_code(code: &str) -> Option<&'static str> {
 pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
     let mode = |c: u32| p.cursors.get(c as usize).map(|d| d.mode);
     let temp = |c: u32| mode(c).is_some_and(Mode::is_temp);
+    let items = |c: u32| mode(c) == Some(Mode::Items);
     let [a, b, _] = ins.a;
     match ins.op {
         Op::Last
@@ -1249,12 +1422,29 @@ pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
         Op::NextBatch if mode(a) != Some(Mode::Hash) => Some(a as usize),
         Op::IndexSeek if temp(a) => Some(a as usize),
         Op::IndexSeek if temp(b) => Some(b as usize),
+        // Chapter 16: `json_path` fills an item cursor; `first`, `next`
+        // and `value` read it; nothing else touches it.
+        Op::Open | Op::Put | Op::SeekEq if items(a) => Some(a as usize),
+        Op::Key if items(b) => Some(b as usize),
+        Op::JsonPath if !items(a) => Some(a as usize),
+        Op::JsonWrap | Op::JsonOne if !items(b) => Some(b as usize),
         _ => None,
     }
 }
 
 pub(crate) fn not_for_temp(p: &Program, ins: &Instr, c: usize) -> Fault {
     let what = match p.cursors.get(c).map(|d| d.mode) {
+        Some(Mode::Items) => "an item cursor",
+        _ if matches!(ins.op, Op::JsonPath | Op::JsonOne | Op::JsonWrap) => {
+            return fault(
+                "42809",
+                format!(
+                    "c{c} is not an item cursor, and {} is an item \
+                     cursor's",
+                    ins.op.name()
+                ),
+            );
+        }
         Some(Mode::Sort) => "a sorter",
         Some(Mode::Hash) => "a hash table",
         _ => {

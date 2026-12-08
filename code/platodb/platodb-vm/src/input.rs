@@ -52,6 +52,17 @@ pub fn parse(s: &str, t: Type) -> Result<Value, (&'static str, String)> {
             ),
             None => Value::Bytes(s.as_bytes().to_vec()),
         },
+        // Chapter 16: JSON text (RFC 8259), kept as its encoding.
+        Type::Json => match platodb_format::json::parse(s) {
+            Ok(b) => Value::Json(b),
+            Err(e) => {
+                let msg = format!(
+                    "invalid input syntax for type json: {} at offset {}",
+                    e.what, e.offset
+                );
+                return Err(("22P02", msg));
+            }
+        },
         Type::Timestamp => match timestamp(v) {
             Ok(t) => Value::Timestamp(t),
             Err("22008") => {

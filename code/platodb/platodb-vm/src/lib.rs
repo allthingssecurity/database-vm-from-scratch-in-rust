@@ -8,6 +8,8 @@
 //! 12: cursors on named keyspaces, looked up in the file's catalog.
 //! Chapter 13: runs that pause at each row (`Run`), and programs that
 //! declare their results (`.result`), which the verifier checks.
+//! Chapter 16: documents: the `json` type, the SQL/JSON path language
+//! (`jsonpath`) and item cursors over the parts of a document.
 #![forbid(unsafe_code)]
 
 pub mod asm;
@@ -18,6 +20,7 @@ pub mod host;
 pub mod input;
 pub mod interp;
 pub mod intrinsic;
+pub mod jsonpath;
 pub mod op;
 pub mod program;
 mod sort;
@@ -65,6 +68,29 @@ pub fn cast(
 pub fn can_cast(from: program::Type, to: program::Type) -> bool {
     // From text, any type: whether a value converts is the value's
     // business (22P02 at run time), as in PostgreSQL (chapter 14).
+    // Chapter 16: bytes to json likewise (22P03 for bytes that are not
+    // an encoding).
     from == program::Type::Text
+        || (from, to) == (program::Type::Bytes, program::Type::Json)
         || eval::cast(&verify::witness(from), to).is_ok()
+}
+
+/// JSON_VALUE with NULL ON EMPTY and NULL ON ERROR (chapter 16), in
+/// Rust: the value of a path index's term for one document, which
+/// CREATE INDEX writes and `platodb check` expects. The programs that
+/// write rows compute it with `json_path`, `json_one` and
+/// `json_scalar`; the check proves the two agree.
+pub fn json_value(
+    doc: &platodb_format::Value,
+    path: &jsonpath::Path,
+    ty: program::Type,
+) -> platodb_format::Value {
+    use platodb_format::Value;
+    let Value::Json(d) = doc else {
+        return Value::Null;
+    };
+    match path.eval(d).as_deref() {
+        Ok([one]) => interp::json_scalar(one, ty).unwrap_or(Value::Null),
+        _ => Value::Null,
+    }
 }

@@ -547,6 +547,12 @@ impl<'p> Verifier<'p> {
             Op::JumpIf | Op::JumpIfNot | Op::Loop => {
                 return vec![(i + 1, s.clone()), (b, s)];
             }
+            // Chapter 16: filled, the item cursor stands before its
+            // first item; on an error it has none, on either edge.
+            Op::JsonPath => {
+                let s = with(&s, a, NO_KEY);
+                return vec![(i + 1, s.clone()), (ins.a[2] as usize, s)];
+            }
             Op::First | Op::Last => {
                 return vec![
                     (i + 1, with(&s, a, ON_KEY)),
@@ -608,6 +614,9 @@ impl<'p> Verifier<'p> {
                 }
                 _ => !self.never_null(ins),
             };
+        }
+        if matches!(ins.op, Op::JsonScalar | Op::JsonOne) {
+            return vec![(i + 1, s.clone()), (ins.a[2] as usize, s)];
         }
         vec![(i + 1, s)]
     }
@@ -685,6 +694,10 @@ impl<'p> Verifier<'p> {
                 let c = ins.a[1] as usize;
                 on_key(c, s.cur[c])?;
             }
+            Op::JsonWrap | Op::JsonOne => {
+                let c = ins.a[1] as usize;
+                open(c, s.cur[c])?;
+            }
             _ => {}
         }
         for r in key_operands(ins) {
@@ -760,6 +773,8 @@ pub(crate) fn witness(t: Type) -> Value {
         Type::Text => Value::Text("a".into()),
         Type::Bytes => Value::Bytes(Vec::new()),
         Type::Timestamp => Value::Timestamp(0),
+        // The document `null`: one byte, tag 0 (spec 3.3).
+        Type::Json => Value::Json(vec![0]),
     }
 }
 
@@ -797,6 +812,8 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
         // Text to any type: whether it converts is the text's business,
         // which only the run knows (22P02); the type is never wrong.
         Op::Cast if ty(b) == Type::Text => None,
+        // Bytes to json: only a valid encoding converts (22P03).
+        Op::Cast if ty(b) == Type::Bytes && ty(a) == Type::Json => None,
         Op::StartsWith => {
             Some(eval::starts_with(&w(b), &w(c)).map_err(type_error)?)
         }
@@ -845,9 +862,41 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
         Op::LowerAscii => Some(eval::lower_ascii(&w(b)).map_err(type_error)?),
         Op::Now => Some(Value::Timestamp(0)),
         Op::Random => Some(Value::Int(0)),
+        // An item cursor's value is a part of a document (chapter 16).
+        Op::Value if p.cursors[b].mode == Mode::Items => {
+            Some(witness(Type::Json))
+        }
         Op::MakeKey | Op::MakeRow | Op::Key | Op::Value => {
             Some(Value::Bytes(Vec::new()))
         }
+        // Spec 8.2.12 (chapter 16).
+        Op::JsonPath | Op::JsonScalar if ty(b) != Type::Json => {
+            let (op, t) = (ins.op.name(), ty(b).name());
+            return Err(fault(
+                "42804",
+                format!("{op} reads a json register, r{b} is {t}"),
+            ));
+        }
+        Op::JsonScalar if matches!(ty(a), Type::Json | Type::Bytes) => {
+            let t = ty(a).name();
+            return Err(fault(
+                "42804",
+                format!(
+                    "json_scalar gives bool, int, float, text or \
+                     timestamp, r{a} is {t}"
+                ),
+            ));
+        }
+        Op::JsonWrap if c > 1 => {
+            return Err(fault(
+                "42P13",
+                format!(
+                    "json_wrap takes 0 (always) or 1 (if more than \
+                         one item), not {c}"
+                ),
+            ));
+        }
+        Op::JsonWrap | Op::JsonOne => Some(witness(Type::Json)),
         // What a stored row holds is data: the run checks it (2.2).
         Op::Column | Op::KeyColumn => {
             if ty(b) != Type::Bytes {
@@ -964,7 +1013,8 @@ mod tests {
                     }
                 }
                 // From text, the value decides (22P02): not a type rule.
-                if x != Type::Text {
+                let bytes_to_json = x == Type::Bytes && y == Type::Json;
+                if x != Type::Text && !bytes_to_json {
                     assert!(ok(eval::cast(&a, y)), "{x:?} to {y:?}");
                 }
                 assert!(ok(eval::concat(&a, &b)) && ok(eval::like(&a, &b)));

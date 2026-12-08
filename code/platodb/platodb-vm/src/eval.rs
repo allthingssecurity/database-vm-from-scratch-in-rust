@@ -204,6 +204,19 @@ pub(crate) fn cast(v: &Value, to: Type) -> Result<Value, Fault> {
         (Value::Int(_) | Value::Float(_) | Value::Bool(_), Type::Text) => {
             Value::Text(v.to_string())
         }
+        // Chapter 16: a document as JSON text, and as its encoding;
+        // bytes become a document only if they are a valid encoding.
+        (Value::Json(b), Type::Text) => Value::Text(
+            platodb_format::json::to_text(b)
+                .map_err(|e| fault("XX001", format!("json: {e}")))?,
+        ),
+        (Value::Json(b), Type::Bytes) => Value::Bytes(b.clone()),
+        (Value::Bytes(b), Type::Json) => {
+            platodb_format::json::validate(b).map_err(|e| {
+                fault("22P03", format!("invalid json encoding: {e}"))
+            })?;
+            Value::Json(b.clone())
+        }
         // Chapter 14: text to any type, by the type's input rules, the
         // same that read a literal (spec 11.6): '42' is 42, 'x' is an
         // error 22P02 that only the value decides.

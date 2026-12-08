@@ -1,0 +1,59 @@
+== links
+(json'"github"', 'github')
+(json'"blog"', 'blog')
+2 rows, 0 changes
+== value
+(31, '411001')
+(411001)
+(2.5, true)
+(json'null')
+(NULL)
+(NULL)
+6 rows, 0 changes
+== no_scalar
+(NULL, 0)
+(NULL, 1)
+2 rows, 0 changes
+== raise_scalar
+error 2203F: instruction 1 (json_scalar r1, r0, L2): JSON path expression in JSON_VALUE must return single scalar item
+== raise_convert
+error 22P02: instruction 1 (json_scalar r1, r0, L2): invalid input syntax for type int: "abc"
+== strict
+(1)
+error 2203A: instruction 7 (json_path c1, r0, L8): JSON object does not contain key "b"
+== one_of_many
+(NULL, 0)
+error 22034: instruction 6 (json_one r1, c0, L7): JSON path expression must return single item
+== wrap
+(json'["a", "b"]')
+(json'["a", "b"]')
+(json'[7]')
+(json'7')
+(json'[]')
+5 rows, 0 changes
+== filters
+(json'["g/k", "g/k2"]')
+(json'["g/k2"]')
+(json'["github", "blog", "github"]')
+3 rows, 0 changes
+== casts
+('{"a": "xé", "b": true}')
+(x'0702070000000a0000000161050378c3a9016202')
+(20)
+(true)
+(true)
+5 rows, 0 changes
+== bad_text
+error 22P02: instruction 1 (cast r1, r0): invalid input syntax for type json: unexpected "}" at offset 8
+== bad_bytes
+error 22P03: instruction 1 (cast r1, r0): invalid json encoding: bad json encoding: count larger than the value at offset 1
+== items_key
+rejected 42809: instruction 3 (key r1, c0): c0 is an item cursor, and key is not an item cursor's
+== items_not_filled
+rejected 24000: instruction 0 (first c0, L1): cursor c0 is not open
+== path_on_hash
+rejected 42809: instruction 0 (json_path c0, r0, L1): c0 is not an item cursor, and json_path is an item cursor's
+== scalar_into_bytes
+rejected 42804: instruction 0 (json_scalar r1, r0, L1): json_scalar gives bool, int, float, text or timestamp, r1 is bytes
+== path_of_text
+rejected 42804: instruction 0 (json_path c0, r0, L1): json_path reads a json register, r0 is text

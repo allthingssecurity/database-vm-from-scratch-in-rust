@@ -43,6 +43,32 @@ pub enum TExpr {
     Agg(usize, Type),
     /// The value of GROUP BY expression `n` for the current group.
     Group(usize, Type),
+    /// Chapter 16: JSON_VALUE, JSON_QUERY or JSON_EXISTS (`json.rs`).
+    Json(Box<JsonExpr>),
+}
+
+/// A SQL/JSON query function, bound (chapter 16).
+#[derive(Debug, Clone, PartialEq)]
+pub struct JsonExpr {
+    pub func: crate::ast::JsonFunc,
+    pub wrapper: crate::ast::Wrapper,
+    /// The document: an expression of type json.
+    pub doc: TExpr,
+    /// The path's canonical text, and its mode.
+    pub path: String,
+    pub strict: bool,
+    pub ty: Type,
+    /// The value when the path finds no item; None for NULL.
+    pub on_empty: Option<TExpr>,
+    pub on_error: OnError,
+}
+
+/// What a SQL/JSON function does on an error.
+#[derive(Debug, Clone, PartialEq)]
+pub enum OnError {
+    Null,
+    Error,
+    Value(TExpr),
 }
 
 /// The aggregate functions (spec 13.4.1).
@@ -78,6 +104,7 @@ impl TExpr {
             | TExpr::Group(_, t) => *t,
             TExpr::Distinct(..) | TExpr::IsNull(..) => Type::Bool,
             TExpr::Now => Type::Timestamp,
+            TExpr::Json(j) => j.ty,
         }
     }
 
@@ -91,6 +118,12 @@ impl TExpr {
             TExpr::Binary(_, a, b, _) | TExpr::Distinct(a, b, _) => {
                 a.columns(out);
                 b.columns(out);
+            }
+            TExpr::Json(j) => {
+                j.doc.columns(out);
+                for e in j.defaults() {
+                    e.columns(out);
+                }
             }
             _ => {}
         }
@@ -109,8 +142,48 @@ impl TExpr {
             TExpr::Distinct(a, b, n) => TExpr::Distinct(g(a), g(b), n),
             TExpr::IsNull(a, n) => TExpr::IsNull(g(a), n),
             TExpr::Cast(a, t) => TExpr::Cast(g(a), t),
+            TExpr::Json(mut j) => {
+                j.doc = j.doc.grouped(groups);
+                TExpr::Json(j)
+            }
             e => e,
         }
+    }
+
+    /// Every subtree, this one first (chapter 16's rewrite of paths
+    /// into virtual columns walks trees with it).
+    pub fn map(self, f: &mut dyn FnMut(TExpr) -> TExpr) -> TExpr {
+        let e = f(self);
+        let mut m = |e: Box<TExpr>| Box::new(e.map(f));
+        match e {
+            TExpr::Unary(op, a, t) => TExpr::Unary(op, m(a), t),
+            TExpr::Binary(op, a, b, t) => {
+                let a = m(a);
+                TExpr::Binary(op, a, m(b), t)
+            }
+            TExpr::Distinct(a, b, n) => {
+                let a = m(a);
+                TExpr::Distinct(a, m(b), n)
+            }
+            TExpr::IsNull(a, n) => TExpr::IsNull(m(a), n),
+            TExpr::Cast(a, t) => TExpr::Cast(m(a), t),
+            TExpr::Json(mut j) => {
+                j.doc = j.doc.map(f);
+                TExpr::Json(j)
+            }
+            e => e,
+        }
+    }
+}
+
+impl JsonExpr {
+    /// The DEFAULT expressions of ON EMPTY and ON ERROR.
+    pub fn defaults(&self) -> Vec<&TExpr> {
+        let mut v: Vec<&TExpr> = self.on_empty.iter().collect();
+        if let OnError::Value(e) = &self.on_error {
+            v.push(e);
+        }
+        v
     }
 }
 
@@ -263,6 +336,7 @@ impl Binder<'_> {
                 Some(Type::Bool)
             }
             Kind::Cast(_, t, _) => Some(sql_type(t)?),
+            Kind::Json(j) => Some(crate::json::natural(j)?),
             Kind::Call(f, args) => match f.name.as_str() {
                 "length" | "count" => Some(Type::Int),
                 "now" => Some(Type::Timestamp),
@@ -500,6 +574,7 @@ impl Binder<'_> {
                 self.cast(a, to, at)?
             }
             Kind::Call(f, args) => self.call(f, args, at)?,
+            Kind::Json(j) => crate::json::bind(self, j, at)?,
         })
     }
 

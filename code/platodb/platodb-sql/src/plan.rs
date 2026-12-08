@@ -94,7 +94,7 @@ impl Rel<'_> {
     }
 
     fn owns(&self, col: usize) -> bool {
-        col >= self.base && col < self.base + self.s.table.columns.len()
+        col >= self.base && col < self.base + self.s.table.width()
     }
 
     fn col_stats(&self, col: usize) -> Option<&ColumnStats> {
@@ -478,7 +478,7 @@ fn paths(
         if !rel.owns(col) || tables_of(other, rels) & bit(r) != 0 {
             continue;
         }
-        if other.ty() != t.columns[col - rel.base].ty {
+        if other.ty() != t.ty(col - rel.base) {
             continue;
         }
         if op == Op::Eq {
@@ -531,7 +531,7 @@ fn paths(
         let mut parts = Vec::new();
         let mut used = Vec::new();
         for &(c, _) in &cols {
-            if t.columns[c].ty == Type::Float {
+            if t.ty(c) == Type::Float {
                 break;
             }
             match eqs.iter().find(|e| e.0 == c) {
@@ -549,7 +549,7 @@ fn paths(
         let mut range_used = Vec::new();
         if let Some(&(c, d)) = cols.get(parts.len())
             && d == Dir::Asc
-            && t.columns[c].ty != Type::Float
+            && t.ty(c) != Type::Float
         {
             for (rc, i, op, v) in &ranges {
                 if *rc != c {
@@ -964,5 +964,36 @@ pub fn text(e: &TExpr, names: &[String]) -> String {
         TExpr::Now => "now()".into(),
         TExpr::Agg(i, _) => format!("agg{i}"),
         TExpr::Group(i, _) => format!("group{i}"),
+        TExpr::Json(j) => {
+            let f = match j.func {
+                crate::ast::JsonFunc::Value => "JSON_VALUE",
+                crate::ast::JsonFunc::Query => "JSON_QUERY",
+                crate::ast::JsonFunc::Exists => "JSON_EXISTS",
+            };
+            let p = Value::Text(j.path.clone());
+            let mut s = format!("{f}({}, {p}", text(&j.doc, names));
+            let default = match j.func {
+                crate::ast::JsonFunc::Value => Type::Text,
+                crate::ast::JsonFunc::Query => Type::Json,
+                crate::ast::JsonFunc::Exists => Type::Bool,
+            };
+            if j.ty != default {
+                s.push_str(&format!(" RETURNING {}", j.ty.name()));
+            }
+            if let Some(e) = &j.on_empty {
+                s.push_str(&format!(" DEFAULT {} ON EMPTY", text(e, names)));
+            }
+            match &j.on_error {
+                crate::bind::OnError::Error => s.push_str(" ERROR ON ERROR"),
+                crate::bind::OnError::Value(e)
+                    if j.func != crate::ast::JsonFunc::Exists =>
+                {
+                    s.push_str(&format!(" DEFAULT {} ON ERROR", text(e, names)))
+                }
+                _ => {}
+            }
+            s.push(')');
+            s
+        }
     }
 }

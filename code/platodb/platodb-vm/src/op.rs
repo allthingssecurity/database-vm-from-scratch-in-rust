@@ -84,6 +84,10 @@ pub enum Op {
     Now,
     Random,
     IndexSeek,
+    JsonPath,
+    JsonOne,
+    JsonScalar,
+    JsonWrap,
 }
 
 use Arg::*;
@@ -164,6 +168,13 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     // the host (8.2.13, chapter 10): the only way to the clock and chance
     (Op::Now,        0x60, "now",          &[Reg]),
     (Op::Random,     0x61, "random",       &[Reg]),
+    // documents (8.2.12, chapter 16): an item cursor filled by a JSON
+    // path, its one item, a JSON scalar as a SQL value, items wrapped
+    // in an array
+    (Op::JsonPath,   0x68, "json_path",    &[Cur, Reg, Label]),
+    (Op::JsonOne,    0x69, "json_one",     &[Reg, Cur, Label]),
+    (Op::JsonScalar, 0x6a, "json_scalar",  &[Reg, Reg, Label]),
+    (Op::JsonWrap,   0x6b, "json_wrap",    &[Reg, Cur, Num]),
     // intrinsics (spec 9, chapter 14): one instruction with a reference
     // program in the instructions above (`intrinsic.rs`)
     (Op::IndexSeek,  0x70, "index_seek",   &[Cur, Cur, Label]),

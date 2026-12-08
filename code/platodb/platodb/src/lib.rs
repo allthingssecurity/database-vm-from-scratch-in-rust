@@ -518,9 +518,9 @@ impl Database {
                 page: tks.root,
                 what,
             };
-            let t = Table::parse(&def).map_err(|e| corrupt(e.msg))?;
-            let ix =
-                Index::parse(&ni.definition, &t).map_err(|e| corrupt(e.msg))?;
+            let mut t = Table::parse(&def).map_err(|e| corrupt(e.msg))?;
+            let ix = Index::parse(&ni.definition, &mut t)
+                .map_err(|e| corrupt(e.msg))?;
             let ks = catalog::create_table(
                 p,
                 &ni.name,
@@ -578,12 +578,14 @@ impl Database {
             if Index::table_of(def).is_some() {
                 continue;
             }
-            let Ok(t) = Table::parse(def) else { continue };
+            let Ok(mut t) = Table::parse(def) else {
+                continue;
+            };
             let mut ixs = Vec::new();
             for x in &all {
                 let Some(d) = &x.table else { continue };
                 if Index::table_of(d).as_deref() == Some(t.name.as_str())
-                    && let Ok(ix) = Index::parse(d, &t)
+                    && let Ok(ix) = Index::parse(d, &mut t)
                 {
                     ixs.push((ix, x.root));
                 }
@@ -746,7 +748,13 @@ impl Database {
                     page: ks.root,
                     what,
                 };
-                let t = Table::parse(&def).map_err(|e| corrupt(e.msg))?;
+                let mut t = Table::parse(&def).map_err(|e| corrupt(e.msg))?;
+                // Chapter 16: its path indexes' paths are columns too.
+                for ix in all.iter().filter_map(|k| k.table.as_ref()) {
+                    if Index::table_of(ix).as_deref() == Some(&t.name) {
+                        Index::parse(ix, &mut t).map_err(|e| corrupt(e.msg))?;
+                    }
+                }
                 let tree = BTree::open(p, ks.root);
                 let mut c = Cursor::new(&tree);
                 c.first()?;
@@ -1381,6 +1389,9 @@ impl Statement<'_> {
             n(s.steps, "instruction"),
             n(fetches, "page fetch")
         );
+        if s.json_items > 0 {
+            last.push_str(&format!(", {}", n(s.json_items, "path item")));
+        }
         if s.hashed > 0 {
             last.push_str(&format!(
                 ", {} pairs hashed in {} {}",

@@ -18,6 +18,9 @@ pub const TAG_FLOAT: u8 = 0x21;
 pub const TAG_TEXT: u8 = 0x30;
 pub const TAG_BYTES: u8 = 0x31;
 pub const TAG_TIMESTAMP: u8 = 0x32;
+/// Chapter 16: a document, its encoding escaped as bytes are (spec
+/// 3.2.1, the first of the tags reserved for later types).
+pub const TAG_JSON: u8 = 0x40;
 
 /// The longest encoded key the store accepts (spec 3.5; chapter 5 needs
 /// at least four keys to fit in an interior page).
@@ -45,6 +48,7 @@ pub fn encode_value(out: &mut Vec<u8>, v: &Value, dir: Dir) {
         }
         Value::Text(s) => encode_escaped(out, TAG_TEXT, s.as_bytes()),
         Value::Bytes(b) => encode_escaped(out, TAG_BYTES, b),
+        Value::Json(b) => encode_escaped(out, TAG_JSON, b),
         Value::Timestamp(t) => {
             // A fixed eight bytes: flipping the sign bit makes the
             // two's complement order the unsigned order.
@@ -201,6 +205,14 @@ fn decode_one(
             Value::Text(s)
         }
         TAG_BYTES => Value::Bytes(decode_escaped(&mut r)?),
+        TAG_JSON => {
+            let b = decode_escaped(&mut r)?;
+            crate::json::validate(&b).map_err(|_| FormatError::BadJson {
+                what: "document in a key",
+                offset: start + 1,
+            })?;
+            Value::Json(b)
+        }
         TAG_TIMESTAMP => Value::Timestamp((r.u64_be(8)? ^ (1 << 63)) as i64),
         _ => {
             return Err(FormatError::BadTag {

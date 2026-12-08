@@ -208,6 +208,9 @@ fn format(v: &Value, ty: u8) -> String {
         (Value::Text(s), _) => text(s),
         (Value::Bytes(b), _) => text(&String::from_utf8_lossy(b)),
         (Value::Timestamp(t), _) => t.to_string(),
+        (Value::Json(b), _) => {
+            text(&platodb_format::json::to_text(b).unwrap_or_default())
+        }
     }
 }
 

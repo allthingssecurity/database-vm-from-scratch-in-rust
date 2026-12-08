@@ -44,6 +44,8 @@ pub enum FormatError {
         field: &'static str,
         value: u32,
     },
+    /// A document's encoding breaks a rule of spec 3.3 (chapter 16).
+    BadJson { what: &'static str, offset: usize },
     /// The WAL header, or frame `frame` of the WAL, is not valid
     /// (spec 4.8).
     Wal {
@@ -101,6 +103,9 @@ impl fmt::Display for FormatError {
             }
             PageField { page, field, value } => {
                 write!(f, "page {page}: {field} {value} is out of range")
+            }
+            BadJson { what, offset } => {
+                write!(f, "bad json encoding: {what} at offset {offset}")
             }
             Wal { frame: None, what } => write!(f, "wal: {what}"),
             Wal {

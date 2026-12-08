@@ -199,6 +199,7 @@ fn statement(r: &mut Rng) -> Stmt {
                     table: TableRef {
                         name: ident(r),
                         alias: (r.below(3) == 0).then(|| ident(r)),
+                        json: None,
                     },
                     join: match (i, r.below(3)) {
                         (0, _) => Join::First,
@@ -337,4 +338,196 @@ fn damaged_text_is_parsed_or_refused_and_programs_verify() {
          {programs} compiled, all verified"
     );
     println!("errors by SQLSTATE: {codes:?}");
+}
+
+// Chapter 16: the same two checks for the SQL/JSON syntax, with their
+// own seeds, so that the counts above stay chapter 15's.
+
+const PATHS: &[&str] = &[
+    "$.a",
+    "strict $[*] ? (@ > 1)",
+    "$.\"it's\"[last]",
+    "lax $.links ? (@.kind == \"git\" && exists (@.url)).url",
+];
+
+fn behavior(r: &mut Rng) -> Option<Behavior> {
+    match r.below(6) {
+        0 => Some(Behavior::Null),
+        1 => Some(Behavior::Error),
+        2 => Some(Behavior::Default(Box::new(expr(r, 1)))),
+        3 => Some(r.pick(&[Behavior::True, Behavior::EmptyArray]).clone()),
+        _ => None,
+    }
+}
+
+fn json_call(r: &mut Rng) -> Expr {
+    let func = *r.pick(&[JsonFunc::Value, JsonFunc::Query, JsonFunc::Exists]);
+    let wrapper = match func {
+        JsonFunc::Query => *r.pick(&[
+            Wrapper::Without,
+            Wrapper::Conditional,
+            Wrapper::Unconditional,
+        ]),
+        _ => Wrapper::Without,
+    };
+    let call = JsonCall {
+        func,
+        doc: expr(r, 2),
+        path: Str {
+            text: r.pick(PATHS).to_string(),
+            pos: P,
+        },
+        returning: (r.below(2) == 0).then(|| ty(r)),
+        wrapper,
+        on_empty: behavior(r),
+        on_error: behavior(r),
+    };
+    Expr {
+        kind: Kind::Json(Box::new(call)),
+        pos: P,
+    }
+}
+
+fn json_statement(r: &mut Rng) -> Stmt {
+    match r.below(5) {
+        0 => Stmt::CreateCollection(ident(r)),
+        1 => Stmt::CreateIndex(CreateIndex {
+            name: ident(r),
+            table: ident(r),
+            unique: r.below(2) == 0,
+            columns: (0..1 + r.below(2))
+                .map(|_| (json_call(r), r.below(2) == 0))
+                .collect(),
+        }),
+        _ => {
+            let n = 1 + r.below(3);
+            let columns = (0..n)
+                .map(|_| JtColumn {
+                    name: ident(r),
+                    kind: match r.below(3) {
+                        0 => JtKind::Ordinality,
+                        1 => JtKind::Value(
+                            ty(r),
+                            (r.below(2) == 0).then(|| Str {
+                                text: r.pick(PATHS).to_string(),
+                                pos: P,
+                            }),
+                        ),
+                        _ => JtKind::Exists(ty(r), None),
+                    },
+                })
+                .collect();
+            let jt = JsonTable {
+                doc: expr(r, 2),
+                path: Str {
+                    text: r.pick(PATHS).to_string(),
+                    pos: P,
+                },
+                columns,
+            };
+            Stmt::Select(Select {
+                items: vec![Item::Expr {
+                    expr: json_call(r),
+                    alias: None,
+                }],
+                from: vec![
+                    FromItem {
+                        table: TableRef {
+                            name: ident(r),
+                            alias: None,
+                            json: None,
+                        },
+                        join: Join::First,
+                    },
+                    FromItem {
+                        table: TableRef {
+                            name: Ident {
+                                name: "json_table".into(),
+                                pos: P,
+                            },
+                            alias: (r.below(2) == 0).then(|| ident(r)),
+                            json: Some(Box::new(jt)),
+                        },
+                        join: Join::Comma,
+                    },
+                ],
+                filter: (r.below(2) == 0).then(|| json_call(r)),
+                group: Vec::new(),
+                having: None,
+                order: Vec::new(),
+                limit: None,
+                offset: None,
+            })
+        }
+    }
+}
+
+#[test]
+fn printed_json_statements_parse_back_to_the_same_tree() {
+    let mut r = Rng(16);
+    for i in 0..5_000 {
+        let s = json_statement(&mut r);
+        let text = s.to_string();
+        match parse(&text) {
+            Ok(back) => assert_eq!(back, s, "case {i}: {text}"),
+            Err(e) => panic!("case {i}: {text}\n{e}"),
+        }
+    }
+}
+
+fn json_catalog(name: &str) -> Result<Lookup, platodb_sql::SqlError> {
+    Ok(match name {
+        "profiles" => Lookup::Table(
+            "CREATE TABLE profiles (id int, doc json NOT NULL, \
+             PRIMARY KEY (id))"
+                .into(),
+            vec![
+                "CREATE INDEX profiles_city ON profiles \
+                 (JSON_VALUE(doc, '$.city'))"
+                    .into(),
+            ],
+            Vec::new(),
+        ),
+        n => return catalog(n),
+    })
+}
+
+const JSON_SEEDS: &[&str] = &[
+    "SELECT id FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Pune'",
+    "SELECT JSON_VALUE(doc, 'strict $.age' RETURNING int DEFAULT -1 ON \
+     EMPTY ERROR ON ERROR), JSON_QUERY(doc, '$.tags[*]' WITH CONDITIONAL \
+     WRAPPER) FROM profiles WHERE id = $1",
+    "SELECT p.id, jt.n, jt.kind FROM profiles p, JSON_TABLE(p.doc, \
+     '$.links[*] ? (@.kind != \"blog\")' COLUMNS (n FOR ORDINALITY, kind \
+     text PATH '$.kind', ok bool EXISTS PATH '$.url')) AS jt WHERE \
+     jt.kind = 'git'",
+    "UPDATE profiles SET doc = '{\"city\": \"Lima\"}' WHERE \
+     JSON_EXISTS(doc, '$.links[0]')",
+    "DELETE FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Oslo'",
+    "INSERT INTO profiles VALUES (1, JSON '{\"a\": [1, 2.5]}')",
+    "CREATE INDEX p_age ON profiles (JSON_VALUE(doc, '$.age' RETURNING \
+     int) DESC, id)",
+    "CREATE COLLECTION notes",
+    "SELECT u.name FROM users u, profiles p WHERE JSON_VALUE(p.doc, \
+     '$.name') = u.name",
+];
+
+#[test]
+fn damaged_json_text_is_parsed_or_refused_and_programs_verify() {
+    let mut r = Rng(1616);
+    let mut programs = 0;
+    for _ in 0..10_000 {
+        let seed = *r.pick(JSON_SEEDS);
+        let text = damage(&mut r, seed);
+        if let Ok(s) = parse(&text) {
+            assert_eq!(parse(&s.to_string()).as_ref(), Ok(&s), "{text}");
+        }
+        if let Ok(Compiled::Program(p)) = compile(&text, &mut json_catalog) {
+            programs += 1;
+            if let Err(e) = VerifiedProgram::new(p) {
+                panic!("{text}: the verifier refused: {e}");
+            }
+        }
+    }
+    println!("10000 damaged SQL/JSON statements: {programs} compiled");
 }

@@ -24,6 +24,22 @@ pub struct Table {
     pub columns: Vec<Column>,
     /// The primary key's columns, by index into `columns`, in key order.
     pub key: Vec<usize>,
+    /// Chapter 16: columns no row stores, each a path of a document
+    /// column: `JSON_VALUE(doc, '$.city')`. A path index makes one, so
+    /// that the planner sees the path as one more column of the table.
+    /// They are numbered after the stored columns: virtual column `j`
+    /// is column `columns.len() + j`.
+    pub virt: Vec<Virtual>,
+}
+
+/// A virtual column (chapter 16): `JSON_VALUE(doc, path RETURNING ty)`
+/// with NULL ON EMPTY and NULL ON ERROR, `doc` a stored column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Virtual {
+    pub doc: usize,
+    /// The path's canonical text (`jsonpath::Path`'s Display).
+    pub path: String,
+    pub ty: Type,
 }
 
 /// Where a column's value is stored.
@@ -45,6 +61,10 @@ pub fn sql_type(t: &TypeName) -> Result<Type, SqlError> {
         "bool" | "boolean" => Type::Bool,
         "bytes" | "bytea" | "blob" => Type::Bytes,
         "timestamp" => Type::Timestamp,
+        // Chapter 16: one document type. PostgreSQL's jsonb is the
+        // closer of its two (a binary form, keys sorted), and scripts
+        // written for it run here unchanged.
+        "json" | "jsonb" => Type::Json,
         other => {
             return Err(SqlError::new(
                 "42704",
@@ -140,7 +160,56 @@ impl Table {
         for &k in &key {
             columns[k].not_null = true;
         }
-        Ok(Table { name, columns, key })
+        Ok(Table {
+            name,
+            columns,
+            key,
+            virt: Vec::new(),
+        })
+    }
+
+    /// Every column, stored and virtual (chapter 16).
+    pub fn width(&self) -> usize {
+        self.columns.len() + self.virt.len()
+    }
+
+    /// Column `c`'s type, stored or virtual.
+    pub fn ty(&self, c: usize) -> Type {
+        match self.virtual_of(c) {
+            Some(v) => v.ty,
+            None => self.columns[c].ty,
+        }
+    }
+
+    /// Column `c`'s name; a virtual column's is its expression.
+    pub fn col_name(&self, c: usize) -> String {
+        match self.virtual_of(c) {
+            Some(v) => v.text(self),
+            None => self.columns[c].name.clone(),
+        }
+    }
+
+    pub fn virtual_of(&self, c: usize) -> Option<&Virtual> {
+        c.checked_sub(self.columns.len()).map(|j| &self.virt[j])
+    }
+
+    /// The stored column a column's value comes from: itself, or a
+    /// virtual column's document.
+    pub fn stored_of(&self, c: usize) -> usize {
+        self.virtual_of(c).map_or(c, |v| v.doc)
+    }
+
+    /// The virtual column for this path of this document column: the
+    /// one there is, or a new one.
+    pub fn virtual_for(&mut self, v: Virtual) -> usize {
+        let j = match self.virt.iter().position(|x| *x == v) {
+            Some(j) => j,
+            None => {
+                self.virt.push(v);
+                self.virt.len() - 1
+            }
+        };
+        self.columns.len() + j
     }
 
     /// A table from the definition the catalog keeps.
@@ -191,6 +260,7 @@ impl Table {
         Stmt::CreateTable(c).to_string()
     }
 
+    /// Where a stored column's value is. A virtual column has no place.
     pub fn place(&self, col: usize) -> Place {
         match self.key.iter().position(|&k| k == col) {
             Some(k) => Place::Key(k as u32),
@@ -251,5 +321,30 @@ impl Table {
         let v: Vec<Value> =
             self.value_columns().iter().map(|&c| r[c].clone()).collect();
         (key::encode(&k), row::encode(&v))
+    }
+}
+
+impl Virtual {
+    /// `JSON_VALUE(doc, '$.city')`, as an index definition writes it:
+    /// RETURNING only for a type other than text, the default.
+    pub fn text(&self, t: &Table) -> String {
+        self.text_in(t, None)
+    }
+
+    /// The same, its document qualified in a join: `JSON_VALUE(p.doc, ..)`.
+    pub fn text_in(&self, t: &Table, called: Option<&str>) -> String {
+        let doc = Ident {
+            name: t.columns[self.doc].name.clone(),
+            pos: Pos(0),
+        };
+        let doc = match called {
+            Some(q) => format!("{q}.{doc}"),
+            None => doc.to_string(),
+        };
+        let path = format!("'{}'", self.path.replace('\'', "''"));
+        match self.ty {
+            Type::Text => format!("JSON_VALUE({doc}, {path})"),
+            ty => format!("JSON_VALUE({doc}, {path} RETURNING {})", ty.name()),
+        }
     }
 }

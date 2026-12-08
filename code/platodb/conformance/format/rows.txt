@@ -21,3 +21,7 @@
 
 # Text is UTF-8 with its length in bytes: 'é' is two bytes
 ('é', x'00ff')          => 02 05 06 02 c3 a9 02 00 ff
+
+# Chapter 16: a document is type 8, its length, then its encoding
+# (spec 3.3): keys sorted by bytes, an offset table before the entries
+(json'{"bio": "hi", "age": 30}') => 01 08 18 07 02 06 00 00 00 0e 00 00 00 03 61 67 65 03 3c 03 62 69 6f 05 02 68 69

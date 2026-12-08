@@ -49,3 +49,6 @@ nocase:'Pune'           => 30 70 75 6e 65 00 01
 # Tuples (3.2.6): components concatenated
 42 'Pune' NULL          => 15 2a 30 50 75 6e 65 00 01 01
 'Pune' desc:ts:0 7      => 30 50 75 6e 65 00 01 cd 7f ff ff ff ff ff ff ff 15 07
+
+# Chapter 16: a document, its encoding escaped as bytes are (tag 40)
+json'{"a":1}'           => 40 07 01 04 00 ff 00 ff 00 ff 01 61 03 02 00 01

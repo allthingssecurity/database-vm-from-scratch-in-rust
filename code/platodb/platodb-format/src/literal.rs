@@ -5,6 +5,7 @@
 //! NULL  true  false  42  -7  2.5  -0.0  1e300  nan  inf  -inf
 //! 'text' (with '' for a quote, \xNN and \\ as escapes)
 //! x'00ff' (bytes)  ts:1700000000000000 (timestamp, microseconds)
+//! json'{"a": 1}' (a document, chapter 16: JSON text in a text literal)
 //! desc:VALUE (a descending key component)  nocase:'Text' (folded)
 //! ```
 //! A word that is none of these is text, so `platodb kv get f.db alice`
@@ -29,6 +30,16 @@ pub fn parse_value(s: &str) -> Result<Value, String> {
             .parse::<i64>()
             .map(Value::Timestamp)
             .map_err(|_| format!("bad timestamp '{s}'"));
+    }
+    if let Some(q) = s.strip_prefix("json")
+        && q.len() >= 2
+        && q.starts_with('\'')
+        && q.ends_with('\'')
+    {
+        let text = unquote(&q[1..q.len() - 1])?;
+        return crate::json::parse(&text)
+            .map(Value::Json)
+            .map_err(|e| format!("bad json {s}: {}", e.what));
     }
     if let Some(h) = s.strip_prefix("x'").and_then(|r| r.strip_suffix('\'')) {
         return parse_hex(h)
@@ -119,6 +130,9 @@ mod tests {
             Value::Text("it's a\0b\\c".to_string()),
             Value::Bytes(vec![0, 0xff]),
             Value::Timestamp(-1),
+            Value::Json(
+                crate::json::parse(r#"{"a": "it's", "b": [1]}"#).unwrap(),
+            ),
         ];
         for v in values {
             let back = parse_value(&v.to_string()).unwrap();

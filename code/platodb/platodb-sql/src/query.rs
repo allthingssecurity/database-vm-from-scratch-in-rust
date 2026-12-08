@@ -27,7 +27,7 @@ use crate::codegen::{Gen, READ};
 use crate::index::Index;
 use crate::plan::{self, How, Rel};
 use crate::stats::TableStats;
-use crate::table::{Place, Table};
+use crate::table::{Column, Place, Table, sql_type};
 use crate::{Catalog, PlanLine, SqlError, ast, conjuncts, result_name, schema};
 use platodb_format::Value;
 use platodb_format::key::Dir;
@@ -246,7 +246,7 @@ fn range(
         None => s.table.key[parts.len()],
         Some(i) => s.indexes[i].columns[parts.len()].0,
     };
-    let ty = s.table.columns[col].ty;
+    let ty = s.table.ty(col);
     let mut regs: Vec<u32> = parts.iter().map(|e| g.value(e)).collect();
     let maybe_null =
         |e: &TExpr| !matches!(e, TExpr::Const(v, _) if *v != Value::Null);
@@ -385,15 +385,33 @@ pub fn load(g: &mut Gen, s: &Schema, sc: &mut Scan, cols: &[usize]) {
     let t = &s.table;
     for &global in cols {
         // Another table's column (chapter 15): loaded by its own step.
-        if global < sc.base || global >= sc.base + t.columns.len() {
+        if global < sc.base || global >= sc.base + t.width() {
             continue;
         }
         let col = global - sc.base;
         let Some(home) = g.home[global] else { continue };
         let done = g.p.code.iter().any(|i| {
-            matches!(i.op, Op::Column | Op::KeyColumn) && i.a[0] == home
+            matches!(i.op, Op::Column | Op::KeyColumn | Op::JsonScalar)
+                && i.a[0] == home
         });
         if done {
+            continue;
+        }
+        // Chapter 16: a path index's virtual column, computed from its
+        // document, unless the index gives it (below).
+        let from_index =
+            sc.covering.is_some_and(|(_, i)| s.indexes[i].reads(col));
+        if let Some(v) = t.virtual_of(col)
+            && !from_index
+        {
+            let doc = sc.base + v.doc;
+            if g.home[doc].is_none() {
+                g.home[doc] = Some(g.reg(Type::Json));
+            }
+            load(g, s, sc, &[doc]);
+            let d = g.home[doc].expect("loaded");
+            let j = crate::json::virtual_expr(v, doc);
+            crate::json::emit(g, &j, d, home);
             continue;
         }
         if let Some((k, i)) = sc.covering {
@@ -486,6 +504,25 @@ pub struct Bound {
     pub limit: Option<TExpr>,
     pub offset: Option<TExpr>,
     pub params: Vec<Option<Type>>,
+    /// Chapter 16: the JSON_TABLEs of FROM, whose tables come after
+    /// every stored table's in `tables`.
+    pub jts: Vec<JtBound>,
+}
+
+/// A JSON_TABLE, bound (chapter 16): its rows are the items of `path`
+/// in `doc`, one loop inside the loops of the stored tables.
+#[derive(Debug, Clone)]
+pub struct JtBound {
+    /// Its place in `Bound::tables`.
+    pub table: usize,
+    pub doc: TExpr,
+    pub path: String,
+    pub strict: bool,
+    /// Per column: None for FOR ORDINALITY, else the function that
+    /// computes it from the item (its `doc` is not read).
+    pub cols: Vec<Option<crate::bind::JsonExpr>>,
+    /// The conditions that read its columns: tested inside its loop.
+    pub tests: Vec<TExpr>,
 }
 
 fn err(code: &'static str, msg: impl Into<String>, at: ast::Pos) -> SqlError {
@@ -501,8 +538,29 @@ pub fn bind(
 ) -> Result<Bound, SqlError> {
     let mut tables: Vec<(Schema, String, usize)> = Vec::new();
     let mut base = 0;
+    // Chapter 16: the JSON_TABLEs go after the stored tables, so that
+    // the planner's tables are the first ones; `from_order` keeps
+    // FROM's order for `*`.
+    let stored: Vec<&ast::FromItem> =
+        s.from.iter().filter(|f| f.table.json.is_none()).collect();
+    let jt_items: Vec<&ast::FromItem> =
+        s.from.iter().filter(|f| f.table.json.is_some()).collect();
+    let mut from_order = Vec::new();
+    let (mut ns, mut nj) = (0, stored.len());
     for f in &s.from {
-        let sch = schema(&f.table.name, cat)?;
+        if f.table.json.is_some() {
+            from_order.push(nj);
+            nj += 1;
+        } else {
+            from_order.push(ns);
+            ns += 1;
+        }
+    }
+    for f in stored.iter().chain(&jt_items) {
+        let sch = match &f.table.json {
+            Some(j) => jt_schema(j, f.table.alias.as_ref())?,
+            None => schema(&f.table.name, cat)?,
+        };
         let called = f.table.alias.as_ref().unwrap_or(&f.table.name);
         if tables.iter().any(|t| t.1 == called.name) {
             return Err(err(
@@ -523,7 +581,7 @@ pub fn bind(
                 f.table.name.pos,
             ));
         }
-        let n = sch.table.columns.len();
+        let n = sch.table.width();
         tables.push((sch, called.name.clone(), base));
         base += n;
     }
@@ -534,6 +592,42 @@ pub fn bind(
             .collect(),
     });
     b.params = params;
+    // Chapter 16: each JSON_TABLE's document, which may read the
+    // columns of the tables before it, and its columns' paths.
+    let mut jts = Vec::new();
+    for (k, f) in jt_items.iter().enumerate() {
+        let j = f.table.json.as_ref().expect("a JSON_TABLE");
+        let ti = stored.len() + k;
+        b.aggs = Err("functions in FROM");
+        let doc = crate::json::bind_doc(&mut b, &j.doc, "JSON_TABLE")?;
+        let mut cols = Vec::new();
+        doc.columns(&mut cols);
+        if cols.iter().any(|&c| c >= tables[ti].2) {
+            return Err(err(
+                "0A000",
+                "JSON_TABLE reads only the tables before it in FROM, in \
+                 platodb",
+                j.doc.pos,
+            ));
+        }
+        let p = crate::json::path(&j.path)?;
+        let cols = j
+            .columns
+            .iter()
+            .map(crate::json::jt_column)
+            .collect::<Result<_, _>>()?;
+        jts.push(JtBound {
+            table: ti,
+            doc,
+            path: p.to_string(),
+            strict: p.strict,
+            cols,
+            tests: Vec::new(),
+        });
+    }
+    let tabs: Vec<(&Table, usize)> =
+        tables.iter().map(|x| (&x.0.table, x.2)).collect();
+    let vz = |e: TExpr| crate::json::virtualize(e, &tabs);
     // WHERE first: aggregates are not allowed there.
     b.aggs = Err("WHERE");
     // ON conditions first, in FROM's order (an inner join's ON keeps
@@ -561,12 +655,12 @@ pub fn bind(
                 w.pos,
             ));
         }
-        conjuncts(e, &mut filter);
+        conjuncts(vz(e), &mut filter);
     }
     b.aggs = Err("GROUP BY");
     let mut groups = Vec::new();
     for g in &s.group {
-        groups.push(b.bind(g, None)?);
+        groups.push(vz(b.bind(g, None)?));
     }
     let grouped = !s.group.is_empty()
         || s.having.is_some()
@@ -586,7 +680,8 @@ pub fn bind(
                         *at,
                     ));
                 }
-                for (sch, _, base) in &tables {
+                for &t in &from_order {
+                    let (sch, _, base) = &tables[t];
                     for (i, c) in sch.table.columns.iter().enumerate() {
                         items.push((
                             c.name.clone(),
@@ -606,7 +701,7 @@ pub fn bind(
                 let name = alias
                     .as_ref()
                     .map_or_else(|| result_name(expr), |a| a.name.clone());
-                items.push((name, b.bind(expr, want)?, expr.pos));
+                items.push((name, vz(b.bind(expr, want)?), expr.pos));
             }
         }
     }
@@ -623,7 +718,7 @@ pub fn bind(
                     h.pos,
                 ));
             }
-            Some((e, h.pos))
+            Some((vz(e), h.pos))
         }
         None => None,
     };
@@ -653,11 +748,18 @@ pub fn bind(
                 }
                 SortKey::Item(items.iter().position(|i| i.0 == c.name).unwrap())
             }
-            _ => SortKey::Expr(b.bind(&o.expr, None)?),
+            _ => SortKey::Expr(vz(b.bind(&o.expr, None)?)),
         };
         order.push((key, o.desc, o.nulls_first.unwrap_or(o.desc), o.expr.pos));
     }
-    let aggs = std::mem::replace(&mut b.aggs, Err("LIMIT")).unwrap_or_default();
+    let aggs: Vec<AggDef> = std::mem::replace(&mut b.aggs, Err("LIMIT"))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|mut a| {
+            a.arg = a.arg.map(&vz);
+            a
+        })
+        .collect();
     let mut count =
         |e: &Option<ast::Expr>, what: &str| -> Result<_, SqlError> {
             let Some(e) = e else { return Ok(None) };
@@ -735,6 +837,7 @@ pub fn bind(
         limit,
         offset,
         params: b.params,
+        jts,
     })
 }
 
@@ -760,7 +863,7 @@ fn ungrouped(
             "column \"{}.{}\" must appear in the GROUP BY clause or be \
              used in an aggregate function",
             t.name,
-            t.columns[c - base].name
+            t.col_name(c - base)
         ),
         at,
     ))
@@ -808,7 +911,31 @@ pub fn generate(
     };
     let sorted = !q.order.is_empty() || materialize;
     let direct = !q.grouped && !sorted;
+    // Chapter 16: the planner plans the stored tables; each JSON_TABLE
+    // is a loop inside theirs, and a condition that reads its columns
+    // is tested in it (in the last such loop, if it reads several).
+    let n_stored = q.tables.len() - q.jts.len();
+    let jt_base = q.tables.get(n_stored).map_or(usize::MAX, |t| t.2);
+    let mut jts = q.jts.clone();
+    let mut filter = Vec::new();
+    for e in &q.filter {
+        let mut cols = Vec::new();
+        e.columns(&mut cols);
+        match cols.iter().filter(|&&c| c >= jt_base).max() {
+            None => filter.push(e.clone()),
+            Some(&c) => {
+                let k = jts
+                    .iter()
+                    .rposition(|j| c >= q.tables[j.table].2)
+                    .expect("a JSON_TABLE's column");
+                jts[k].tests.push(e.clone());
+            }
+        }
+    }
     let mut need = Vec::new();
+    for j in &jts {
+        j.doc.columns(&mut need);
+    }
     for e in q
         .filter
         .iter()
@@ -825,8 +952,7 @@ pub fn generate(
             e.columns(&mut need);
         }
     }
-    let rels: Vec<Rel> = q
-        .tables
+    let rels: Vec<Rel> = q.tables[..n_stored]
         .iter()
         .map(|(s, called, base)| Rel {
             s,
@@ -834,13 +960,21 @@ pub fn generate(
             base: *base,
         })
         .collect();
-    let width: usize = q.tables.iter().map(|t| t.0.table.columns.len()).sum();
+    let width: usize = q.tables.iter().map(|t| t.0.table.width()).sum();
     let col_ty = |c: usize| {
         let (s, _, base) =
             q.tables.iter().rev().find(|t| c >= t.2).expect("a table");
-        s.table.columns[c - base].ty
+        s.table.ty(c - base)
     };
-    let pl = plan::plan(&rels, q.filter.clone(), &need, &g.opts);
+    let pl = if rels.is_empty() {
+        plan::Plan {
+            steps: Vec::new(),
+            rows: 1.0,
+            cost: 0.0,
+        }
+    } else {
+        plan::plan(&rels, filter, &need, &g.opts)
+    };
     g.home = vec![None; width];
     // An item that is a bare column is loaded straight into its place in
     // the output row.
@@ -883,6 +1017,12 @@ pub fn generate(
             }
         }
     }
+    for j in &jts {
+        j.doc.columns(&mut used);
+        for e in &j.tests {
+            e.columns(&mut used);
+        }
+    }
     let mut per_row: Vec<&TExpr> = Vec::new();
     if q.grouped {
         per_row.extend(&q.groups);
@@ -909,7 +1049,7 @@ pub fn generate(
         let (s, _, base) = &q.tables[r];
         used.iter()
             .copied()
-            .filter(|&c| c >= *base && c < base + s.table.columns.len())
+            .filter(|&c| c >= *base && c < base + s.table.width())
             .collect()
     };
     let local = |r: usize| -> Vec<usize> {
@@ -945,6 +1085,19 @@ pub fn generate(
     }
     for e in &per_row {
         g.hoist(e);
+    }
+    for j in &jts {
+        g.hoist(&j.doc);
+        for e in j
+            .tests
+            .iter()
+            .chain(j.cols.iter().flatten().flat_map(|c| c.defaults()))
+        {
+            g.hoist(e);
+        }
+        if j.cols.iter().any(Option::is_none) {
+            g.hoist(&TExpr::Const(Value::Int(1), Type::Int));
+        }
     }
     // What is computed once per group, or once: constants too.
     if q.grouped {
@@ -1099,6 +1252,56 @@ pub fn generate(
             }
         }
     }
+    // Chapter 16: each JSON_TABLE's loop, over the items of its path in
+    // its document: per item, its columns, then the conditions on them.
+    for j in &jts {
+        let base = q.tables[j.table].2;
+        let doc = g.value(&j.doc);
+        let c = g.cursor(&j.path, Mode::Items);
+        let mut sc = Scan {
+            tc: c,
+            base,
+            step: Some(c),
+            top: 0,
+            to_next: Vec::new(),
+            to_end: Vec::new(),
+            regs: Regs::default(),
+            covering: None,
+        };
+        // A strict path's error gives no rows (PostgreSQL's EMPTY ON
+        // ERROR for JSON_TABLE); a lax path has none.
+        let at = g.op(Op::JsonPath, [c, doc, 0]);
+        if j.strict {
+            sc.to_end.push(at);
+        } else {
+            g.patch_label(at, at as u32 + 1);
+        }
+        for (k, col) in j.cols.iter().enumerate() {
+            if let (None, Some(home)) = (col, g.home[base + k]) {
+                let z = g.konst(Value::Int(0));
+                g.op(Op::Load, [home, z, 0]);
+            }
+        }
+        sc.to_end.push(g.op(Op::First, [c, 0, 0]));
+        sc.top = g.here();
+        let item = g.reg(Type::Json);
+        g.op(Op::Value, [item, c, 0]);
+        for (k, col) in j.cols.iter().enumerate() {
+            let Some(home) = g.home[base + k] else {
+                continue;
+            };
+            match col {
+                None => {
+                    let one = g.constant(Value::Int(1), Type::Int);
+                    g.op(Op::Add, [home, home, one]);
+                }
+                Some(x) => crate::json::emit(g, x, item, home),
+            }
+        }
+        tests(g, &mut sc, &j.tests);
+        marks.push(g.here());
+        scans.push(sc);
+    }
     if direct {
         for (i, (_, e)) in q.items.iter().enumerate() {
             let dst = out + i as u32;
@@ -1152,7 +1355,7 @@ pub fn generate(
             g.op(Op::NextBatch, [h, pass_top, 0]);
         }
     }
-    set_plan(plan_lines(q, &pl, &marks, &puts));
+    set_plan(plan_lines(q, &pl, &marks, &puts, &jts));
     if q.grouped {
         let finish_group =
             |g: &mut Gen, agg: &Aggs, lim: &mut Limit, sink: &mut Sink<'_>| {
@@ -1520,11 +1723,14 @@ pub fn set_plan(lines: Vec<PlanLine>) {
 pub fn column_names(tables: &[(&Schema, &str, usize)]) -> Vec<String> {
     let mut names = Vec::new();
     for (s, called, _) in tables {
-        for c in &s.table.columns {
-            names.push(if tables.len() > 1 {
-                format!("{called}.{}", c.name)
-            } else {
-                c.name.clone()
+        for c in 0..s.table.width() {
+            let name = s.table.col_name(c);
+            names.push(match s.table.virtual_of(c) {
+                Some(v) if tables.len() > 1 => {
+                    v.text_in(&s.table, Some(called))
+                }
+                _ if tables.len() > 1 => format!("{called}.{name}"),
+                _ => name,
             });
         }
     }
@@ -1610,6 +1816,7 @@ fn plan_lines(
     pl: &plan::Plan,
     marks: &[u32],
     puts: &[Option<u32>],
+    jts: &[JtBound],
 ) -> Vec<PlanLine> {
     let tables: Vec<(&Schema, &str, usize)> =
         q.tables.iter().map(|t| (&t.0, t.1.as_str(), t.2)).collect();
@@ -1645,7 +1852,7 @@ fn plan_lines(
         let (s, called, base) = &q.tables[st.rel];
         let local: Vec<usize> = need
             .iter()
-            .filter(|&&c| c >= *base && c < base + s.table.columns.len())
+            .filter(|&&c| c >= *base && c < base + s.table.width())
             .map(|c| c - base)
             .collect();
         let n = i + 1;
@@ -1716,6 +1923,22 @@ fn plan_lines(
             }
         }
     }
+    for (k, j) in jts.iter().enumerate() {
+        let i = pl.steps.len() + k;
+        let called = &q.tables[j.table].1;
+        let what = if i > 0 { "nested loop, " } else { "" };
+        lines.push(PlanLine {
+            text: format!(
+                "{} {what}items of {} in {}: JSON_TABLE {called}{}",
+                i + 1,
+                Value::Text(j.path.clone()),
+                plan::text(&j.doc, &names),
+                filter(&j.tests)
+            ),
+            est: String::new(),
+            pc: marks.get(i).copied(),
+        });
+    }
     let mut then = |text: &str| {
         lines.push(PlanLine {
             text: text.into(),
@@ -1740,5 +1963,44 @@ fn uses_columns(a: &Access) -> bool {
         let mut c = Vec::new();
         e.columns(&mut c);
         !c.is_empty()
+    })
+}
+
+/// The table a JSON_TABLE makes (chapter 16): its columns, with no key
+/// and no rows stored anywhere.
+fn jt_schema(
+    j: &ast::JsonTable,
+    alias: Option<&ast::Ident>,
+) -> Result<Schema, SqlError> {
+    let mut columns: Vec<Column> = Vec::new();
+    for c in &j.columns {
+        if columns.iter().any(|x| x.name == c.name.name) {
+            return Err(err(
+                "42701",
+                format!("duplicate JSON_TABLE column name: {}", c.name.name),
+                c.name.pos,
+            ));
+        }
+        let ty = match &c.kind {
+            ast::JtKind::Ordinality => Type::Int,
+            ast::JtKind::Value(t, _) | ast::JtKind::Exists(t, _) => {
+                sql_type(t)?
+            }
+        };
+        columns.push(Column {
+            name: c.name.name.clone(),
+            ty,
+            not_null: false,
+        });
+    }
+    Ok(Schema {
+        table: Table {
+            name: alias.map_or("json_table".into(), |a| a.name.clone()),
+            columns,
+            key: Vec::new(),
+            virt: Vec::new(),
+        },
+        indexes: Vec::new(),
+        stats: None,
     })
 }

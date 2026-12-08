@@ -185,6 +185,12 @@ impl Parser {
                     Some(Tok::Word(w)) if w == "index" || w == "unique" => {
                         self.create_index().map(Stmt::CreateIndex)
                     }
+                    // Chapter 16: a table of documents.
+                    Some(Tok::Word(w)) if w == "collection" => {
+                        self.next();
+                        self.next();
+                        Ok(Stmt::CreateCollection(self.ident()?))
+                    }
                     _ => self.create_table().map(Stmt::CreateTable),
                 }
             }
@@ -258,8 +264,10 @@ impl Parser {
         self.word("on")?;
         let table = self.ident()?;
         self.sym("(")?;
+        // A column, or (chapter 16) an expression: the binder decides
+        // which expressions an index may hold.
         let columns = self.list(|p| {
-            let c = p.ident()?;
+            let c = p.expr(0)?;
             let desc = p.eat_word("desc");
             if !desc {
                 p.eat_word("asc");
@@ -486,9 +494,192 @@ impl Parser {
     }
 
     fn table_ref(&mut self) -> Result<TableRef, SqlError> {
+        let at_call = matches!(
+            self.toks.get(self.i + 1).map(|t| &t.tok),
+            Some(Tok::Sym("("))
+        );
+        if self.is_word("json_table") && at_call {
+            let pos = self.pos();
+            self.next();
+            let j = self.json_table()?;
+            let alias = self.alias()?;
+            return Ok(TableRef {
+                name: Ident {
+                    name: "json_table".into(),
+                    pos,
+                },
+                alias,
+                json: Some(Box::new(j)),
+            });
+        }
         let name = self.ident()?;
         let alias = self.alias()?;
-        Ok(TableRef { name, alias })
+        Ok(TableRef {
+            name,
+            alias,
+            json: None,
+        })
+    }
+
+    /// A string literal, where SQL/JSON wants a path.
+    fn path_str(&mut self) -> Result<Str, SqlError> {
+        let pos = self.pos();
+        match self.peek().clone() {
+            Tok::Str(text) => {
+                self.next();
+                Ok(Str { text, pos })
+            }
+            _ => Err(SqlError::new(
+                "0A000",
+                "platodb takes a JSON path as a string literal",
+                pos.0,
+            )),
+        }
+    }
+
+    fn not_supported(&self, what: &str) -> SqlError {
+        SqlError::new(
+            "0A000",
+            format!("{what} is not supported in platodb"),
+            self.pos().0,
+        )
+    }
+
+    /// Chapter 16. `(doc, 'path' COLUMNS (col, ...))`, after JSON_TABLE.
+    fn json_table(&mut self) -> Result<JsonTable, SqlError> {
+        self.sym("(")?;
+        let doc = self.expr(0)?;
+        self.sym(",")?;
+        let path = self.path_str()?;
+        if self.is_word("as") || self.is_word("passing") {
+            return Err(self.not_supported("JSON_TABLE's AS and PASSING"));
+        }
+        self.word("columns")?;
+        self.sym("(")?;
+        let columns = self.list(|p| {
+            if p.is_word("nested") {
+                return Err(p.not_supported("NESTED PATH"));
+            }
+            let name = p.ident()?;
+            if p.eat_word("for") {
+                p.word("ordinality")?;
+                return Ok(JtColumn {
+                    name,
+                    kind: JtKind::Ordinality,
+                });
+            }
+            let ty = p.type_name()?;
+            let exists = p.eat_word("exists");
+            let path = if p.eat_word("path") {
+                Some(p.path_str()?)
+            } else {
+                None
+            };
+            let kind = if exists {
+                JtKind::Exists(ty, path)
+            } else {
+                JtKind::Value(ty, path)
+            };
+            Ok(JtColumn { name, kind })
+        })?;
+        self.sym(")")?;
+        if self.is_word("error") || self.is_word("empty") {
+            return Err(self.not_supported("JSON_TABLE's ON ERROR"));
+        }
+        self.sym(")")?;
+        Ok(JsonTable { doc, path, columns })
+    }
+
+    /// Chapter 16. The arguments of JSON_VALUE, JSON_QUERY and
+    /// JSON_EXISTS, after the name: `(doc, 'path' [RETURNING t]
+    /// [wrapper] [b ON EMPTY] [b ON ERROR])`.
+    fn json_call(&mut self, func: JsonFunc) -> Result<JsonCall, SqlError> {
+        self.sym("(")?;
+        let doc = self.expr(0)?;
+        self.sym(",")?;
+        let path = self.path_str()?;
+        if self.is_word("passing") {
+            return Err(self.not_supported("PASSING"));
+        }
+        let returning = if self.eat_word("returning") {
+            Some(self.type_name()?)
+        } else {
+            None
+        };
+        let mut wrapper = Wrapper::Without;
+        if func == JsonFunc::Query {
+            if self.eat_word("without") {
+                self.eat_word("array");
+                self.word("wrapper")?;
+            } else if self.eat_word("with") {
+                wrapper = if self.eat_word("conditional") {
+                    Wrapper::Conditional
+                } else {
+                    self.eat_word("unconditional");
+                    Wrapper::Unconditional
+                };
+                self.eat_word("array");
+                self.word("wrapper")?;
+            }
+            if self.is_word("keep") || self.is_word("omit") {
+                return Err(self.not_supported("KEEP QUOTES and OMIT QUOTES"));
+            }
+        }
+        let mut on_empty = None;
+        let mut on_error = None;
+        while !self.eat_sym(")") {
+            let b = self.behavior()?;
+            self.word("on")?;
+            if on_error.is_none()
+                && on_empty.is_none()
+                && self.eat_word("empty")
+            {
+                on_empty = Some(b);
+            } else if on_error.is_none() && self.eat_word("error") {
+                on_error = Some(b);
+            } else {
+                return Err(self.unexpected());
+            }
+        }
+        Ok(JsonCall {
+            func,
+            doc,
+            path,
+            returning,
+            wrapper,
+            on_empty,
+            on_error,
+        })
+    }
+
+    fn behavior(&mut self) -> Result<Behavior, SqlError> {
+        let b = match self.peek() {
+            Tok::Word(w) => match w.as_str() {
+                "null" => Behavior::Null,
+                "error" => Behavior::Error,
+                "true" => Behavior::True,
+                "false" => Behavior::False,
+                "unknown" => Behavior::Unknown,
+                "empty" => {
+                    self.next();
+                    let b = if self.eat_word("object") {
+                        Behavior::EmptyObject
+                    } else {
+                        self.eat_word("array");
+                        Behavior::EmptyArray
+                    };
+                    return Ok(b);
+                }
+                "default" => {
+                    self.next();
+                    return Ok(Behavior::Default(Box::new(self.expr(0)?)));
+                }
+                _ => return Err(self.unexpected()),
+            },
+            _ => return Err(self.unexpected()),
+        };
+        self.next();
+        Ok(b)
     }
 
     /// True if the token after the current one starts a statement.
@@ -710,8 +901,11 @@ impl Parser {
                     self.sym(")")?;
                     at(Kind::Cast(Box::new(e), ty, false))
                 }
-                // A typed literal: TIMESTAMP '2026-01-05 10:00:00'.
-                "timestamp" if matches!(self.peek(), Tok::Str(_)) => {
+                // A typed literal: TIMESTAMP '2026-01-05 10:00:00', or
+                // (chapter 16) JSON '{"a": 1}'.
+                "timestamp" | "json" | "jsonb"
+                    if matches!(self.peek(), Tok::Str(_)) =>
+                {
                     let Tok::Str(s) = self.next().tok else {
                         unreachable!("checked above");
                     };
@@ -749,6 +943,20 @@ impl Parser {
             let col = self.ident()?;
             return Ok(Expr {
                 kind: Kind::Column(Some(first), col),
+                pos,
+            });
+        }
+        let json = match first.name.as_str() {
+            "json_value" => Some(JsonFunc::Value),
+            "json_query" => Some(JsonFunc::Query),
+            "json_exists" => Some(JsonFunc::Exists),
+            _ => None,
+        };
+        if let Some(func) = json
+            && self.peek() == &Tok::Sym("(")
+        {
+            return Ok(Expr {
+                kind: Kind::Json(Box::new(self.json_call(func)?)),
                 pos,
             });
         }

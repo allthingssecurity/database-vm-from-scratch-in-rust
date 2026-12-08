@@ -25,6 +25,7 @@ pub mod ast;
 pub mod bind;
 pub mod codegen;
 pub mod index;
+pub mod json;
 pub mod lexer;
 pub mod parser;
 pub mod plan;
@@ -193,6 +194,19 @@ fn statement(
             };
             Ok(Compiled::Analyze(names))
         }
+        // Chapter 16: a collection is a table of documents, by id.
+        Stmt::CreateCollection(n) => {
+            let def = format!(
+                "CREATE TABLE {n} (id int PRIMARY KEY, doc json NOT NULL)"
+            );
+            match parse(&def)? {
+                Stmt::CreateTable(mut c) => {
+                    c.name.pos = n.pos;
+                    statement(&Stmt::CreateTable(c), cat, opts)
+                }
+                _ => unreachable!("a CREATE TABLE"),
+            }
+        }
         Stmt::CreateTable(c) => {
             let t = Table::new(c)?;
             // SQLite reports an existing table when the statement is
@@ -216,7 +230,7 @@ fn statement(
         Stmt::Update(u) => write::update(u, cat).map(Compiled::Program),
         Stmt::Delete(d) => write::delete(d, cat).map(Compiled::Program),
         Stmt::CreateIndex(c) => {
-            let s = schema(&c.table, cat)?;
+            let mut s = schema(&c.table, cat)?;
             if !matches!(cat(&c.name.name)?, Lookup::Missing) {
                 return Err(SqlError::new(
                     "42P07",
@@ -224,7 +238,7 @@ fn statement(
                     c.name.pos.0,
                 ));
             }
-            let ix = Index::new(c, &s.table)?;
+            let ix = Index::new(c, &mut s.table)?;
             Ok(Compiled::CreateIndex(NewIndex {
                 name: ix.name.clone(),
                 table: s.table.name.clone(),
@@ -276,10 +290,10 @@ pub fn schema(
 ) -> Result<Schema, SqlError> {
     match cat(&name.name)? {
         Lookup::Table(def, ixs, st) => {
-            let table = Table::parse(&def)?;
+            let mut table = Table::parse(&def)?;
             let indexes = ixs
                 .iter()
-                .map(|d| Index::parse(d, &table))
+                .map(|d| Index::parse(d, &mut table))
                 .collect::<Result<_, _>>()?;
             let stats = stats::read(&table, &st);
             Ok(Schema {
@@ -327,6 +341,13 @@ pub(crate) fn result_name(e: &ast::Expr) -> String {
             n => n.to_string(),
         },
         Kind::Typed(t, _) => t.name.clone(),
+        // PostgreSQL's names for the SQL/JSON functions' columns.
+        Kind::Json(j) => match j.func {
+            ast::JsonFunc::Value => "json_value",
+            ast::JsonFunc::Query => "json_query",
+            ast::JsonFunc::Exists => "json_exists",
+        }
+        .into(),
         _ => "?column?".into(),
     }
 }

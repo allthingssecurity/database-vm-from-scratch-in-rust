@@ -196,6 +196,12 @@ impl Gen {
                 self.hoist(a);
                 self.hoist(b);
             }
+            TExpr::Json(j) => {
+                self.hoist(&j.doc);
+                for e in j.defaults() {
+                    self.hoist(e);
+                }
+            }
             _ => {}
         }
     }
@@ -286,6 +292,7 @@ impl Gen {
             TExpr::Now => {
                 self.op(Op::Now, [dst, 0, 0]);
             }
+            TExpr::Json(j) => crate::json::compute(self, j, dst),
         }
     }
 }
