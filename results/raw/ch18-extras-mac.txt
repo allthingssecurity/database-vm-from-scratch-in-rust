@@ -1,0 +1,39 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 09:47 UTC. Commands of chapter 18 not in run.sh, on the chapter 18 build and (where marked) on the chapter 17 build (code/platodb at tag ch17, the same code as main before this chapter), on a copy of the social.db run.sh wrote (after its sign-ups, which add Nova and touch none of the rows below). Counts, no timings.
+-- the signature query on the chapter 17 build: the walk is the innermost loop
+$ platodb-ch17 sql social.db "EXPLAIN QUERY PLAN $SIG"
+1 seek users AS me by its key (me.id = 4242) (est 1 row, cost 5)
+2 nested loop, each time scan users AS u, filter u.city = me.city AND u.id <> me.id (est 12500 rows, cost 300005)
+3 nested loop, search posts AS po by index posts_author (po.author = u.id), filter po.at >= ts:1796601600000000 (est 10349 rows, cost 612342)
+4 nested loop, seek profiles AS p by its key (p.id = u.id) (est 10349 rows, cost 664085)
+5 graph social: scan users AS a
+6 expand a -[follows]-> f by follows's key
+7 expand f -[follows]-> x by follows's key, filter g.me = me.id AND u.id = g.who
+then group by, in a sorter
+then order by, in a sorter
+$ platodb-ch17 sql social.db "$SIG"
+columns: id int, name text, bio text, last_post timestamp
+error 54000: instruction 75 (next c4, L56): the run used up its fuel of 100000000 instructions
+platodb: 1 statement failed
+-- the same on the chapter 18 build
+$ platodb sql social.db "$SIG"
+columns: id int, name text, bio text, last_post timestamp
+(23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796997600000000)
+(41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+(11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+3 rows, 0 changes, 1423 instructions, 5 items from paths, 91 pairs sorted, 83 edges expanded
+-- the kill loop with other seeds
+$ platodb debug xcrash x1.db kills=100 seed=1
+100 kills, 3464 transactions (494 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 85
+most new users in the file at a kill: 2970
+x1.db: ok, 23788 keys, height 2; pages: 172 tree, 0 overflow, 0 free
+$ platodb debug xcrash x2.db kills=100 seed=2
+100 kills, 2606 transactions (372 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 91
+most new users in the file at a kill: 2234
+x2.db: ok, 17900 keys, height 2; pages: 129 tree, 0 overflow, 0 free
+-- the lab VM db18pg after pg.sql ran, deleted
+$ gcloud compute instances list
+Listed 0 items. (2026-12-07, after gcloud compute instances delete db18pg)

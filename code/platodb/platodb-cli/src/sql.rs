@@ -57,6 +57,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         std::env::var("PLATODB_REFERENCE").is_ok_and(|v| v == "1"),
     );
     let pages = std::env::var("PLATODB_PAGES").is_ok_and(|v| v == "1");
+    // Chapter 19: PLATODB_COLUMNS=off reads rows only: no column copy
+    // is read, and the layout policy builds and drops none.
+    if std::env::var("PLATODB_COLUMNS").is_ok_and(|v| v == "off") {
+        db.set_column_scans(false);
+        db.set_layout_policy(false);
+    }
     if let Ok(v) = std::env::var("PLATODB_DISABLE") {
         let mut on = (true, true, true);
         for m in v.split(',').map(str::trim).filter(|m| !m.is_empty()) {
@@ -81,7 +87,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     };
     let mut failed = 0;
     for st in &stmts {
-        let before = db.page_fetches();
+        // Chapter 19: the pages a policy build or drop took are not the
+        // statement's.
+        let before = db.page_fetches() - db.policy_page_fetches();
         let mut out = script::Out::default();
         let r = script::sql(&db, st, &mut out);
         for l in &out.lines {
@@ -97,7 +105,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         kv::count(s.steps, "instruction")
                     );
                     if pages {
-                        let n = db.page_fetches() - before;
+                        let n = db.page_fetches()
+                            - db.policy_page_fetches()
+                            - before;
                         let w = if n == 1 { "fetch" } else { "fetches" };
                         line.push_str(&format!(", {n} page {w}"));
                     }
@@ -125,6 +135,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         line.push_str(&format!(
                             ", {} expanded",
                             kv::count(s.edges, "edge")
+                        ));
+                    }
+                    // Chapter 19: what the column cursors went through.
+                    if s.groups > 0 {
+                        line.push_str(&format!(
+                            ", {} ({} read, {} skipped by zone maps, {})",
+                            kv::count(s.groups, "group"),
+                            kv::count(s.chunks, "chunk"),
+                            kv::count(s.zone_skips, "filter"),
+                            kv::count(s.values, "value")
                         ));
                     }
                     if s.hashed > 0 {

@@ -51,6 +51,11 @@ pub const DEFAULT_WIDTH: f64 = 16.0;
 
 /// The cost model, in page fetches (spec 13.4.3).
 pub const ROW: f64 = 3.0;
+/// Chapter 19: a group of a column copy (spec 5.7) costs a seek to its
+/// header, and each column read a seek to its chunk; a chunk of 1,024
+/// values is about a page or two, so a seek of two fetches each.
+pub const GROUP: f64 = 2.0;
+pub const CHUNK: f64 = 2.0;
 pub const ENTRY: f64 = 2.0;
 pub const HASH_PUT: f64 = 1.0;
 pub const HASH_PROBE: f64 = 1.0;
@@ -70,6 +75,8 @@ pub struct Options {
     pub nested: bool,
     /// Nested loops that seek into a table by the outer row's values.
     pub index: bool,
+    /// Chapter 19: scans of a table's column copy, where it has one.
+    pub columns: bool,
 }
 
 impl Default for Options {
@@ -79,6 +86,7 @@ impl Default for Options {
             hash: true,
             nested: true,
             index: true,
+            columns: true,
         }
     }
 }
@@ -112,7 +120,7 @@ pub struct WalkEst {
 }
 
 impl Rel<'_> {
-    fn rows(&self) -> f64 {
+    pub fn rows(&self) -> f64 {
         if let Some(w) = &self.walk {
             return w.own_rows.max(1.0);
         }
@@ -226,7 +234,7 @@ fn bit(r: usize) -> u64 {
 
 /// `col op value` with the column first: the column, the comparison as
 /// seen from the column, and the other side.
-fn col_cmp(e: &TExpr) -> Option<(usize, Op, &TExpr)> {
+pub fn col_cmp(e: &TExpr) -> Option<(usize, Op, &TExpr)> {
     let TExpr::Binary(op, a, b, _) = e else {
         return None;
     };
@@ -712,7 +720,7 @@ fn paths(
 fn uses_outer(a: &Access, rels: &[Rel]) -> bool {
     let reads = |e: &TExpr| tables_of(e, rels) != 0;
     match a {
-        Access::Full | Access::Walk(None) => false,
+        Access::Full | Access::Walk(None) | Access::Columns(..) => false,
         Access::Walk(Some((_, e))) => reads(e),
         Access::Seek(p) | Access::Prefix(_, p) => p.iter().any(reads),
         Access::Range(_, p, b) => {
@@ -983,6 +991,13 @@ fn extend(
         rows,
         cost: p.cost,
     });
+}
+
+/// Chapter 19: the cost of a scan of a column copy reading `cols`
+/// columns of a table of `rows` rows.
+pub fn columns_cost(rows: f64, cols: usize) -> f64 {
+    let groups = ((rows / 1024.0) + 0.999).floor().max(1.0);
+    groups * (GROUP + cols as f64 * CHUNK)
 }
 
 /// The best access to one table, for UPDATE, DELETE and a single-table

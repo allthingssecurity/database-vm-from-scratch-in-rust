@@ -41,6 +41,8 @@ pub struct Schema {
     pub indexes: Vec<Index>,
     /// What ANALYZE found (chapter 15), if it ran.
     pub stats: Option<TableStats>,
+    /// Chapter 19: the keyspace of its column copy, if it has one.
+    pub copy: Option<String>,
 }
 
 /// How the rows are found (stage 1).
@@ -61,6 +63,13 @@ pub enum Access {
     /// whose key is `value`, at the end of the pattern whose key is
     /// output column `col`.
     Walk(Option<(usize, Box<TExpr>)>),
+    /// Chapter 19: every group of rows of the table's column copy, each
+    /// narrowed first by the batch filters `column op value` (column
+    /// numbered in the table), then its rows one at a time; or, when
+    /// the bool says so, no rows one at a time: the aggregates fold the
+    /// columns of each group (the query is all aggregates, and every
+    /// condition is a batch filter).
+    Columns(Vec<(usize, Op, TExpr)>, bool),
 }
 
 /// The ends of a range: a value and whether the end is included.
@@ -75,6 +84,7 @@ impl Access {
     pub fn exprs(&self) -> Vec<&TExpr> {
         match self {
             Access::Full => Vec::new(),
+            Access::Columns(b, _) => b.iter().map(|x| &x.2).collect(),
             Access::Walk(w) => w.iter().map(|x| &*x.1).collect(),
             Access::Seek(p) | Access::Prefix(_, p) => p.iter().collect(),
             Access::Range(_, p, b) => p
@@ -134,6 +144,10 @@ pub struct Scan {
     /// Reading the columns from the index's key alone (a covering
     /// index): its key register and the index.
     pub covering: Option<(u32, usize)>,
+    /// Chapter 19: a scan of a column copy: where its loop over groups
+    /// starts, and the jumps that wait for the next group.
+    pub group: Option<u32>,
+    pub to_group: Vec<usize>,
 }
 
 /// Declares the scan's cursors; `write` makes the table's (and an
@@ -145,6 +159,9 @@ pub fn cursors(
     access: &Access,
     mode: Mode,
 ) -> (u32, Option<u32>) {
+    if let (Access::Columns(..), Some(copy)) = (access, &s.copy) {
+        return (g.cursor(copy, Mode::Columns), None);
+    }
     let tc = g.cursor(&s.table.name, mode);
     let ic = access.index().map(|i| g.cursor(&s.indexes[i].name, mode));
     (tc, ic)
@@ -178,8 +195,27 @@ pub fn start(
         to_end: Vec::new(),
         regs: Regs::default(),
         covering: None,
+        group: None,
+        to_group: Vec::new(),
     };
     match access {
+        // Chapter 19: a loop over the groups, each narrowed by the batch
+        // filters; then, unless the aggregates fold whole columns, a
+        // loop over the rows they selected.
+        Access::Columns(batch, vector) => {
+            sc.to_end.push(g.op(Op::First, [tc, 0, 0]));
+            sc.group = Some(g.here());
+            for (col, cmp, e) in batch {
+                let r = g.value(e);
+                let sel = Op::sel_of(*cmp).expect("a comparison");
+                g.op(sel, [tc, copy_column(&s.table, *col), r]);
+            }
+            if !vector {
+                sc.to_group.push(g.op(Op::RowFirst, [tc, 0, 0]));
+                sc.top = g.here();
+                sc.step = Some(tc);
+            }
+        }
         Access::Full => {
             sc.to_end.push(g.op(Op::First, [tc, 0, 0]));
             sc.top = g.here();
@@ -386,6 +422,15 @@ pub fn make_key_into(
     }
 }
 
+/// Chapter 19: where column `col` of a table is in its column copy: the
+/// key's parts come first, then the row's columns (spec 5.7).
+pub fn copy_column(t: &Table, col: usize) -> u32 {
+    match t.place(col) {
+        Place::Key(n) => n,
+        Place::Value(n) => t.key.len() as u32 + n,
+    }
+}
+
 /// Reads the columns in `cols` not read yet, from the table's row or,
 /// for a covering index, from the index's key.
 pub fn load(g: &mut Gen, s: &Schema, sc: &mut Scan, cols: &[usize]) {
@@ -398,10 +443,17 @@ pub fn load(g: &mut Gen, s: &Schema, sc: &mut Scan, cols: &[usize]) {
         let col = global - sc.base;
         let Some(home) = g.home[global] else { continue };
         let done = g.p.code.iter().any(|i| {
-            matches!(i.op, Op::Column | Op::KeyColumn | Op::JsonScalar)
-                && i.a[0] == home
+            matches!(
+                i.op,
+                Op::Column | Op::KeyColumn | Op::JsonScalar | Op::Col
+            ) && i.a[0] == home
         });
         if done {
+            continue;
+        }
+        // Chapter 19: from the column copy, the row the cursor is on.
+        if sc.group.is_some() {
+            g.op(Op::Col, [home, sc.tc, copy_column(t, col)]);
             continue;
         }
         // Chapter 16: a path index's virtual column, computed from its
@@ -475,11 +527,21 @@ pub fn tests(g: &mut Gen, sc: &mut Scan, rest: &[TExpr]) {
 /// instruction after the loop.
 pub fn finish(g: &mut Gen, sc: Scan) -> u32 {
     let next = match sc.step {
+        Some(c) if sc.group.is_some() => {
+            g.op(Op::RowNext, [c, sc.top, 0]) as u32
+        }
         Some(c) => g.op(Op::Next, [c, sc.top, 0]) as u32,
         None => g.here(),
     };
     for j in sc.to_next {
         g.patch_label(j, next);
+    }
+    // Chapter 19: the column copy's next group.
+    if let Some(top) = sc.group {
+        let n = g.op(Op::Next, [sc.tc, top, 0]) as u32;
+        for j in sc.to_group {
+            g.patch_label(j, n);
+        }
     }
     let end = g.here();
     for j in sc.to_end {
@@ -1028,15 +1090,63 @@ pub fn generate(
             q.tables.iter().rev().find(|t| c >= t.2).expect("a table");
         s.table.ty(c - base)
     };
-    let pl = if rels.is_empty() {
+    let mut pl = if rels.is_empty() {
         plan::Plan {
             steps: Vec::new(),
             rows: 1.0,
             cost: 0.0,
         }
     } else {
-        plan::plan(&rels, filter, &need, &g.opts)
+        plan::plan(&rels, filter.clone(), &need, &g.opts)
     };
+    // Chapter 19: a query of one table that only reads may scan its
+    // column copy instead, if it has one and that costs less.
+    if mode == crate::codegen::READ
+        && !materialize
+        && q.tables.len() == 1
+        && rels.len() == 1
+        && rels[0].walk.is_none()
+        && let Some((access, tests, cost)) =
+            column_scan(q, &rels[0], &filter, &need, pl.cost, &g.opts)
+    {
+        pl.steps[0].how = How::Scan(access);
+        pl.steps[0].tests = tests;
+        pl.steps[0].cost = cost;
+        pl.cost = cost;
+    }
+    // The tables scanned whole, for the host's layout policy.
+    for st in &pl.steps {
+        let rel = &rels[st.rel];
+        if rel.walk.is_some() {
+            continue;
+        }
+        let rows = rel.rows();
+        match &st.how {
+            How::Scan(Access::Full)
+            | How::Hash {
+                build: Access::Full,
+                ..
+            } => crate::note_use(
+                &rel.s.table.name,
+                crate::Use::Scan {
+                    rows,
+                    columns: false,
+                },
+            ),
+            How::Scan(Access::Columns(..)) => crate::note_use(
+                &rel.s.table.name,
+                crate::Use::Scan {
+                    rows,
+                    columns: true,
+                },
+            ),
+            _ => {}
+        }
+    }
+    let vector = matches!(
+        pl.steps.first().map(|s| &s.how),
+        Some(How::Scan(Access::Columns(_, true)))
+    );
     // The walk's step: the conditions the planner placed there are tested
     // in its innermost loop, where its output columns are known.
     let walk_step =
@@ -1331,7 +1441,10 @@ pub fn generate(
                 load(g, s, &mut sc, &first);
                 tests(g, &mut sc, &st.tests);
                 marks.push(Some(g.here()));
-                load(g, s, &mut sc, &used);
+                // Chapter 19: folded a column at a time, no row is read.
+                if !vector {
+                    load(g, s, &mut sc, &used);
+                }
                 scans.push(sc);
             }
             How::Hash { keys, .. } => {
@@ -1345,6 +1458,8 @@ pub fn generate(
                     to_end: Vec::new(),
                     regs: Regs::default(),
                     covering: None,
+                    group: None,
+                    to_group: Vec::new(),
                 };
                 let regs: Vec<u32> =
                     keys.iter().map(|k| g.value(&k.1)).collect();
@@ -1382,6 +1497,8 @@ pub fn generate(
             to_end: Vec::new(),
             regs: Regs::default(),
             covering: None,
+            group: None,
+            to_group: Vec::new(),
         };
         // A strict path's error gives no rows (PostgreSQL's EMPTY ON
         // ERROR for JSON_TABLE); a lax path has none.
@@ -1452,6 +1569,12 @@ pub fn generate(
         let v = g.reg(Type::Bytes);
         g.op(Op::MakeRow, [v, first, vals.len() as u32]);
         g.op(Op::Put, [cg, k, v]);
+    } else if vector {
+        // Chapter 19: each aggregate takes a whole group's column in
+        // one instruction, with `step`'s rules.
+        let (tc, ..) = curs[0];
+        let t = &q.tables[0].0.table;
+        agg.fold(g, q, tc, &|c| copy_column(t, c));
     } else {
         let args: Vec<Option<u32>> = q
             .aggs
@@ -1559,6 +1682,56 @@ pub fn generate(
     }
     let end = g.op(Op::Halt, [0, 0, 0]) as u32;
     lim.patch(g, end);
+}
+
+/// Chapter 19: a scan of the table's column copy for a query of one
+/// table, if it has one, the host allows it, and it costs less than
+/// `row_cost`: the access, the tests left for each row, and the cost.
+/// A condition `column op value` (a value of no column, of the
+/// column's type) is a batch filter; the others are tested row by row.
+fn column_scan(
+    q: &Bound,
+    rel: &Rel,
+    filter: &[TExpr],
+    need: &[usize],
+    row_cost: f64,
+    opts: &plan::Options,
+) -> Option<(Access, Vec<TExpr>, f64)> {
+    let (s, t) = (rel.s, &rel.s.table);
+    if s.copy.is_none() || !opts.columns {
+        return None;
+    }
+    let stored = |c: usize| c < t.columns.len();
+    if !need.iter().all(|&c| stored(c)) {
+        return None;
+    }
+    let mut batch = Vec::new();
+    let mut rest = Vec::new();
+    for e in filter {
+        let b = plan::col_cmp(e).filter(|(c, _, other)| {
+            let mut cols = Vec::new();
+            other.columns(&mut cols);
+            stored(*c) && cols.is_empty() && other.ty() == t.ty(*c)
+        });
+        match b {
+            Some((c, op, other)) => batch.push((c, op, other.clone())),
+            None => rest.push(e.clone()),
+        }
+    }
+    let plain = |a: &crate::bind::AggDef| match &a.arg {
+        None => true,
+        Some(TExpr::Column(c, _)) => stored(*c),
+        Some(_) => false,
+    };
+    let vector = q.grouped
+        && q.groups.is_empty()
+        && rest.is_empty()
+        && q.aggs.iter().all(plain);
+    let mut cols = need.to_vec();
+    cols.sort();
+    cols.dedup();
+    let cost = plan::columns_cost(rel.rows(), cols.len());
+    (cost < row_cost).then_some((Access::Columns(batch, vector), rest, cost))
 }
 
 /// The column a bare column item reads, or an index past every column.
@@ -1816,6 +1989,31 @@ impl Aggs {
         }
     }
 
+    /// Chapter 19: the selected rows of a group of the column copy on
+    /// cursor `c`, folded into each aggregate a column at a time:
+    /// `sel_count` for count(*), `col_count`, `col_sum`, `col_min`,
+    /// `col_max` for the others (avg: a sum and a count).
+    fn fold(&self, g: &mut Gen, q: &Bound, c: u32, at: &dyn Fn(usize) -> u32) {
+        for (i, &acc) in self.acc.iter().enumerate() {
+            let n = match &q.aggs[i].arg {
+                Some(TExpr::Column(col, _)) => at(*col),
+                _ => 0,
+            };
+            match self.kinds[i] {
+                AggFn::CountStar => g.op(Op::SelCount, [acc, c, 0]),
+                AggFn::Count => g.op(Op::ColCount, [acc, c, n]),
+                AggFn::Sum => g.op(Op::ColSum, [acc, c, n]),
+                AggFn::Avg => {
+                    let cnt = self.count[i].expect("avg counts");
+                    g.op(Op::ColCount, [cnt, c, n]);
+                    g.op(Op::ColSum, [acc, c, n])
+                }
+                AggFn::Min => g.op(Op::ColMin, [acc, c, n]),
+                AggFn::Max => g.op(Op::ColMax, [acc, c, n]),
+            };
+        }
+    }
+
     /// The group's last row is in: avg divides its sum by its count
     /// (NULL when there were no values, since the sum is NULL).
     fn done(&self, g: &mut Gen, _q: &Bound) {
@@ -1875,7 +2073,7 @@ pub fn describe(
     };
     let mut conds: Vec<String> = Vec::new();
     let parts: &[TExpr] = match access {
-        Access::Full | Access::Walk(_) => &[],
+        Access::Full | Access::Walk(_) | Access::Columns(..) => &[],
         Access::Seek(p) | Access::Prefix(_, p) | Access::Range(_, p, _) => p,
     };
     for (k, e) in key_cols.iter().zip(parts) {
@@ -1907,6 +2105,44 @@ pub fn describe(
     };
     match access {
         Access::Full | Access::Walk(_) => format!("scan {who}"),
+        // Chapter 19: the column copy, its columns read, and the
+        // conditions tested a group at a time.
+        Access::Columns(batch, vector) => {
+            let mut cols: Vec<usize> = need
+                .iter()
+                .copied()
+                .filter(|&c| c < t.columns.len())
+                .collect();
+            cols.sort();
+            cols.dedup();
+            let cols: Vec<String> =
+                cols.iter().map(|&c| t.columns[c].name.clone()).collect();
+            let mut out = format!(
+                "scan {who} by its column copy {} ({})",
+                s.copy.as_deref().unwrap_or("?"),
+                cols.join(", ")
+            );
+            if !batch.is_empty() {
+                let b: Vec<String> = batch
+                    .iter()
+                    .map(|(c, op, e)| {
+                        let sym = match op {
+                            Op::Eq => "=",
+                            Op::Lt => "<",
+                            Op::Le => "<=",
+                            Op::Gt => ">",
+                            _ => ">=",
+                        };
+                        format!("{} {sym} {}", names[base + c], text(e))
+                    })
+                    .collect();
+                out.push_str(&format!(", batch filter {}", b.join(" AND ")));
+            }
+            if *vector {
+                out.push_str(", aggregates folded per group");
+            }
+            out
+        }
         Access::Seek(_) => {
             format!("seek {who} by its key ({})", conds.join(", "))
         }
@@ -2126,8 +2362,10 @@ fn jt_schema(
             columns,
             key: Vec::new(),
             virt: Vec::new(),
+            layout: Default::default(),
         },
         indexes: Vec::new(),
         stats: None,
+        copy: None,
     })
 }

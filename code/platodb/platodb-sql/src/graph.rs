@@ -805,9 +805,11 @@ pub fn bind(
             columns,
             key: Vec::new(),
             virt: Vec::new(),
+            layout: Default::default(),
         },
         indexes: Vec::new(),
         stats: None,
+        copy: None,
     };
     Ok((
         s,
@@ -1195,6 +1197,8 @@ fn scan(tc: u32, base: usize) -> Scan {
         to_end: Vec::new(),
         regs: Regs::default(),
         covering: None,
+        group: None,
+        to_group: Vec::new(),
     }
 }
 

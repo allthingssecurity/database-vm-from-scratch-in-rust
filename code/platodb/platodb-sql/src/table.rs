@@ -30,6 +30,50 @@ pub struct Table {
     /// They are numbered after the stored columns: virtual column `j`
     /// is column `columns.len() + j`.
     pub virt: Vec<Virtual>,
+    /// Chapter 19: whether its rows are kept a second time as columns.
+    pub layout: Layout,
+}
+
+/// Chapter 19: a table's layout (`WITH (layout = ...)`). Its rows are
+/// always in its keyspace, in key order; a column copy (spec 5.7) may
+/// keep them a second time, column by column, in the same transactions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Layout {
+    /// The database decides, from how the table is used: a copy while
+    /// it is mostly scanned, none while it is mostly written.
+    #[default]
+    Auto,
+    /// Rows only: never a copy.
+    Rows,
+    /// Rows and always a copy.
+    Columnar,
+}
+
+impl Layout {
+    pub fn name(self) -> &'static str {
+        match self {
+            Layout::Auto => "auto",
+            Layout::Rows => "rows",
+            Layout::Columnar => "columnar",
+        }
+    }
+
+    /// PostgreSQL's 22023 for a value an option does not take.
+    pub fn parse(l: &Ident) -> Result<Layout, SqlError> {
+        match l.name.as_str() {
+            "auto" => Ok(Layout::Auto),
+            "rows" => Ok(Layout::Rows),
+            "columnar" => Ok(Layout::Columnar),
+            other => Err(SqlError::new(
+                "22023",
+                format!(
+                    "invalid value for parameter \"layout\": \"{other}\" \
+                     (auto, rows or columnar)"
+                ),
+                l.pos.0,
+            )),
+        }
+    }
 }
 
 /// A virtual column (chapter 16): `JSON_VALUE(doc, path RETURNING ty)`
@@ -160,11 +204,16 @@ impl Table {
         for &k in &key {
             columns[k].not_null = true;
         }
+        let layout = match &c.layout {
+            Some(l) => Layout::parse(l)?,
+            None => Layout::Auto,
+        };
         Ok(Table {
             name,
             columns,
             key,
             virt: Vec::new(),
+            layout,
         })
     }
 
@@ -256,6 +305,10 @@ impl Table {
                     .map(|&k| id(&self.columns[k].name))
                     .collect(),
             ),
+            // Written only when chosen: the definitions of the chapters
+            // before 19 read back the same.
+            layout: (self.layout != Layout::Auto)
+                .then(|| id(self.layout.name())),
         };
         Stmt::CreateTable(c).to_string()
     }

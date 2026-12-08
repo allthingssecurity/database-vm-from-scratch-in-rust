@@ -179,6 +179,17 @@ pub fn run_sql_with(
     src: &str,
     reference: bool,
 ) -> Result<(String, usize, String), String> {
+    run_sql_layout(src, reference, false)
+}
+
+/// Chapter 19: the same, every table made with a column copy (and no
+/// layout policy to drop it), so that each query the planner can give
+/// to a copy reads one.
+pub fn run_sql_layout(
+    src: &str,
+    reference: bool,
+    columnar: bool,
+) -> Result<(String, usize, String), String> {
     let vfs = MemVfs::new();
     let path = Path::new("case.db");
     let db = platodb::Database::open_with(
@@ -189,6 +200,10 @@ pub fn run_sql_with(
     )
     .map_err(|e| e.to_string())?;
     db.set_reference_intrinsics(reference);
+    if columnar {
+        db.set_default_columnar(true);
+        db.set_layout_policy(false);
+    }
     // One statement per line, so that a statement the lexer rejects (an
     // unterminated string) is a case like any other.
     let stmts: Vec<&str> = src

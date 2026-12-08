@@ -1,0 +1,406 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), SQLite 3.54.1, 2026-12-07 09:46 UTC. code/ch18-cross-model/run.sh with SQLITE3 set and wasmtime on the PATH, WORK set to a scratch folder. Counts, no timings.
+$ SQLITE3=.../sqlite3 ./run.sh
+== native build
+-- the social app: five tables and keyspaces, four models
+created table users (int) -> (text, text, timestamp)
+created table posts (int) -> (int, timestamp, text)
+created index posts_author on posts, 0 entries
+created table follows (int, int) -> (timestamp)
+created table profiles (int) -> (json)
+100000 users, 700300 instructions
+548601 follows, 3293253 instructions
+249840 posts, 3002080 instructions
+100000 profiles, 500300 instructions
+10000 sessions, 60400 instructions in batches
+created property graph social, index follows_dst on follows (548601 entries)
+analyzed follows (548601 rows), platodb_graph (1 rows), posts (249840 rows), profiles (100000 rows), users (100000 rows)
+social.db: ok, 1816908 keys, height 3; pages: 14251 tree, 0 overflow, 0 free
+follows (int, int) -> (timestamp), root page 5
+follows_dst (int, int, int) -> (bytes), root page 9531
+platodb_graph (text) -> (text), root page 9530
+platodb_stat (text, text) -> (int, int, int, int, text, text, text), root page 14251
+posts (int) -> (int, timestamp, text), root page 3
+posts_author (int, int) -> (bytes), root page 4
+profiles (int) -> (json), root page 6
+sessions (text) -> (int, timestamp), root page 7
+user_sessions (int, text) -> (), root page 8
+users (int) -> (text, text, timestamp), root page 2
+10 keyspaces
+-- the signature query
+1 seek users AS me by its key (me.id = 4242) (est 1 row, cost 5)
+2 nested loop, graph social: seek users AS a by its key (a.id = me.id)
+3 expand a -[follows]-> f by follows's key
+4 expand f -[follows]-> x by follows's key
+5 nested loop, seek users AS u by its key (u.id = g.who), filter u.city = me.city AND u.id <> me.id (est 4 rows, cost 300)
+6 nested loop, search posts AS po by index posts_author (po.author = u.id), filter po.at >= ts:1796601600000000 (est 3 rows, cost 394)
+7 nested loop, seek profiles AS p by its key (p.id = u.id) (est 3 rows, cost 409)
+then group by, in a sorter
+then order by, in a sorter
+columns: id int, name text, bio text, last_post timestamp
+(23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796997600000000)
+(41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+(11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+3 rows, 0 changes, 1423 instructions, 1439 page fetches, 5 items from paths, 91 pairs sorted, 83 edges expanded
+1 seek users AS me by its key (me.id = 4242) (est 1 row, cost 5; actual 1 row)
+2 nested loop, graph social: seek users AS a by its key (a.id = me.id) (actual 1 row)
+3 expand a -[follows]-> f by follows's key (actual 10 rows)
+4 expand f -[follows]-> x by follows's key (actual 73 rows)
+5 nested loop, seek users AS u by its key (u.id = g.who), filter u.city = me.city AND u.id <> me.id (est 4 rows, cost 300; actual 5 rows)
+6 nested loop, search posts AS po by index posts_author (po.author = u.id), filter po.at >= ts:1796601600000000 (est 3 rows, cost 394; actual 5 rows)
+7 nested loop, seek profiles AS p by its key (p.id = u.id) (est 3 rows, cost 409; actual 5 rows)
+then group by, in a sorter
+then order by, in a sorter
+run: 3 rows, 1423 instructions, 977 page fetches, 5 path items, 83 edges expanded
+-- its program, as assembly, verified and run
+216
+.program select.users.users.posts.profiles.g
+.const k0 4242
+.const k1 ts:1796601600000000
+.const k2 0
+.const k3 1
+.cursor c0 users read
+.cursor c1 follows read
+.sorter c2
+.cursor c3 follows read
+.sorter c4
+.cursor c5 users read
+.cursor c6 users read
+.cursor c7 posts read
+.cursor c8 posts_author read
+.cursor c9 profiles read
+.sorter c10
+.sorter c11
+.items c12 '$.bio'
+.result id int
+.result name text
+.result bio text
+.result last_post timestamp
+
+        load r12, k0                 ; 0
+        load r13, k1                 ; 1
+        begin read                   ; 2
+        open c5                      ; 3
+        open c6                      ; 4
+        open c7                      ; 5
+        open c8                      ; 6
+        open c9                      ; 7
+        open c0                      ; 8
+        open c1                      ; 9
+        open c3                      ; 10
+        open c10                     ; 11
+        open c11                     ; 12
+        load r17, k2                 ; 13
+        load r18, k3                 ; 14
+        make_key r22, r12..r12       ; 15
+        seek_eq c5, r22, L77         ; 16
+        key r23, c5                  ; 17
+        key_column r4, r23, 0        ; 18
+        value r24, c5                ; 19
+        column r6, r24, 1            ; 20
+        jump_if_null r4, L77         ; 21
+        make_key r25, r4..r4         ; 22
+        seek_eq c0, r25, L77         ; 23
+        key r26, c0                  ; 24
+        key_column r14, r26, 0       ; 25
+        expand c2, c1, r14           ; 26
+        first c2, L77                ; 27
+L28:    key r27, c2                  ; 28
+        key_column r15, r27, 1       ; 29
+        expand c4, c3, r15           ; 30
+        first c4, L76                ; 31
+L32:    key r28, c4                  ; 32
+        key_column r16, r28, 1       ; 33
+        move r8, r16                 ; 34
+        jump_if_null r8, L75         ; 35
+        make_key r29, r8..r8         ; 36
+        seek_eq c6, r29, L75         ; 37
+        value r30, c6                ; 38
+        column r5, r30, 1            ; 39
+        key r31, c6                  ; 40
+        key_column r7, r31, 0        ; 41
+        eq r32, r5, r6               ; 42
+        jump_if_not r32, L75         ; 43
+        ne r32, r7, r4               ; 44
+        jump_if_not r32, L75         ; 45
+        column r10, r30, 0           ; 46
+        jump_if_null r7, L75         ; 47
+        make_key r33, r7..r7         ; 48
+        seek_ge c8, r33, L75         ; 49
+L50:    key r34, c8                  ; 50
+        starts_with r35, r34, r33    ; 51
+        jump_if_not r35, L75         ; 52
+        index_seek c7, c8, L74       ; 53
+        value r36, c7                ; 54
+        column r9, r36, 1            ; 55
+        ge r37, r9, r13              ; 56
+        jump_if_not r37, L74         ; 57
+        jump_if_null r7, L74         ; 58
+        make_key r38, r7..r7         ; 59
+        seek_eq c9, r38, L74         ; 60
+        value r39, c9                ; 61
+        column r11, r39, 0           ; 62
+        move r40, r7                 ; 63
+        move r41, r10                ; 64
+        json_path c12, r11, L66      ; 65
+L66:    json_one r44, c12, L69       ; 66
+        json_scalar r42, r44, L69    ; 67
+        jump L70                     ; 68
+L69:    move r42, r45                ; 69
+L70:    move r43, r9                 ; 70
+        make_key r46, r40..r42       ; 71
+        make_row r47, r40..r43       ; 72
+        put c10, r46, r47            ; 73
+L74:    next c8, L50                 ; 74
+L75:    next c4, L32                 ; 75
+L76:    next c2, L28                 ; 76
+L77:    first c10, L118              ; 77
+L78:    key r52, c10                 ; 78
+        value r53, c10               ; 79
+        is_distinct r54, r52, r48    ; 80
+        jump_if_not r54, L99         ; 81
+        jump_if_null r48, L94        ; 82
+        move r0, r49                 ; 83
+        move r1, r50                 ; 84
+        move r2, r51                 ; 85
+        move r3, r20                 ; 86
+        is_distinct r55, r3, r57     ; 87
+        not r55, r55                 ; 88
+        move r56, r3                 ; 89
+        make_key r58, r55..r56       ; 90
+        desc_key r58, r58            ; 91
+        make_row r59, r0..r3         ; 92
+        put c11, r58, r59            ; 93
+L94:    move r48, r52                ; 94
+        column r49, r53, 0           ; 95
+        column r50, r53, 1           ; 96
+        column r51, r53, 2           ; 97
+        move r20, r21                ; 98
+L99:    column r60, r53, 3           ; 99
+        jump_if_null r60, L105       ; 100
+        jump_if_null r20, L104       ; 101
+        gt r19, r60, r20             ; 102
+        jump_if_not r19, L105        ; 103
+L104:   move r20, r60                ; 104
+L105:   next c10, L78                ; 105
+        jump_if_null r48, L118       ; 106
+        move r0, r49                 ; 107
+        move r1, r50                 ; 108
+        move r2, r51                 ; 109
+        move r3, r20                 ; 110
+        is_distinct r61, r3, r63     ; 111
+        not r61, r61                 ; 112
+        move r62, r3                 ; 113
+        make_key r64, r61..r62       ; 114
+        desc_key r64, r64            ; 115
+        make_row r65, r0..r3         ; 116
+        put c11, r64, r65            ; 117
+L118:   first c11, L126              ; 118
+L119:   value r66, c11               ; 119
+        column r0, r66, 0            ; 120
+        column r1, r66, 1            ; 121
+        column r2, r66, 2            ; 122
+        column r3, r66, 3            ; 123
+        emit r0..r3                  ; 124
+        next c11, L119               ; 125
+L126:   halt                         ; 126
+signature.pasm: verified, 127 instructions; loop 50..74: next c8; loop 32..75: next c4; loop 28..76: next c2; loop 78..105: next c10; loop 119..125: next c11; bound: none, fuel meters every run
+(23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796997600000000)
+(41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+(11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+3 rows, 0 changes, 1423 instructions
+-- the same with expand's reference program
+columns: id int, name text, bio text, last_post timestamp
+(23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796997600000000)
+(41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+(11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+3 rows, 0 changes, 2027 instructions, 1439 page fetches, 5 items from paths, 91 pairs sorted
+-- the same rows from joins of follows
+1 seek users AS me by its key (me.id = 4242) (est 1 row, cost 5)
+2 nested loop, search follows AS f1 by its key (f1.src = me.id) (est 5 rows, cost 26)
+3 nested loop, search follows AS f2 by its key (f2.src = f1.dst) (est 31 rows, cost 146)
+4 nested loop, seek users AS u by its key (u.id = f2.dst), filter u.city = me.city AND u.id <> me.id (est 4 rows, cost 299)
+5 nested loop, search posts AS po by index posts_author (po.author = u.id), filter po.at >= ts:1796601600000000 (est 3 rows, cost 394)
+6 nested loop, seek profiles AS p by its key (p.id = u.id) (est 3 rows, cost 410)
+then group by, in a sorter
+then order by, in a sorter
+columns: id int, name text, bio text, last_post timestamp
+(23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796997600000000)
+(41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+(11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+3 rows, 0 changes, 1554 instructions, 1187 page fetches, 5 items from paths, 8 pairs sorted
+-- one sign-up, five requests, one transaction
+.program transaction
+.cursor c0 users write
+.cursor c1 follows write
+.cursor c2 follows_dst write
+.cursor c3 profiles write
+.cursor c4 sessions write
+.cursor c5 user_sessions write
+
+        begin write                  ; 0
+        open c0                      ; 1
+        load r0, k0                  ; 2
+        load r1, k1                  ; 3
+        load r2, k2                  ; 4
+        load r3, k3                  ; 5
+        make_key r4, r0..r0          ; 6
+        make_row r5, r1..r3          ; 7
+        insert c0, r4, r5            ; 8
+        open c1                      ; 9
+        open c2                      ; 10
+        load r6, k4                  ; 11
+        load r7, k5                  ; 12
+        load r8, k6                  ; 13
+        make_key r9, r6..r7          ; 14
+        make_row r10, r8..r8         ; 15
+        insert c1, r9, r10           ; 16
+        move r12, r7                 ; 17
+        move r13, r6                 ; 18
+        move r14, r7                 ; 19
+        make_key r11, r12..r14       ; 20
+        make_row r15, r9..r9         ; 21
+        insert c2, r11, r15          ; 22
+        open c3                      ; 23
+        load r16, k7                 ; 24
+        load r17, k8                 ; 25
+        make_key r18, r16..r16       ; 26
+        make_row r19, r17..r17       ; 27
+        insert c3, r18, r19          ; 28
+        open c4                      ; 29
+        make_key r23, r20..r20       ; 30
+        make_row r24, r21..r22       ; 31
+        put c4, r23, r24             ; 32
+        open c5                      ; 33
+        make_key r27, r25..r26       ; 34
+        load r28, k9                 ; 35
+        put c5, r27, r28             ; 36
+        halt                         ; 37
+signup.pasm: verified, 38 instructions; no loop; bound: 38 instructions
+committed 5 requests as one transaction: 6 changes, 38 instructions
+columns: name text, since timestamp, follows text
+('Nova', ts:1796634000000000, 'Lora')
+1 row, 0 changes, 27 instructions, 1 pair sorted, 1 edge expanded
+columns: doc json
+(json'{"bio": "Rower who likes jazz", "handle": "nova"}')
+1 row, 0 changes, 9 instructions
+(100001, 'Nv7xQ2mK9pLwR4tYc8bZ1a')
+1 row, 0 changes, 12 instructions
+columns: count int
+(100001)
+1 row, 0 changes, 200011 instructions
+columns: count int
+(548602)
+1 row, 0 changes, 1097213 instructions
+columns: count int
+(100001)
+1 row, 0 changes, 200011 instructions
+-- a sign-up that fails at its third request
+error 23505: instruction 28 (insert c3, r18, r19): duplicate key value violates unique constraint "profiles": key (100001) already exists
+platodb: rolled back: none of the 5 requests was written
+columns: count int
+(100001)
+1 row, 0 changes, 200011 instructions
+columns: count int
+(548602)
+1 row, 0 changes, 1097213 instructions
+columns: count int
+(100001)
+1 row, 0 changes, 200011 instructions
+columns: id int, name text, city text, joined timestamp
+0 rows, 0 changes, 6 instructions
+0 rows, 0 changes, 5 instructions
+social.db: wal empty (seq 26, scan stopped: end of file)
+social.db: index follows_dst on follows: ok, 548602 entries for 548602 rows
+social.db: index posts_author on posts: ok, 249840 entries for 249840 rows
+social.db: ok, 1816914 keys, height 3; pages: 14252 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 312 lines
+and wrote the same data for SQLite
+== native only: kill -9, 100 times, during four-model transactions
+100 kills, 3336 transactions (476 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 94
+most new users in the file at a kill: 2860
+xcrash.db: wal 35 frames committed by 5 commits, seq 100 (scan stopped: frame 35 has an old salt)
+xcrash.db: index follows_dst on follows: ok, 5720 entries for 5720 rows
+xcrash.db: ok, 22908 keys, height 2; pages: 164 tree, 0 overflow, 0 free
+== native only: one snapshot against two round trips
+1. app: the signature query's rows, the first one
+app: (11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+2. other: one transaction, four models
+other: Suis becomes Sue: 6 requests, one program of 66 instructions, 8 changes, committed
+3. app: the rest of the same run
+app: (41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+app: (23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796997600000000)
+app: (23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796911200000000)
+app: (23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796608800000000)
+app: 5 rows, every one from the snapshot of step 1
+app: the same rows, run again
+app: (11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+app: (41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+app: (23740, 'Sue', 'Sue. Cyclist, hiking, sql', ts:1796997600000000)
+app: (23740, 'Sue', 'Sue. Cyclist, hiking, sql', ts:1796911200000000)
+app: (23740, 'Sue', 'Sue. Cyclist, hiking, sql', ts:1796608800000000)
+app: (23740, 'Sue', 'Sue. Cyclist, hiking, sql', ts:1797195600000000)
+app: 6 rows, the commit's among them
+app: the signature query
+app: (23740, 'Sue', 'Sue. Cyclist, hiking, sql', ts:1797195600000000)
+app: (41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+app: (11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+4. app: two round trips, names then bios
+other: Sue becomes Suis again: 5 requests, one program of 52 instructions, 4 changes, committed
+app: (11874, 'Zura', 'Coder who likes chess and ml and chess')
+app: (23740, 'Sue', 'Cyclist who likes hiking and sql')
+app: (41786, 'Elub', 'Teacher who likes chess')
+app, one statement now: (23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1797199200000000)
+app, one statement now: (41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+app, one statement now: (11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+snapshot.db: ok, 1816918 keys, height 3; pages: 14256 tree, 0 overflow, 0 free
+== the conformance suite
+37 files, 686 cases: all pass
+transcript: 3147 lines, crc32c 615ab0e4
+== the same, wasm32-wasip2 build
+37 files, 686 cases: all pass
+transcript: 3147 lines, crc32c 615ab0e4
+suite: native and wasm identical, 3147 lines
+== the same in SQLite: tables, JSON, a recursive walk
+3.54.1 2026-10-16 14
+-- the signature query: a recursive CTE for the two hops
+QUERY PLAN
+|--CO-ROUTINE walk
+|  |--SETUP
+|  |  `--SCAN CONSTANT ROW
+|  `--RECURSIVE STEP
+|     |--SCAN walk
+|     `--SEARCH f USING PRIMARY KEY (src=?)
+|--SCAN u
+|--SEARCH p USING INTEGER PRIMARY KEY (rowid=?)
+|--SEARCH me USING INTEGER PRIMARY KEY (rowid=?)
+|--SEARCH po USING INDEX posts_author (author=?)
+|--BLOOM FILTER ON walk (d=? AND v=?)
+|--SEARCH walk USING AUTOMATIC PARTIAL COVERING INDEX (d=? AND v=?)
+`--USE TEMP B-TREE FOR ORDER BY
+23740|Suis|Cyclist who likes hiking and sql|2026-12-11 14:00:00
+41786|Elub|Teacher who likes chess|2026-12-10 22:00:00
+11874|Zura|Coder who likes chess and ml and chess|2026-12-09 04:00:00
+VM-steps: 1816831
+-- one sign-up, one transaction
+100001
+548602
+100001
+10001
+-- a sign-up whose third statement fails, then COMMIT
+Error near line 49: UNIQUE constraint failed: profiles.id
+100002
+548603
+100001
+10002
+100002|Orin
+0
+-- one snapshot needs BEGIN: a read, another connection's commit, a read
+Suis
+Suis
+-- two round trips without BEGIN
+Sue
+Suis
+(exit 0)

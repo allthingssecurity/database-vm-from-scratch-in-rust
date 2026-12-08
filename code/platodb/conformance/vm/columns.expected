@@ -1,0 +1,16 @@
+== group_loop
+error 42P01: instruction 1 (open c0): keyspace "t_columns" does not exist
+== not_a_copy
+error 42809: instruction 1 (open c0): keyspace "catalog" is not a column copy
+== col_off_row
+rejected 24000: instruction 3 (col r0, c0, 0): column cursor c0 is not on a row
+== column_op_on_keyspace
+rejected 42809: instruction 3 (sel_count r0, c0): c0 is not a column cursor, and sel_count is a column cursor's
+== keyspace_op_on_columns
+rejected 42809: instruction 3 (key r0, c0): c0 is a column cursor, and key is not a column cursor's
+== put_in_read
+rejected 25006: instruction 3 (col_put c0, r0, r0): col_put writes, in a read-only transaction
+== write_and_scan
+rejected 42P13: instruction 3 (col_delete c0, r0): the program writes the column copy "t_columns" and scans it too
+== count_into_text
+rejected 42804: instruction 3 (sel_count r0, c0): r0 is text, the value is int

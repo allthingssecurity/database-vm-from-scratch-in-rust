@@ -144,6 +144,7 @@ fn write_row(
     v0: u32,
     key: u32,
     row_reg: u32,
+    cc: Option<u32>,
 ) {
     let t = &s.table;
     g.op(Op::MakeKey, [key, k0, t.key.len() as u32]);
@@ -154,6 +155,10 @@ fn write_row(
     // `insert`, not `put`: a second row with the same key is an
     // error (23505), as a primary key promises.
     g.op(Op::Insert, [tc, key, row_reg]);
+    // Chapter 19: the column copy too, in the same transaction.
+    if let Some(cc) = cc {
+        g.op(Op::ColPut, [cc, key, row_reg]);
+    }
     let at = |c: usize| match t.place(c) {
         Place::Key(n) => k0 + n,
         Place::Value(n) => v0 + n,
@@ -164,6 +169,14 @@ fn write_row(
         g.op(Op::MakeRow, [iv, key, 1]);
         g.op(Op::Insert, [ic, ik, iv]);
     }
+}
+
+/// Chapter 19: a column cursor on the table's column copy, if it has
+/// one, for `col_put` and `col_delete`; and the write noted for the
+/// host's layout policy.
+fn copy_cursor(g: &mut Gen, s: &Schema) -> Option<u32> {
+    crate::note_use(&s.table.name, crate::Use::Write);
+    s.copy.as_ref().map(|c| g.cursor(c, Mode::Columns))
 }
 
 /// The target columns of an INSERT: those named, or the first ones.
@@ -255,10 +268,14 @@ pub fn insert(
     let c = g.cursor(&t.name, Mode::Write);
     let all: Vec<usize> = (0..s.indexes.len()).collect();
     let ics = index_cursors(&mut g, &s, &all, None);
+    let cc = copy_cursor(&mut g, &s);
     g.op(Op::Begin, [WRITE, 0, 0]);
     g.op(Op::Open, [c, 0, 0]);
     for &(_, ic) in &ics {
         g.op(Op::Open, [ic, 0, 0]);
+    }
+    if let Some(cc) = cc {
+        g.op(Op::Open, [cc, 0, 0]);
     }
     // A table of key columns only stores the empty row, a constant.
     if vals.is_empty() {
@@ -284,7 +301,7 @@ pub fn insert(
             t,
             &mut list.iter().map(|(c, e, r)| (*c, e.as_ref(), *r)),
         );
-        write_row(&mut g, &s, c, &ics, k0, v0, key, row_reg);
+        write_row(&mut g, &s, c, &ics, k0, v0, key, row_reg, cc);
     }
     g.op(Op::Halt, [0, 0, 0]);
     Ok(g.finish())
@@ -363,6 +380,7 @@ fn insert_select(
     let tc = g.cursor(&t.name, Mode::Write);
     let all: Vec<usize> = (0..s.indexes.len()).collect();
     let ics = index_cursors(&mut g, &s, &all, None);
+    let cc = copy_cursor(&mut g, &s);
     let same = bound.tables.iter().any(|x| x.0.table.name == t.name);
     let at = |col: usize| match t.place(col) {
         Place::Key(n) => k0 + n,
@@ -372,6 +390,9 @@ fn insert_select(
         g.op(Op::Open, [tc, 0, 0]);
         for &(_, ic) in &ics {
             g.op(Op::Open, [ic, 0, 0]);
+        }
+        if let Some(cc) = cc {
+            g.op(Op::Open, [cc, 0, 0]);
         }
         if vals.is_empty() {
             let k = g.konst(Value::Bytes(row::encode(&[])));
@@ -389,7 +410,7 @@ fn insert_select(
         }
         let list: Vec<usize> = (0..t.columns.len()).collect();
         check_not_null(g, t, &mut list.iter().map(|&c| (c, None, at(c))));
-        write_row(g, &s, tc, &ics, k0, v0, key, row_reg);
+        write_row(g, &s, tc, &ics, k0, v0, key, row_reg, cc);
     };
     query::generate(&mut g, &bound, WRITE, same, &mut setup, &mut sink);
     Ok(g.finish())
@@ -501,8 +522,12 @@ pub fn delete(
     let scan_ix = access.index().map(|i| (i, ic.expect("an index cursor")));
     let all: Vec<usize> = (0..s.indexes.len()).collect();
     let ics = index_cursors(&mut g, &s, &all, scan_ix);
+    let cc = copy_cursor(&mut g, &s);
     g.op(Op::Begin, [WRITE, 0, 0]);
     open_all(&mut g, tc, &ics, ic);
+    if let Some(cc) = cc {
+        g.op(Op::Open, [cc, 0, 0]);
+    }
     let mut sc = query::start(&mut g, &s, &access, tc, ic, &used, 0);
     query::load(&mut g, &s, &mut sc, &first);
     query::tests(&mut g, &mut sc, &rest);
@@ -516,6 +541,9 @@ pub fn delete(
         g.op(Op::Delete, [c, ik, 0]);
     }
     g.op(Op::Delete, [tc, tk, 0]);
+    if let Some(cc) = cc {
+        g.op(Op::ColDelete, [cc, tk, 0]);
+    }
     query::finish(&mut g, sc);
     g.op(Op::Halt, [0, 0, 0]);
     Ok(g.finish())
@@ -658,8 +686,12 @@ pub fn update(
     };
     let ics = index_cursors(&mut g, &s, &affected, scan_ix);
     let cs = two_phase.then(|| g.sorter());
+    let cc = copy_cursor(&mut g, &s);
     g.op(Op::Begin, [WRITE, 0, 0]);
     open_all(&mut g, tc, &ics, ic);
+    if let Some(cc) = cc {
+        g.op(Op::Open, [cc, 0, 0]);
+    }
     if let Some(cs) = cs {
         g.op(Op::Open, [cs, 0, 0]);
     }
@@ -706,9 +738,16 @@ pub fn update(
             g.op(Op::MakeKey, [nk, k0, t.key.len() as u32]);
             g.op(Op::Delete, [tc, tk, 0]);
             g.op(Op::Insert, [tc, nk, row_reg]);
+            if let Some(cc) = cc {
+                g.op(Op::ColDelete, [cc, tk, 0]);
+                g.op(Op::ColPut, [cc, nk, row_reg]);
+            }
             nk
         } else {
             g.op(Op::Put, [tc, tk, row_reg]);
+            if let Some(cc) = cc {
+                g.op(Op::ColPut, [cc, tk, row_reg]);
+            }
             tk
         };
         for &(i, ic) in &ics {
@@ -751,6 +790,8 @@ pub fn update(
                     ..Default::default()
                 },
                 covering: None,
+                group: None,
+                to_group: Vec::new(),
             };
             query::load(&mut g, &s, &mut sc2, &used);
             body(&mut g, k);

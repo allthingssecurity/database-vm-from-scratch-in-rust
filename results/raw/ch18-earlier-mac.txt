@@ -1,0 +1,65 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 UTC. The earlier chapters' run.sh on the chapter 18 build, each with WORK set to a scratch folder and PLATODB_SYNC=off; chapters 2 to 16 with wasmtime not on the PATH (their wasm parts skip) and SQLITE3 not set; chapter 17 with wasmtime and SQLITE3 (3.54.1) as results/raw/ch17-run-mac.txt was made, and its output compared with that file. The last two lines of each run follow.
+$ code/ch02-lab/run.sh   (exit 0)
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch03-format/run.sh   (exit 0)
+== the same new.db from the wasm32-wasip2 build
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch04-bufferpool/run.sh   (exit 0)
+== the same in WebAssembly (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch05-btree/run.sh   (exit 0)
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch06-wal/run.sh   (exit 0)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch07-txn/run.sh   (exit 0)
+ok
+1 = 1, 2 = 2
+$ code/ch08-durability/run.sh   (exit 0)
+per commit: median 13 us, p99 39 us, max 91 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+$ code/ch09-bytecode/run.sh   (exit 0)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch10-semantics/run.sh   (exit 0)
+2 rows, 0 changes, 8 instructions
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch11-verifier/run.sh   (exit 0)
+  their 70 steps made 266 checks unverified, 157 verified (0 of the fuel)
+verdicts: 10519 lines, crc32c 395e10b8
+$ code/ch12-catalog/run.sh   (exit 0)
+transcript: 3147 lines, crc32c 615ab0e4
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch13-sql/run.sh   (exit 0)
+transcript: 3147 lines, crc32c 615ab0e4
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch14-indexes/run.sh   (exit 0)
+transcript: 3147 lines, crc32c 615ab0e4
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch15-planner/run.sh   (exit 0)
+transcript: 3147 lines, crc32c 615ab0e4
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch16-documents/run.sh   (exit 0)
+transcript: 3147 lines, crc32c 615ab0e4
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ SQLITE3=sqlite3 code/ch17-graph/run.sh   (exit 0, wasmtime on the PATH)
+98318
+VM-steps: 4474292
+$ diff <(tail -n +3 results/raw/ch17-run-mac.txt) ch17-graph.txt
+236,237c236,237
+< 35 files, 634 cases: all pass
+< transcript: 2901 lines, crc32c 50502b16
+---
+> 37 files, 686 cases: all pass
+> transcript: 3147 lines, crc32c 615ab0e4
+239,241c239,241
+< 35 files, 634 cases: all pass
+< transcript: 2901 lines, crc32c 50502b16
+< suite: native and wasm identical, 2901 lines
+---
+> 37 files, 686 cases: all pass
+> transcript: 3147 lines, crc32c 615ab0e4
+> suite: native and wasm identical, 3147 lines
+-- the only difference in chapter 17's output is the conformance suite's size: this chapter adds sql/crossmodel.sql and kv/txn.kv (37 files, 686 cases) and changes two plan lines of sql/graph.expected; every line of chapter 17's story, its SQLite part and its wasm32-wasip2 comparison is the same

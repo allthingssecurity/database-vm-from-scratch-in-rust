@@ -46,6 +46,7 @@ pub use table::Table;
 use ast::{Kind, Stmt};
 use bind::{Binder, TExpr, undetermined};
 use codegen::{Gen, READ};
+use platodb_store::columns;
 use platodb_vm::op::Op;
 use platodb_vm::program::{Program, Type};
 use std::fmt;
@@ -107,6 +108,8 @@ pub enum Lookup {
     /// A property graph (chapter 17): its definition, from its row of
     /// `platodb_graph`.
     Graph(String),
+    /// Chapter 19: a table's column copy; the name of its table.
+    Columns(String),
 }
 
 /// An index to make (chapter 14): the keyspace's schema, the definition
@@ -147,6 +150,37 @@ pub enum Compiled {
     /// operations: a row of `platodb_graph` written or deleted).
     CreateGraph(graph::NewGraph),
     DropGraph(String),
+    /// Chapter 19: ALTER TABLE ... SET (layout = ...), a host operation:
+    /// the table's new definition, kept in the catalog, and whether it
+    /// has a column copy now.
+    SetLayout(SetLayout),
+}
+
+/// Chapter 19: a table's layout to change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetLayout {
+    pub table: String,
+    pub layout: table::Layout,
+    pub definition: String,
+    pub copy: Option<String>,
+}
+
+/// Chapter 19: how a compiled statement uses a table, for the host's
+/// layout policy: a scan of all its rows (with the planner's estimate
+/// of their number, and whether it read the column copy), or a write.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Use {
+    Scan { rows: f64, columns: bool },
+    Write,
+}
+
+/// The uses the last compiled statement made of each table.
+pub fn take_usage() -> Vec<(String, Use)> {
+    USAGE.with(|u| u.take())
+}
+
+pub(crate) fn note_use(table: &str, u: Use) {
+    USAGE.with(|x| x.borrow_mut().push((table.to_string(), u)));
 }
 
 /// One line of EXPLAIN QUERY PLAN: what a step does, its estimates, and
@@ -173,6 +207,7 @@ pub fn compile_with(
     cat: &mut Catalog<'_>,
     opts: &plan::Options,
 ) -> Result<Compiled, SqlError> {
+    USAGE.with(|u| u.borrow_mut().clear());
     statement(&parse(sql)?, cat, opts)
 }
 
@@ -226,6 +261,16 @@ fn statement(
             graph::lookup(n, cat)?;
             Ok(Compiled::DropGraph(n.name.clone()))
         }
+        Stmt::SetLayout(t, l) => {
+            let mut s = schema(t, cat)?;
+            s.table.layout = table::Layout::parse(l)?;
+            Ok(Compiled::SetLayout(SetLayout {
+                table: s.table.name.clone(),
+                layout: s.table.layout,
+                definition: s.table.definition(),
+                copy: s.copy,
+            }))
+        }
         Stmt::CreateTable(c) => {
             let t = Table::new(c)?;
             // SQLite reports an existing table when the statement is
@@ -271,6 +316,9 @@ fn statement(
                 for d in ixs {
                     if let Ok(Stmt::CreateIndex(c)) = parse(&d) {
                         names.push(c.name.name);
+                    } else if columns::copy_of(&d).is_some() {
+                        // Chapter 19: its column copy goes with it.
+                        names.push(columns::copy_name(&name.name));
                     }
                 }
                 Ok(Compiled::Drop(
@@ -310,8 +358,15 @@ pub fn schema(
     match cat(&name.name)? {
         Lookup::Table(def, ixs, st) => {
             let mut table = Table::parse(&def)?;
+            // Chapter 19: the host lists the column copy's definition
+            // among the indexes', as the catalog keeps both alike.
+            let copy = ixs
+                .iter()
+                .any(|d| columns::copy_of(d).is_some())
+                .then(|| columns::copy_name(&table.name));
             let indexes = ixs
                 .iter()
+                .filter(|d| columns::copy_of(d).is_none())
                 .map(|d| Index::parse(d, &mut table))
                 .collect::<Result<_, _>>()?;
             let stats = stats::read(&table, &st);
@@ -319,8 +374,17 @@ pub fn schema(
                 table,
                 indexes,
                 stats,
+                copy,
             })
         }
+        Lookup::Columns(t) => Err(SqlError::new(
+            "42809",
+            format!(
+                "\"{}\" is the column copy of table \"{t}\", not a table",
+                name.name
+            ),
+            name.pos.0,
+        )),
         Lookup::Index(_) => Err(SqlError::new(
             "42809",
             format!("\"{}\" is an index, not a table", name.name),
@@ -396,6 +460,8 @@ thread_local! {
     /// The plan lines of the statement being compiled: `generate` and
     /// the writes leave them here for EXPLAIN QUERY PLAN.
     pub(crate) static PLAN: std::cell::RefCell<Vec<PlanLine>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static USAGE: std::cell::RefCell<Vec<(String, Use)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
 

@@ -60,6 +60,9 @@ pub enum Stmt {
     CreateGraph(CreateGraph),
     /// `DROP PROPERTY GRAPH name` (or `DROP GRAPH name`).
     DropGraph(Ident),
+    /// Chapter 19. `ALTER TABLE name SET (layout = rows | columnar |
+    /// auto)`.
+    SetLayout(Ident, Ident),
 }
 
 /// Chapter 17. `CREATE PROPERTY GRAPH name VERTEX TABLES (t [KEY (c)],
@@ -170,6 +173,8 @@ pub struct CreateTable {
     pub columns: Vec<ColumnDef>,
     /// `PRIMARY KEY (a, b)` after the columns, if written.
     pub key: Option<Vec<Ident>>,
+    /// Chapter 19: `WITH (layout = ...)`, if written.
+    pub layout: Option<Ident>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -839,6 +844,9 @@ impl fmt::Display for Stmt {
             Stmt::CreateCollection(n) => write!(f, "CREATE COLLECTION {n}"),
             Stmt::CreateGraph(c) => write!(f, "{c}"),
             Stmt::DropGraph(n) => write!(f, "DROP PROPERTY GRAPH {n}"),
+            Stmt::SetLayout(t, l) => {
+                write!(f, "ALTER TABLE {t} SET (layout = {l})")
+            }
             Stmt::CreateTable(c) => {
                 let mut parts: Vec<String> = c
                     .columns
@@ -855,7 +863,11 @@ impl fmt::Display for Stmt {
                         k.iter().map(|i| i.to_string()).collect();
                     parts.push(format!("PRIMARY KEY ({})", k.join(", ")));
                 }
-                write!(f, "CREATE TABLE {} ({})", c.name, parts.join(", "))
+                write!(f, "CREATE TABLE {} ({})", c.name, parts.join(", "))?;
+                if let Some(l) = &c.layout {
+                    write!(f, " WITH (layout = {l})")?;
+                }
+                Ok(())
             }
             Stmt::Insert(i) => {
                 write!(f, "INSERT INTO {}", i.table)?;

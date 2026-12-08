@@ -1,0 +1,37 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 09:42 UTC. Chapter 11's verdicts rerun on the chapter 18 build: no instruction was added, so the verdicts must be chapter 17's (results/raw/ch17-verdicts-mac.txt) byte for byte, and the native and wasm32-wasip2 builds must agree. Counts, no timings.
+$ platodb-conformance --verdicts verdicts.txt insert.pasm rotate.pasm scan.pasm   (in code/ch09-bytecode)
+build aarch64-macos
+damaged: 10000 programs, 199 load; the verifier rejects 48, verifies 151
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 32, 42809 2, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       23  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 151 of 151 the same, 106 with a static bound, all within it
+  their 862 steps made 2174 checks unverified, 620 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9942, verifies 58
+  rejected, by code: 24000 683, 25001 26, 25006 14, 25P01 508, 42804 5516, 42809 603, 42846 92, 42883 2356, 42P13 144
+  verified ones run both ways: 58 of 58 the same, 58 with a static bound, all within it
+  their 70 steps made 266 checks unverified, 157 verified (0 of the fuel)
+verdicts: 10519 lines, crc32c 395e10b8
+$ wasmtime run --dir . --dir OUT::out platodb-conformance.wasm --verdicts out/verdicts.txt insert.pasm rotate.pasm scan.pasm
+build wasm32-wasi
+damaged: 10000 programs, 199 load; the verifier rejects 48, verifies 151
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 32, 42809 2, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       23  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 151 of 151 the same, 106 with a static bound, all within it
+  their 862 steps made 2174 checks unverified, 620 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9942, verifies 58
+  rejected, by code: 24000 683, 25001 26, 25006 14, 25P01 508, 42804 5516, 42809 603, 42846 92, 42883 2356, 42P13 144
+  verified ones run both ways: 58 of 58 the same, 58 with a static bound, all within it
+  their 70 steps made 266 checks unverified, 157 verified (0 of the fuel)
+verdicts: 10519 lines, crc32c 395e10b8
+$ cmp verdicts.txt OUT/verdicts.txt
+identical, 10519 lines
+$ diff <(tail -n +2 results/raw/ch17-verdicts-mac.txt) <(this file without its first line), the native and wasm runs
+the same as chapter 17's, line for line

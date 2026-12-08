@@ -219,6 +219,26 @@ fn create_with(
     })
 }
 
+/// Chapter 19: a table's definition, changed in place (`ALTER TABLE ...
+/// SET (layout = ...)` keeps the layout in it). Its tree stays.
+pub fn set_definition(
+    pager: &Pager,
+    name: &str,
+    definition: &str,
+) -> Result<(), StoreError> {
+    let ks = lookup(pager, name)?.ok_or_else(|| not_found(name))?;
+    let (k, v) = ks.schema.unwrap_or_default();
+    let cat = tree_for_write(pager)?;
+    let cols = [
+        Value::Int(ks.root as i64),
+        Value::Text(k),
+        Value::Text(v),
+        Value::Text(definition.into()),
+    ];
+    cat.put(&entry_key("keyspace", name), &row::encode(&cols))?;
+    Ok(())
+}
+
 /// Drops a keyspace: every page of its tree goes to the free list and
 /// its entry leaves the catalog. Returns the pages freed. The built-in
 /// keyspaces cannot be dropped.

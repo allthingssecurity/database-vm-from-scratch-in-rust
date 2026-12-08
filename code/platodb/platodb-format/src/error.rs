@@ -46,6 +46,8 @@ pub enum FormatError {
     },
     /// A document's encoding breaks a rule of spec 3.3 (chapter 16).
     BadJson { what: &'static str, offset: usize },
+    /// A column chunk breaks a rule of spec 3.4 (chapter 19).
+    BadChunk { what: &'static str, offset: usize },
     /// The WAL header, or frame `frame` of the WAL, is not valid
     /// (spec 4.8).
     Wal {
@@ -106,6 +108,9 @@ impl fmt::Display for FormatError {
             }
             BadJson { what, offset } => {
                 write!(f, "bad json encoding: {what} at offset {offset}")
+            }
+            BadChunk { what, offset } => {
+                write!(f, "bad column chunk: {what} at offset {offset}")
             }
             Wal { frame: None, what } => write!(f, "wal: {what}"),
             Wal {

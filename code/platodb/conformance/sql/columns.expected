@@ -1,0 +1,146 @@
+> CREATE TABLE m (id int PRIMARY KEY, sensor int, at timestamp, v float, note text) WITH (layout = columnar)
+created table m (int) -> (int, timestamp, float, text)
+> INSERT INTO m VALUES (1, 7, TIMESTAMP '2026-11-23 00:00:00', 1.5, 'ok'), (2, 7, TIMESTAMP '2026-11-23 01:00:00', 2.5, 'ok'), (3, 8, TIMESTAMP '2026-11-23 02:00:00', NULL, 'late'), (4, 9, TIMESTAMP '2026-11-23 03:00:00', -0.0, NULL), (5, 7, TIMESTAMP '2026-11-23 04:00:00', 4.0, 'ok')
+0 rows, 5 changes
+> SELECT count(*), count(v), sum(v), min(v), max(v), avg(v) FROM m
+columns: count int, count int, sum float, min float, max float, avg float
+(5, 4, 8.0, -0.0, 4.0, 2.0)
+1 row, 0 changes
+> EXPLAIN QUERY PLAN SELECT count(*), sum(v) FROM m WHERE sensor = 7
+1 scan m by its column copy m_columns (sensor, v), batch filter sensor = 7, aggregates folded per group (est 5 rows, cost 6)
+then aggregate
+> SELECT count(*), sum(v) FROM m WHERE sensor = 7
+columns: count int, sum float
+(3, 8.0)
+1 row, 0 changes
+> SELECT id, note FROM m WHERE at >= TIMESTAMP '2026-11-23 02:00:00' ORDER BY id
+columns: id int, note text
+(3, 'late')
+(4, NULL)
+(5, 'ok')
+3 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT id, note FROM m WHERE at >= TIMESTAMP '2026-11-23 02:00:00' AND note <> 'ok'
+1 scan m by its column copy m_columns (id, at, note), batch filter at >= ts:1795399200000000, filter note <> 'ok' (est 658 rows, cost 8)
+> SELECT id, note FROM m WHERE at >= TIMESTAMP '2026-11-23 02:00:00' AND note <> 'ok'
+columns: id int, note text
+(3, 'late')
+1 row, 0 changes
+> SELECT id FROM m WHERE sensor + 1 = 8 ORDER BY id
+columns: id int
+(1)
+(2)
+(5)
+3 rows, 0 changes
+> SELECT sensor, count(*), max(at) FROM m GROUP BY sensor ORDER BY sensor
+columns: sensor int, count int, max timestamp
+(7, 3, ts:1795406400000000)
+(8, 1, ts:1795399200000000)
+(9, 1, ts:1795402800000000)
+3 rows, 0 changes
+> EXPLAIN SELECT count(*), sum(v) FROM m WHERE sensor = 7
+.program select.m
+.reg r0 int
+.reg r1 float
+.reg r2 float
+.reg r3 int
+.reg r4 int
+.reg r5 int
+.reg r6 bool
+.reg r7 int
+.reg r8 int
+.reg r9 float
+.reg r10 float
+.const k0 7
+.const k1 0
+.const k2 1
+.cursor c0 m_columns columns
+.result count int
+.result sum float
+
+        load r3, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        load r4, k1                  ; 3
+        load r5, k2                  ; 4
+        move r7, r4                  ; 5
+        move r9, r10                 ; 6
+        first c0, L12                ; 7
+L8:     sel_eq c0, 1, r3             ; 8
+        sel_count r7, c0             ; 9
+        col_sum r9, c0, 3            ; 10
+        next c0, L8                  ; 11
+L12:    move r0, r7                  ; 12
+        move r1, r9                  ; 13
+        emit r0..r1                  ; 14
+        halt                         ; 15
+> EXPLAIN ANALYZE SELECT count(*), sum(v) FROM m WHERE sensor = 7
+1 scan m by its column copy m_columns (sensor, v), batch filter sensor = 7, aggregates folded per group (est 5 rows, cost 6; actual 1 group)
+then aggregate
+run: 1 row, 16 instructions, 15 page fetches, 1 group (2 chunks read, 0 filters skipped by zone maps, 8 values)
+> UPDATE m SET id = 10 WHERE id = 1
+0 rows, 2 changes
+> UPDATE m SET v = 8.0 WHERE sensor = 8
+0 rows, 1 change
+> DELETE FROM m WHERE id = 2
+0 rows, 1 change
+> SELECT * FROM m ORDER BY id
+columns: id int, sensor int, at timestamp, v float, note text
+(3, 8, ts:1795399200000000, 8.0, 'late')
+(4, 9, ts:1795402800000000, -0.0, NULL)
+(5, 7, ts:1795406400000000, 4.0, 'ok')
+(10, 7, ts:1795392000000000, 1.5, 'ok')
+4 rows, 0 changes
+> SELECT sum(v) FROM m
+columns: sum float
+(13.5)
+1 row, 0 changes
+> CREATE TABLE big (id int PRIMARY KEY, n int) WITH (layout = columnar)
+created table big (int) -> (int)
+> INSERT INTO big VALUES (1, 9223372036854775000), (2, 9223372036854775000)
+0 rows, 2 changes
+> SELECT sum(n) FROM big
+columns: sum int
+error 22003: instruction 6 (col_sum r5, c0, 1): integer out of range
+> SELECT max(n) FROM big WHERE n > 0
+columns: max int
+(9223372036854775000)
+1 row, 0 changes
+> SELECT * FROM m_columns
+error 42809: "m_columns" is the column copy of table "m", not a table
+LINE 1: SELECT * FROM m_columns
+                      ^
+> INSERT INTO m_columns VALUES (1)
+error 42809: "m_columns" is the column copy of table "m", not a table
+LINE 1: INSERT INTO m_columns VALUES (1)
+                    ^
+> CREATE TABLE bad (id int PRIMARY KEY) WITH (layout = sideways)
+error 22023: invalid value for parameter "layout": "sideways" (auto, rows or columnar)
+LINE 1: CREATE TABLE bad (id int PRIMARY KEY) WITH (layout = sideways)
+                                                             ^
+> EXPLAIN ALTER TABLE m SET (layout = rows)
+; ALTER TABLE is a host operation, not a program:
+; drop keyspace m_columns
+; definition: CREATE TABLE m (id int, sensor int, at timestamp, v float, note text, PRIMARY KEY (id)) WITH (layout = rows)
+> ALTER TABLE m SET (layout = rows)
+table m: layout rows, dropped its column copy m_columns
+> EXPLAIN QUERY PLAN SELECT count(*) FROM m
+1 scan m (est 1000 rows, cost 3000)
+then aggregate
+> ALTER TABLE m SET (layout = columnar)
+table m: layout columnar, built its column copy m_columns (4 rows in 1 group)
+> SELECT count(*), sum(sensor) FROM m
+columns: count int, sum int
+(4, 31)
+1 row, 0 changes
+> ALTER TABLE m SET (layout = auto)
+table m: layout auto
+> SELECT count(*) FROM m
+columns: count int
+(4)
+1 row, 0 changes
+> DROP TABLE m
+dropped table m
+> SELECT * FROM m_columns
+error 42P01: table "m_columns" does not exist
+LINE 1: SELECT * FROM m_columns
+                      ^

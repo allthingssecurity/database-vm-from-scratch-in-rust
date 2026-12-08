@@ -1,6 +1,8 @@
 //! The whole suite as a test, so `cargo test` checks the spec natively;
 //! `run.sh` runs the same suite as wasm32-wasip2 under wasmtime.
-use platodb_conformance::{run_programs_with, run_sql_with, run_suite};
+use platodb_conformance::{
+    run_programs_with, run_sql_layout, run_sql_with, run_suite,
+};
 use std::path::Path;
 
 #[test]
@@ -58,6 +60,49 @@ fn intrinsics_agree_with_their_reference_programs() {
         let (b, _, fb) = run_sql_with(&src, true).expect("reference");
         assert_eq!(without_places(&a), without_places(&b), "{}", f.display());
         assert_eq!(fa, fb, "{}: the files differ", f.display());
+        statements += n;
+    }
+    println!("{} files, {statements} statements: the same", files.len());
+}
+
+/// Chapter 19: every SQL case gives the same rows, changes and errors
+/// when every table has a column copy and the planner reads copies
+/// where it can. A query without ORDER BY may hand out its rows in
+/// another order (a copy is read in key order, an index in its own), so
+/// each statement's lines are compared as a sorted list.
+#[test]
+fn column_copies_give_the_same_results() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../conformance/sql");
+    let mut files: Vec<_> = std::fs::read_dir(&root)
+        .expect("sql cases")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "sql"))
+        .collect();
+    files.sort();
+    let blocks = |out: &str| -> Vec<Vec<String>> {
+        let mut v: Vec<Vec<String>> = Vec::new();
+        for l in without_places(out).lines() {
+            if l.starts_with("> ") || v.is_empty() {
+                v.push(Vec::new());
+            }
+            v.last_mut().expect("a block").push(l.to_string());
+        }
+        for b in &mut v {
+            b[1..].sort();
+        }
+        v
+    };
+    let mut statements = 0;
+    for f in &files {
+        let src = std::fs::read_to_string(f).expect("a case file");
+        let (a, n, _) = run_sql_layout(&src, false, false).expect("rows");
+        let (b, _, _) = run_sql_layout(&src, false, true).expect("columns");
+        let (ba, bb) = (blocks(&a), blocks(&b));
+        assert_eq!(ba.len(), bb.len(), "{}", f.display());
+        for (x, y) in ba.iter().zip(&bb) {
+            assert_eq!(x, y, "{}", f.display());
+        }
         statements += n;
     }
     println!("{} files, {statements} statements: the same", files.len());

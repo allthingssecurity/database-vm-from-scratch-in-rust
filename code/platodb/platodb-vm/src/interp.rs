@@ -37,12 +37,13 @@
 //! edges of one vertex into a sorter in one dispatch, and pays fuel for
 //! each edge it copies.
 
+use crate::colscan::ColScan;
 use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
 use crate::hash::HashTable;
 use crate::host::{Host, splitmix64};
 use crate::jsonpath::Path;
-use crate::op::{Instr, Op};
+use crate::op::{Arg, Instr, Op};
 use crate::program::{Mode, Program, Type};
 use crate::sort::Sorter;
 use crate::verify::Verified;
@@ -50,6 +51,7 @@ use platodb_format::key::MAX_KEY_LEN;
 use platodb_format::value::canonical_float;
 use platodb_format::{Value, key, row};
 use platodb_store::catalog::{self, CATALOG, KV};
+use platodb_store::columns;
 use platodb_store::{BTree, Cursor, Pager, Parked, Seek, StoreError, Txn};
 use std::fmt;
 
@@ -88,6 +90,13 @@ pub struct Stats {
     pub json_items: u64,
     /// Chapter 17: the edges `expand` copied into sorters.
     pub edges: u64,
+    /// Chapter 19: the groups column cursors stood on, the chunks they
+    /// decoded, the filters a zone map answered without a chunk, and
+    /// the values the column instructions went through.
+    pub groups: u64,
+    pub chunks: u64,
+    pub zone_skips: u64,
+    pub values: u64,
 }
 
 /// An error a program can see: a SQLSTATE where one fits, the message,
@@ -162,6 +171,8 @@ enum Temp {
     Sort(Sorter),
     Hash(HashTable),
     Items(Items),
+    /// Chapter 19: a column cursor's group, chunks and selection.
+    Cols(ColScan),
 }
 
 /// An item cursor (chapter 16, spec 2.3.3): its path, parsed once, and
@@ -184,6 +195,9 @@ enum Root {
     /// A built-in keyspace with no tree yet.
     Empty,
     At(u32),
+    /// Chapter 19: a table's column copy (spec 5.7), which only the
+    /// column instructions read and write.
+    Columns(u32),
 }
 
 /// One run of one program, paused between rows (chapter 13): everything
@@ -531,7 +545,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     .roots
                     .iter()
                     .map(|r| match (self.txn, r) {
-                        (Some(_), Root::At(root)) => {
+                        (Some(_), Root::At(root) | Root::Columns(root)) => {
                             Some(BTree::open(pager, *root))
                         }
                         _ => None,
@@ -590,9 +604,11 @@ impl<'p, 'h> Machine<'p, 'h> {
     fn begin(&mut self, pager: &Pager, mode: Mode) -> Result<(), StoreError> {
         let uses_kv = self.p.cursors.iter().any(|c| c.keyspace == KV);
         match mode {
-            Mode::Read | Mode::Sort | Mode::Hash | Mode::Items => {
-                pager.begin()?
-            }
+            Mode::Read
+            | Mode::Sort
+            | Mode::Hash
+            | Mode::Items
+            | Mode::Columns => pager.begin()?,
             Mode::Write => {
                 pager.begin_write()?;
                 // Chapter 5's tree is made by the first write transaction
@@ -613,6 +629,15 @@ impl<'p, 'h> Machine<'p, 'h> {
             self.roots[i] = match catalog::lookup(pager, &c.keyspace)? {
                 None => Root::Missing,
                 Some(ks) if ks.root == 0 => Root::Empty,
+                Some(ks)
+                    if ks
+                        .table
+                        .as_deref()
+                        .and_then(columns::copy_of)
+                        .is_some() =>
+                {
+                    Root::Columns(ks.root)
+                }
                 Some(ks) => Root::At(ks.root),
             };
         }
@@ -781,7 +806,45 @@ impl<'p, 'h> Machine<'p, 'h> {
                 });
                 cur[a] = Cur::Temp;
             }
+            // Chapter 19: a column cursor, on a column copy only.
+            Op::Open if self.p.cursors[a].mode == Mode::Columns => {
+                if self.rule() && self.txn.is_none() {
+                    return Err(no_txn());
+                }
+                let ks = &self.p.cursors[a].keyspace;
+                match (self.roots[a], tree(a)) {
+                    (Root::Missing, _) => {
+                        return Err(fault(
+                            "42P01",
+                            format!("keyspace \"{ks}\" does not exist"),
+                        ));
+                    }
+                    (Root::Columns(_), Some(_)) => {}
+                    _ => {
+                        return Err(fault(
+                            "42809",
+                            format!("keyspace \"{ks}\" is not a column copy"),
+                        ));
+                    }
+                }
+                self.temps[a] = Some(Temp::Cols(ColScan::default()));
+                cur[a] = Cur::Temp;
+            }
             Op::Open => {
+                // Chapter 19: rows reach a column copy only through
+                // `col_put` and `col_delete`, which keep its groups.
+                if self.p.cursors[a].mode == Mode::Write
+                    && let Root::Columns(_) = self.roots[a]
+                {
+                    let ks = &self.p.cursors[a].keyspace;
+                    return Err(fault(
+                        "42809",
+                        format!(
+                            "keyspace \"{ks}\" is a column copy: only \
+                             col_put and col_delete write it"
+                        ),
+                    ));
+                }
                 if self.rule() {
                     let Some(txn) = self.txn else {
                         return Err(no_txn());
@@ -922,6 +985,10 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             Op::First if matches!(cur[a], Cur::Temp) => {
                 let found = match self.temps[a].as_mut() {
+                    Some(Temp::Cols(cs)) => {
+                        let t = tree(a).expect("a column copy's tree");
+                        cs.first(t, &mut self.stats)?
+                    }
                     Some(Temp::Sort(s)) => s.first(self.host)?,
                     Some(Temp::Items(it)) => {
                         it.at = (!it.list.is_empty()).then_some(0);
@@ -954,6 +1021,10 @@ impl<'p, 'h> Machine<'p, 'h> {
                         it.at = (i + 1 < it.list.len()).then_some(i + 1);
                         it.at.is_some()
                     }
+                    Some(Temp::Cols(cs)) => {
+                        let t = tree(a).expect("a column copy's tree");
+                        cs.next(t, a, &mut self.stats)?
+                    }
                     None => unreachable!("an open temp cursor"),
                 };
                 if on {
@@ -974,7 +1045,9 @@ impl<'p, 'h> Machine<'p, 'h> {
                 let pair = match self.temps[b].as_ref() {
                     Some(Temp::Sort(s)) => s.current(),
                     Some(Temp::Hash(h)) => h.current(),
-                    Some(Temp::Items(_)) => unreachable!("refused above"),
+                    Some(Temp::Items(_) | Temp::Cols(_)) => {
+                        unreachable!("refused above")
+                    }
                     None => unreachable!("an open temp cursor"),
                 };
                 let Some((k, v)) = pair else {
@@ -1105,6 +1178,22 @@ impl<'p, 'h> Machine<'p, 'h> {
                     *fuel -= n;
                 }
             }
+            // Chapter 19: the column instructions (spec 8.2.15).
+            Op::RowFirst
+            | Op::RowNext
+            | Op::Col
+            | Op::SelEq
+            | Op::SelLt
+            | Op::SelLe
+            | Op::SelGt
+            | Op::SelGe
+            | Op::SelCount
+            | Op::ColCount
+            | Op::ColSum
+            | Op::ColMin
+            | Op::ColMax
+            | Op::ColPut
+            | Op::ColDelete => return self.column_op(ins, trees, cur),
             Op::Fail => {
                 let (Value::Text(code), Value::Text(msg)) =
                     (&self.p.consts[a], &self.p.consts[b])
@@ -1234,6 +1323,100 @@ impl<'p, 'h> Machine<'p, 'h> {
         Ok(None)
     }
 
+    /// One column instruction (chapter 19, spec 8.2.15).
+    fn column_op<'t>(
+        &mut self,
+        ins: Instr,
+        trees: &'t [Option<BTree<'t>>],
+        cur: &mut [Cur<'t>],
+    ) -> Result<Option<Stop>, Fault> {
+        let [a, b, c] = ins.a.map(|x| x as usize);
+        // The cursor operand: second for `col` and the folds.
+        let cc = match ins.op {
+            Op::Col
+            | Op::SelCount
+            | Op::ColCount
+            | Op::ColSum
+            | Op::ColMin
+            | Op::ColMax => b,
+            _ => a,
+        };
+        if self.rule() && !matches!(cur[cc], Cur::Temp) {
+            return Err(fault("24000", format!("cursor c{cc} is not open")));
+        }
+        // An open column cursor is on a column copy, which has a tree.
+        let t = trees[cc].as_ref().expect("a column copy's tree");
+        if matches!(ins.op, Op::ColPut | Op::ColDelete) {
+            if self.rule() && self.txn != Some(Mode::Write) {
+                return Err(fault(
+                    "25006",
+                    format!(
+                        "{} writes, and the transaction is read-only",
+                        ins.op.name()
+                    ),
+                ));
+            }
+            self.bytes(b, "a key")?;
+            let k = self.get_bytes(b).to_vec();
+            if ins.op == Op::ColPut {
+                self.bytes(c, "a row")?;
+                columns::put_row(t, &k, self.get_bytes(c))?;
+            } else {
+                columns::delete_row(t, &k)?;
+            }
+            return Ok(None);
+        }
+        let Some(Temp::Cols(cs)) = self.temps[cc].as_mut() else {
+            unreachable!("an open column cursor holds its scan")
+        };
+        let stats = &mut self.stats;
+        let mut looked = 0;
+        match ins.op {
+            Op::RowFirst | Op::RowNext => {
+                let on = if ins.op == Op::RowFirst {
+                    cs.row_first(a)?
+                } else {
+                    cs.row_next(a)?
+                };
+                if on {
+                    if ins.op == Op::RowNext {
+                        self.pc = b;
+                    }
+                } else if ins.op == Op::RowFirst {
+                    self.pc = b;
+                }
+            }
+            Op::Col => {
+                let v = cs.value(t, cc, c, stats)?;
+                self.set_data(a, v)?;
+            }
+            op if op.sel_cmp().is_some() => {
+                looked = cs.select(t, a, op, b, &self.regs[c], stats)?;
+            }
+            op => {
+                let ty = self.p.regs[a].ty;
+                let (v, n) = cs.fold(t, cc, op, c, &self.regs[a], ty, stats)?;
+                looked = n;
+                self.set_data(a, v)?;
+            }
+        }
+        // Fuel pays for every value, as for `expand`'s edges: a scan of
+        // a million rows cannot hide in a thousand instructions.
+        if let Some(fuel) = &mut self.fuel {
+            if *fuel < looked {
+                return Err(fault(
+                    "54000",
+                    format!(
+                        "the run used up its fuel of {} instructions",
+                        self.budget
+                    ),
+                ));
+            }
+            *fuel -= looked;
+        }
+        Ok(None)
+    }
+
     fn write(
         &mut self,
         op: Op,
@@ -1288,7 +1471,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 self.stats.hash_pages_written += h.stats.pages_written;
                 self.stats.hash_pages_read += h.stats.pages_read;
             }
-            Some(Temp::Items(_)) | None => {}
+            Some(Temp::Items(_) | Temp::Cols(_)) | None => {}
         }
     }
 
@@ -1459,6 +1642,21 @@ pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
     let mode = |c: u32| p.cursors.get(c as usize).map(|d| d.mode);
     let temp = |c: u32| mode(c).is_some_and(Mode::is_temp);
     let items = |c: u32| mode(c) == Some(Mode::Items);
+    // Chapter 19: a column cursor takes `open`, `close`, `first`, `next`
+    // and the column instructions; those take nothing else.
+    let mut slot = 0;
+    for arg in ins.op.args() {
+        if *arg == Arg::Cur {
+            let c = ins.a[slot];
+            let cols = mode(c) == Some(Mode::Columns);
+            let any =
+                matches!(ins.op, Op::Open | Op::Close | Op::First | Op::Next);
+            if ins.op.is_column() != cols && !(cols && any) {
+                return Some(c as usize);
+            }
+        }
+        slot += if *arg == Arg::Regs { 2 } else { 1 };
+    }
     let [a, b, _] = ins.a;
     match ins.op {
         Op::Last
@@ -1490,6 +1688,24 @@ pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
 }
 
 pub(crate) fn not_for_temp(p: &Program, ins: &Instr, c: usize) -> Fault {
+    let cols = p.cursors.get(c).map(|d| d.mode) == Some(Mode::Columns);
+    let name = ins.op.name();
+    if ins.op.is_column() && !cols {
+        return fault(
+            "42809",
+            format!(
+                "c{c} is not a column cursor, and {name} is a column cursor's"
+            ),
+        );
+    }
+    if cols {
+        return fault(
+            "42809",
+            format!(
+                "c{c} is a column cursor, and {name} is not a column cursor's"
+            ),
+        );
+    }
     let what = match p.cursors.get(c).map(|d| d.mode) {
         _ if ins.op == Op::Expand && c == ins.a[0] as usize => {
             return fault(

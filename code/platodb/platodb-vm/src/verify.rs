@@ -148,6 +148,9 @@ const ON_KEY: u8 = 4;
 /// On the place of a key that a `delete` may have removed: `key` gives
 /// the key it stood on, `value` may give NULL, `next` goes on (2.3).
 const HOLE: u8 = 8;
+/// Chapter 19: a column cursor on a group and on one of its selected
+/// rows (on a group with no row is ON_KEY).
+const ON_ROW: u8 = 16;
 
 impl State {
     /// Where two paths meet, what is known is what both know (spec
@@ -178,6 +181,29 @@ pub fn verify(p: &Program) -> Result<Verified<'_>, Rejected> {
                 code: "42501",
                 at: None,
                 msg: format!("{} (c{i} is a write cursor)", f.msg),
+            });
+        }
+    }
+    // Chapter 19: a program that writes a column copy does not also
+    // scan it: a scan holds a group's chunks, which the write changes.
+    for (i, ins) in p.code.iter().enumerate() {
+        if !matches!(ins.op, Op::ColPut | Op::ColDelete) {
+            continue;
+        }
+        let ks = &p.cursors[ins.a[0] as usize].keyspace;
+        let scans = p.code.iter().any(|x| {
+            x.op == Op::First
+                && p.cursors[x.a[0] as usize].mode == Mode::Columns
+                && p.cursors[x.a[0] as usize].keyspace == *ks
+        });
+        if scans {
+            return Err(Rejected {
+                code: "42P13",
+                at: Some((i, instr_text(ins))),
+                msg: format!(
+                    "the program writes the column copy \"{ks}\" and scans \
+                     it too"
+                ),
             });
         }
     }
@@ -297,7 +323,7 @@ impl<'p> Verifier<'p> {
             let back = match ins.op {
                 // Chapter 15: a hash join goes round its probe side once
                 // per batch, as many times as the data makes batches.
-                Op::Next | Op::Prev | Op::NextBatch => {
+                Op::Next | Op::Prev | Op::NextBatch | Op::RowNext => {
                     Back::Cursor(ins.a[0] as usize)
                 }
                 Op::Loop => Back::Count {
@@ -444,7 +470,13 @@ impl<'p> Verifier<'p> {
     fn bound(&self, loops: &[Loop]) -> Option<u64> {
         // Chapter 17: `expand` copies as many edges as the vertex has,
         // a loop inside one instruction, which only fuel can bound.
-        if self.p.code.iter().any(|i| i.op == Op::Expand) {
+        // Chapter 19: so does a column instruction, over a group's rows.
+        if self
+            .p
+            .code
+            .iter()
+            .any(|i| i.op == Op::Expand || i.op.is_column())
+        {
             return None;
         }
         let mut passes = vec![1u64; self.p.code.len()];
@@ -578,6 +610,23 @@ impl<'p> Verifier<'p> {
                     (b, with(&s, a, NO_KEY)),
                 ];
             }
+            // Chapter 19: on the group's first selected row, or on none.
+            Op::RowFirst => {
+                return vec![
+                    (i + 1, with(&s, a, ON_ROW)),
+                    (b, with(&s, a, ON_KEY)),
+                ];
+            }
+            Op::RowNext => {
+                return vec![
+                    (i + 1, with(&s, a, ON_KEY)),
+                    (b, with(&s, a, ON_ROW)),
+                ];
+            }
+            // A filter leaves the cursor on its group, on no row.
+            Op::SelEq | Op::SelLt | Op::SelLe | Op::SelGt | Op::SelGe => {
+                s.cur[a] = ON_KEY;
+            }
             // The jump is taken when the step found a key.
             Op::Next | Op::Prev => {
                 return vec![
@@ -606,7 +655,11 @@ impl<'p> Verifier<'p> {
             // a sorter, whose pairs no delete touches.
             Op::Delete => {
                 for (i, c) in s.cur.iter_mut().enumerate() {
-                    if *c & ON_KEY != 0 && !self.p.cursors[i].mode.is_temp() {
+                    let mode = self.p.cursors[i].mode;
+                    if *c & ON_KEY != 0
+                        && !mode.is_temp()
+                        && mode != Mode::Columns
+                    {
                         *c |= HOLE;
                     }
                 }
@@ -717,6 +770,41 @@ impl<'p> Verifier<'p> {
                 let c = ins.a[1] as usize;
                 open(c, s.cur[c])?;
             }
+            // Chapter 19: a column cursor on a group, or on a row.
+            Op::RowFirst
+            | Op::SelEq
+            | Op::SelLt
+            | Op::SelLe
+            | Op::SelGt
+            | Op::SelGe => on_key(a, s.cur[a])?,
+            Op::SelCount
+            | Op::ColCount
+            | Op::ColSum
+            | Op::ColMin
+            | Op::ColMax => {
+                let c = ins.a[1] as usize;
+                on_key(c, s.cur[c])?;
+            }
+            Op::RowNext => on_row(a, s.cur[a])?,
+            Op::Col => {
+                let c = ins.a[1] as usize;
+                on_row(c, s.cur[c])?;
+            }
+            Op::ColPut | Op::ColDelete => {
+                no_txn(s)?;
+                open(a, s.cur[a])?;
+                if s.txn & READ != 0 {
+                    let what =
+                        if s.txn == READ { "a" } else { "what may be a" };
+                    return Err(fault(
+                        "25006",
+                        format!(
+                            "{} writes, in {what} read-only transaction",
+                            ins.op.name()
+                        ),
+                    ));
+                }
+            }
             _ => {}
         }
         for r in key_operands(ins) {
@@ -740,6 +828,22 @@ fn open(c: usize, s: u8) -> Result<(), Fault> {
     }
 }
 
+/// Chapter 19: a column cursor on one of its group's selected rows.
+fn on_row(c: usize, s: u8) -> Result<(), Fault> {
+    open(c, s)?;
+    match s {
+        ON_ROW => Ok(()),
+        _ if s & ON_ROW == 0 => Err(fault(
+            "24000",
+            format!("column cursor c{c} is not on a row"),
+        )),
+        _ => Err(fault(
+            "24000",
+            format!("column cursor c{c} may not be on a row"),
+        )),
+    }
+}
+
 fn on_key(c: usize, s: u8) -> Result<(), Fault> {
     open(c, s)?;
     match s {
@@ -760,7 +864,8 @@ fn key_operands(ins: &Instr) -> Vec<usize> {
     let [_, b, c] = ins.a.map(|x| x as usize);
     match ins.op {
         Op::SeekGe | Op::SeekLe | Op::SeekEq | Op::Delete => vec![b],
-        Op::Put | Op::Insert => vec![b, c],
+        Op::Put | Op::Insert | Op::ColPut => vec![b, c],
+        Op::ColDelete => vec![b],
         _ => vec![],
     }
 }
@@ -968,6 +1073,15 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
                         ),
                     ));
                 }
+            }
+            None
+        }
+        // Chapter 19: counts are ints; what a column holds is data.
+        Op::SelCount | Op::ColCount => Some(Value::Int(0)),
+        Op::ColPut | Op::ColDelete => {
+            bytes(b, "a key")?;
+            if ins.op == Op::ColPut {
+                bytes(c, "a row")?;
             }
             None
         }

@@ -8,4 +8,5 @@ license.workspace = true
 
 [dependencies]
 platodb-format = { path = "../platodb-format" }
+platodb-store = { path = "../platodb-store" }
 platodb-vm = { path = "../platodb-vm" }

@@ -1,0 +1,250 @@
+# VM db18pg, e2-small, kernel 7.0.0-1021-gcp, 2026-12-07 09:50 UTC
+# PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) from apt.postgresql.org, a new database. users.tsv, follows.tsv, posts.tsv, profiles.tsv and sessions.tsv are written by the social example (code/ch18-cross-model/README.md).
+$ psql -X -a -d g -f pg.sql   (in the folder of the .tsv files)
+-- Chapter 18 in PostgreSQL 19: the social example's rows (users.tsv,
+-- follows.tsv, posts.tsv, profiles.tsv, sessions.tsv, in the folder
+-- psql runs in), as tables, jsonb and a recursive CTE in one database.
+-- The signature query; one sign-up as one transaction, and one that
+-- fails at its third statement; then what a snapshot is under READ
+-- COMMITTED and under REPEATABLE READ, with a second session's commit
+-- in between (\! runs psql, a second connection, inside the first
+-- one's transaction). Run with psql -X -a -d g -f pg.sql. Counts, not
+-- timings: EXPLAIN (ANALYZE, BUFFERS) with TIMING OFF.
+\pset pager off
+Pager usage is off.
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+CREATE TABLE users (id int PRIMARY KEY, name text, city text,
+  joined timestamp);
+CREATE TABLE
+CREATE TABLE follows (src int, dst int, since timestamp,
+  PRIMARY KEY (src, dst));
+CREATE TABLE
+CREATE TABLE posts (id int PRIMARY KEY, author int NOT NULL,
+  at timestamp, text text);
+CREATE TABLE
+CREATE TABLE profiles (id int PRIMARY KEY, doc jsonb NOT NULL);
+CREATE TABLE
+CREATE TABLE sessions (token text PRIMARY KEY, "user" int,
+  expires timestamp);
+CREATE TABLE
+\copy users FROM 'users.tsv'
+COPY 100000
+\copy follows FROM 'follows.tsv'
+COPY 548601
+\copy posts FROM 'posts.tsv'
+COPY 249840
+\copy profiles FROM 'profiles.tsv'
+COPY 100000
+\copy sessions FROM 'sessions.tsv'
+COPY 10000
+CREATE INDEX posts_author ON posts (author);
+CREATE INDEX
+CREATE INDEX follows_dst ON follows (dst);
+CREATE INDEX
+CREATE INDEX user_sessions ON sessions ("user", token);
+CREATE INDEX
+VACUUM ANALYZE;
+VACUUM
+SELECT (SELECT count(*) FROM users) AS users,
+  (SELECT count(*) FROM follows) AS follows,
+  (SELECT count(*) FROM posts) AS posts,
+  (SELECT count(*) FROM profiles) AS profiles,
+  (SELECT count(*) FROM sessions) AS sessions;
+ users  | follows | posts  | profiles | sessions 
+--------+---------+--------+----------+----------
+ 100000 |  548601 | 249840 |   100000 |    10000
+(1 row)
+
+-- The signature query: the walk as a recursive CTE, the bio from jsonb.
+WITH RECURSIVE walk(v, d) AS (
+  SELECT 4242, 0
+  UNION ALL
+  SELECT f.dst, walk.d + 1 FROM walk JOIN follows f ON f.src = walk.v
+  WHERE walk.d < 2)
+SELECT u.id, u.name, p.doc ->> 'bio' AS bio, max(po.at) AS last_post
+FROM users me, walk, users u, posts po, profiles p
+WHERE me.id = 4242 AND walk.d = 2 AND u.id = walk.v
+  AND u.city = me.city AND u.id <> me.id
+  AND po.author = u.id AND po.at >= '2026-12-07 00:00:00' AND p.id = u.id
+GROUP BY u.id, u.name, p.doc ->> 'bio' ORDER BY last_post DESC;
+  id   | name |                  bio                   |      last_post      
+-------+------+----------------------------------------+---------------------
+ 23740 | Suis | Cyclist who likes hiking and sql       | 2026-12-11 14:00:00
+ 41786 | Elub | Teacher who likes chess                | 2026-12-10 22:00:00
+ 11874 | Zura | Coder who likes chess and ml and chess | 2026-12-09 04:00:00
+(3 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+WITH RECURSIVE walk(v, d) AS (
+  SELECT 4242, 0
+  UNION ALL
+  SELECT f.dst, walk.d + 1 FROM walk JOIN follows f ON f.src = walk.v
+  WHERE walk.d < 2)
+SELECT u.id, u.name, p.doc ->> 'bio' AS bio, max(po.at) AS last_post
+FROM users me, walk, users u, posts po, profiles p
+WHERE me.id = 4242 AND walk.d = 2 AND u.id = walk.v
+  AND u.city = me.city AND u.id <> me.id
+  AND po.author = u.id AND po.at >= '2026-12-07 00:00:00' AND p.id = u.id
+GROUP BY u.id, u.name, p.doc ->> 'bio' ORDER BY last_post DESC;
+                                                   QUERY PLAN                                                    
+-----------------------------------------------------------------------------------------------------------------
+ Sort (actual rows=3.00 loops=1)
+   Sort Key: (max(po.at)) DESC
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=636
+   CTE walk
+     ->  Recursive Union (actual rows=84.00 loops=1)
+           Storage: Memory  Maximum Storage: 35kB
+           Buffers: shared hit=34
+           ->  Result (actual rows=1.00 loops=1)
+           ->  Nested Loop (actual rows=27.67 loops=3)
+                 Buffers: shared hit=34
+                 ->  WorkTable Scan on walk walk_1 (actual rows=3.67 loops=3)
+                       Filter: (d < 2)
+                       Rows Removed by Filter: 24
+                 ->  Index Only Scan using follows_pkey on follows f (actual rows=7.55 loops=11)
+                       Index Cond: (src = walk_1.v)
+                       Heap Fetches: 0
+                       Index Searches: 11
+                       Buffers: shared hit=34
+   ->  GroupAggregate (actual rows=3.00 loops=1)
+         Group Key: u.id, ((p.doc ->> 'bio'::text))
+         Buffers: shared hit=636
+         ->  Sort (actual rows=5.00 loops=1)
+               Sort Key: u.id, ((p.doc ->> 'bio'::text))
+               Sort Method: quicksort  Memory: 25kB
+               Buffers: shared hit=636
+               ->  Nested Loop (actual rows=5.00 loops=1)
+                     Buffers: shared hit=636
+                     ->  Nested Loop (actual rows=5.00 loops=1)
+                           Join Filter: ((u.id <> me.id) AND (me.city = u.city))
+                           Rows Removed by Join Filter: 62
+                           Buffers: shared hit=623
+                           ->  Nested Loop (actual rows=67.00 loops=1)
+                                 Join Filter: (u.id = walk.v)
+                                 Buffers: shared hit=488
+                                 ->  Nested Loop (actual rows=67.00 loops=1)
+                                       Buffers: shared hit=312
+                                       ->  CTE Scan on walk (actual rows=73.00 loops=1)
+                                             Filter: (d = 2)
+                                             Rows Removed by Filter: 11
+                                             Storage: Memory  Maximum Storage: 19kB
+                                             Buffers: shared hit=34
+                                       ->  Index Scan using posts_author on posts po (actual rows=0.92 loops=73)
+                                             Index Cond: (author = walk.v)
+                                             Filter: (at >= '2026-12-07 00:00:00'::timestamp without time zone)
+                                             Rows Removed by Filter: 2
+                                             Index Searches: 73
+                                             Buffers: shared hit=278
+                                 ->  Index Scan using users_pkey on users u (actual rows=1.00 loops=67)
+                                       Index Cond: (id = po.author)
+                                       Index Searches: 67
+                                       Buffers: shared hit=176
+                           ->  Index Scan using users_pkey on users me (actual rows=1.00 loops=67)
+                                 Index Cond: (id = 4242)
+                                 Index Searches: 67
+                                 Buffers: shared hit=135
+                     ->  Index Scan using profiles_pkey on profiles p (actual rows=1.00 loops=5)
+                           Index Cond: (id = u.id)
+                           Index Searches: 5
+                           Buffers: shared hit=13
+ Planning:
+   Buffers: shared hit=40
+(62 rows)
+
+-- One sign-up, one transaction.
+BEGIN;
+BEGIN
+INSERT INTO users VALUES (100001, 'Nova', 'Lisbon', '2026-12-07 00:00:00');
+INSERT 0 1
+INSERT INTO follows VALUES (100001, 4242, '2026-12-07 09:00:00');
+INSERT 0 1
+INSERT INTO profiles VALUES (100001,
+  '{"handle": "nova", "bio": "Rower who likes jazz"}');
+INSERT 0 1
+INSERT INTO sessions VALUES ('Nv7xQ2mK9pLwR4tYc8bZ1a', 100001,
+  '2026-12-21 00:00:00');
+INSERT 0 1
+COMMIT;
+COMMIT
+SELECT (SELECT count(*) FROM users) AS users,
+  (SELECT count(*) FROM follows) AS follows,
+  (SELECT count(*) FROM profiles) AS profiles,
+  (SELECT count(*) FROM sessions) AS sessions;
+ users  | follows | profiles | sessions 
+--------+---------+----------+----------
+ 100001 |  548602 |   100001 |    10001
+(1 row)
+
+-- A sign-up whose third statement fails, then COMMIT.
+BEGIN;
+BEGIN
+INSERT INTO users VALUES (100002, 'Orin', 'Lisbon', '2026-12-07 00:00:00');
+INSERT 0 1
+INSERT INTO follows VALUES (100002, 4242, '2026-12-07 09:05:00');
+INSERT 0 1
+INSERT INTO profiles VALUES (100001,
+  '{"handle": "orin", "bio": "Baker who likes go"}');
+psql:pg.sql:77: ERROR:  duplicate key value violates unique constraint "profiles_pkey"
+DETAIL:  Key (id)=(100001) already exists.
+INSERT INTO sessions VALUES ('Or3kT8vN2qWx5ZmP7cJh4s', 100002,
+  '2026-12-21 00:00:00');
+psql:pg.sql:79: ERROR:  current transaction is aborted, commands ignored until end of transaction block
+COMMIT;
+ROLLBACK
+SELECT (SELECT count(*) FROM users) AS users,
+  (SELECT count(*) FROM follows) AS follows,
+  (SELECT count(*) FROM profiles) AS profiles,
+  (SELECT count(*) FROM sessions) AS sessions;
+ users  | follows | profiles | sessions 
+--------+---------+----------+----------
+ 100001 |  548602 |   100001 |    10001
+(1 row)
+
+-- READ COMMITTED, the default: each statement takes its own snapshot.
+BEGIN;
+BEGIN
+SELECT name FROM users WHERE id = 23740;
+ name 
+------
+ Suis
+(1 row)
+
+\! psql -X -q -d g -c "UPDATE users SET name = 'Sue' WHERE id = 23740"
+SELECT name FROM users WHERE id = 23740;
+ name 
+------
+ Sue
+(1 row)
+
+COMMIT;
+COMMIT
+-- REPEATABLE READ: the transaction's first statement takes the snapshot.
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+BEGIN
+SELECT name FROM users WHERE id = 23740;
+ name 
+------
+ Sue
+(1 row)
+
+\! psql -X -q -d g -c "UPDATE users SET name = 'Suis' WHERE id = 23740"
+SELECT name FROM users WHERE id = 23740;
+ name 
+------
+ Sue
+(1 row)
+
+COMMIT;
+COMMIT
+SELECT name FROM users WHERE id = 23740;
+ name 
+------
+ Suis
+(1 row)
+

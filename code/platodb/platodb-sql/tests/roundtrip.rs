@@ -164,6 +164,7 @@ fn statement(r: &mut Rng) -> Stmt {
                 name: ident(r),
                 columns,
                 key,
+                layout: None,
             })
         }
         1 => {

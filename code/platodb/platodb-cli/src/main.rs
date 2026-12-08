@@ -18,6 +18,7 @@
 //! chapters add `serve`.
 #![forbid(unsafe_code)]
 
+mod columns;
 mod crash;
 mod debug;
 mod front;
@@ -51,6 +52,8 @@ usage: platodb [--version | --help]
        platodb keyspace drop FILE NAME
        platodb keyspaces FILE          keyspaces and their schemas
        platodb catalog FILE            the catalog's keys and rows
+       platodb columns FILE TABLE      a table's column copy: encodings,
+                                bytes and pages per column
        platodb kv get|put|del FILE KEYSPACE VALUE...  the KV front end
        platodb kv scan FILE KEYSPACE [prefix V...|from V...] [limit N]
        platodb kv batch FILE OP KEYSPACE VALUE... [; OP ...]
@@ -58,7 +61,7 @@ usage: platodb [--version | --help]
                                        the program a request compiles to
        platodb sql FILE [STATEMENTS]   SQL statements, or read from stdin;
                                 PLATODB_SORT_MEM=BYTES, PLATODB_PAGES=1,
-                                PLATODB_REFERENCE=1
+                                PLATODB_REFERENCE=1, PLATODB_COLUMNS=off
        platodb txn FILE [explain]     requests from stdin, one a line (sql
                                 STATEMENT, or put|del|get KEYSPACE ...),
                                 as one transaction
@@ -96,7 +99,8 @@ usage: platodb [--version | --help]
                                        commit until killed
        platodb debug crash FILE [kills=N seed=S max_ms=M verbose=yes]
                                        kill the writer N times, check
-       platodb debug sqlcrash FILE [kills=N seed=S max_ms=M]
+       platodb debug sqlcrash FILE [kills=N seed=S max_ms=M
+                                layout=columnar]
                                        the same with SQL and two indexes
        platodb debug verify FILE [seed=S min=N max=M]
                                        the writer's file against its model
@@ -158,9 +162,13 @@ fn parse(args: &[String]) -> Command {
         Some(c @ ("check" | "wal" | "checkpoint")) if args.len() == 2 => {
             Command::File(c.to_string(), rest())
         }
+        // Chapter 19: a table's column copy.
+        Some(c @ "columns") if args.len() == 3 => {
+            Command::File(c.to_string(), rest())
+        }
         Some(
             other @ ("init" | "inspect" | "debug" | "kv" | "check" | "wal"
-            | "checkpoint" | "session" | "sql" | "txn"),
+            | "checkpoint" | "session" | "sql" | "txn" | "columns"),
         ) => Command::Unknown(format!("{other} {}", rest().join(" "))),
         Some(other) => Command::Unknown(other.to_string()),
     }
@@ -210,6 +218,7 @@ fn main() -> ExitCode {
         },
         Command::File(cmd, args) => match cmd.as_str() {
             "check" => tree::check_file(&args),
+            "columns" => columns::report(&args),
             "wal" => wal::list(&args),
             _ => wal::checkpoint(&args),
         },

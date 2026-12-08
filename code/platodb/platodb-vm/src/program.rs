@@ -99,7 +99,9 @@ pub struct RegDecl {
 /// Chapter 16 adds the item cursor (spec 2.3.3): the items a JSON path
 /// selects from one document, which `json_path` fills and `first`,
 /// `next` and `value` read. Its declaration names the path where other
-/// cursors name a keyspace.
+/// cursors name a keyspace. Chapter 19 adds the column cursor (spec
+/// 2.3.4): on a table's column copy, it stands on a group of rows, and
+/// its instructions read the group a column at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Read = 0,
@@ -107,6 +109,7 @@ pub enum Mode {
     Sort = 2,
     Hash = 3,
     Items = 4,
+    Columns = 5,
 }
 
 impl Mode {
@@ -117,6 +120,7 @@ impl Mode {
             Mode::Sort => "sort",
             Mode::Hash => "hash",
             Mode::Items => "items",
+            Mode::Columns => "columns",
         }
     }
 
@@ -489,6 +493,7 @@ fn decode_cursors(at: usize, b: &[u8]) -> Result<Vec<CursorDecl>, LoadError> {
             Some(2) => Mode::Sort,
             Some(3) => Mode::Hash,
             Some(4) => Mode::Items,
+            Some(5) => Mode::Columns,
             Some(m) => {
                 return Err(bad(at + pos, format!("cursor {i}: mode {m}")));
             }

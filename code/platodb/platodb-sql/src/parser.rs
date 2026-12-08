@@ -200,6 +200,19 @@ impl Parser {
             }
             Tok::Word(w) if w == "update" => self.update().map(Stmt::Update),
             Tok::Word(w) if w == "delete" => self.delete().map(Stmt::Delete),
+            // Chapter 19: PostgreSQL's ALTER TABLE ... SET (option).
+            Tok::Word(w) if w == "alter" => {
+                self.next();
+                self.word("table")?;
+                let t = self.ident()?;
+                self.word("set")?;
+                self.sym("(")?;
+                self.word("layout")?;
+                self.sym("=")?;
+                let l = self.ident()?;
+                self.sym(")")?;
+                Ok(Stmt::SetLayout(t, l))
+            }
             Tok::Word(w) if w == "drop" => {
                 self.next();
                 if self.is_word("property") || self.is_word("graph") {
@@ -264,7 +277,21 @@ impl Parser {
             }
         }
         self.sym(")")?;
-        Ok(CreateTable { name, columns, key })
+        // Chapter 19: PostgreSQL's place for a table's options.
+        let mut layout = None;
+        if self.eat_word("with") {
+            self.sym("(")?;
+            self.word("layout")?;
+            self.sym("=")?;
+            layout = Some(self.ident()?);
+            self.sym(")")?;
+        }
+        Ok(CreateTable {
+            name,
+            columns,
+            key,
+            layout,
+        })
     }
 
     /// `CREATE [UNIQUE] INDEX name ON table (col [ASC|DESC], ...)`
@@ -935,9 +962,9 @@ impl Parser {
 
     /// True if the token after the current one starts a statement.
     fn next_starts_statement(&self) -> bool {
-        const FIRST: [&str; 8] = [
+        const FIRST: [&str; 9] = [
             "select", "insert", "update", "delete", "create", "drop",
-            "explain", "analyze",
+            "explain", "analyze", "alter",
         ];
         matches!(
             self.toks.get(self.i + 1).map(|t| &t.tok),

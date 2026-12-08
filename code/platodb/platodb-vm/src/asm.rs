@@ -206,8 +206,12 @@ fn directive(p: &mut Program, text: &str) -> Result<(), String> {
             let mode = match *mode {
                 "read" => Mode::Read,
                 "write" => Mode::Write,
+                // Chapter 19: a column cursor, on a table's column copy.
+                "columns" => Mode::Columns,
                 m => {
-                    return Err(format!("expected read or write, found '{m}'"));
+                    return Err(format!(
+                        "expected read, write or columns, found '{m}'"
+                    ));
                 }
             };
             let keyspace = keyspace.to_string();

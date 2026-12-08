@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod asm;
+mod colscan;
 pub mod disasm;
 mod eval;
 mod hash;

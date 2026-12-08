@@ -17,11 +17,15 @@
 //!
 //! Chapter 12 gives the trees names: the catalog, a tree of its own,
 //! maps each keyspace's name to its root page and its schema.
+//!
+//! Chapter 19 keeps a keyspace's rows a second time, column by column
+//! (`columns`), compressed in chunks of a column copy.
 #![deny(unsafe_code)]
 
 pub mod btree;
 pub mod catalog;
 pub mod check;
+pub mod columns;
 pub mod cursor;
 mod error;
 pub mod evict;

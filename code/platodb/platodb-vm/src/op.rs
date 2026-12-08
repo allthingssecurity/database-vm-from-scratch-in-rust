@@ -89,6 +89,21 @@ pub enum Op {
     JsonOne,
     JsonScalar,
     JsonWrap,
+    RowFirst,
+    RowNext,
+    Col,
+    SelEq,
+    SelLt,
+    SelLe,
+    SelGt,
+    SelGe,
+    SelCount,
+    ColCount,
+    ColSum,
+    ColMin,
+    ColMax,
+    ColPut,
+    ColDelete,
 }
 
 use Arg::*;
@@ -181,6 +196,24 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::IndexSeek,  0x70, "index_seek",   &[Cur, Cur, Label]),
     // chapter 17: a vertex's edges, all of them, into a sorter
     (Op::Expand,     0x71, "expand",       &[Cur, Cur, Reg]),
+    // Chapter 19: a column cursor (spec 2.3.4, 8.2.15). `first` and
+    // `next` move it from group to group of rows; these work on the
+    // group's rows that its filters selected, a column at a time.
+    (Op::RowFirst,   0x74, "row_first",    &[Cur, Label]),
+    (Op::RowNext,    0x75, "row_next",     &[Cur, Label]),
+    (Op::Col,        0x76, "col",          &[Reg, Cur, Num]),
+    (Op::SelEq,      0x78, "sel_eq",       &[Cur, Num, Reg]),
+    (Op::SelLt,      0x79, "sel_lt",       &[Cur, Num, Reg]),
+    (Op::SelLe,      0x7a, "sel_le",       &[Cur, Num, Reg]),
+    (Op::SelGt,      0x7b, "sel_gt",       &[Cur, Num, Reg]),
+    (Op::SelGe,      0x7c, "sel_ge",       &[Cur, Num, Reg]),
+    (Op::SelCount,   0x7d, "sel_count",    &[Reg, Cur]),
+    (Op::ColCount,   0x80, "col_count",    &[Reg, Cur, Num]),
+    (Op::ColSum,     0x81, "col_sum",      &[Reg, Cur, Num]),
+    (Op::ColMin,     0x82, "col_min",      &[Reg, Cur, Num]),
+    (Op::ColMax,     0x83, "col_max",      &[Reg, Cur, Num]),
+    (Op::ColPut,     0x88, "col_put",      &[Cur, Reg, Reg]),
+    (Op::ColDelete,  0x89, "col_delete",   &[Cur, Reg]),
 ];
 
 /// One instruction: an opcode and up to three operand slots, as a Lua 5
@@ -222,6 +255,55 @@ impl Op {
     pub fn writes_reg(self) -> bool {
         self.args().first() == Some(&Reg)
             && !matches!(self, Op::JumpIf | Op::JumpIfNot | Op::JumpIfNull)
+    }
+}
+
+impl Op {
+    /// Chapter 19: the instructions of a column cursor, other than the
+    /// `open`, `close`, `first` and `next` every cursor has.
+    pub fn is_column(self) -> bool {
+        matches!(
+            self,
+            Op::RowFirst
+                | Op::RowNext
+                | Op::Col
+                | Op::SelEq
+                | Op::SelLt
+                | Op::SelLe
+                | Op::SelGt
+                | Op::SelGe
+                | Op::SelCount
+                | Op::ColCount
+                | Op::ColSum
+                | Op::ColMin
+                | Op::ColMax
+                | Op::ColPut
+                | Op::ColDelete
+        )
+    }
+
+    /// The comparison a `sel_*` instruction makes.
+    pub fn sel_cmp(self) -> Option<Op> {
+        Some(match self {
+            Op::SelEq => Op::Eq,
+            Op::SelLt => Op::Lt,
+            Op::SelLe => Op::Le,
+            Op::SelGt => Op::Gt,
+            Op::SelGe => Op::Ge,
+            _ => return None,
+        })
+    }
+
+    /// The `sel_*` instruction for a comparison.
+    pub fn sel_of(cmp: Op) -> Option<Op> {
+        Some(match cmp {
+            Op::Eq => Op::SelEq,
+            Op::Lt => Op::SelLt,
+            Op::Le => Op::SelLe,
+            Op::Gt => Op::SelGt,
+            Op::Ge => Op::SelGe,
+            _ => return None,
+        })
     }
 }
 

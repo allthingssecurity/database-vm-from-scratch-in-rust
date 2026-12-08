@@ -48,6 +48,7 @@ name = "platodb-sql"
 version = "0.1.0"
 dependencies = [
  "platodb-format",
+ "platodb-store",
  "platodb-vm",
 ]
 

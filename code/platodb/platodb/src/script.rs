@@ -21,6 +21,9 @@
 //! `txn REQUEST ; REQUEST ...`: requests of any front end, each `sql
 //! STATEMENT` or a key-value request, linked into one program and run
 //! as one transaction (`explain txn ...` prints that program).
+//!
+//! Chapter 19: `sql` prints what the layout policy did before a run
+//! (`platodb: ... built its column copy ...`), above the run's output.
 
 use crate::{Database, Error, Result, Source, Stats, Type, Value, kv};
 use platodb_format::literal::parse_value;
@@ -52,6 +55,10 @@ pub fn sql(db: &Database, text: &str, out: &mut Out) -> Result<()> {
         }
         return Ok(());
     }
+    // Chapter 19: what the layout policy did before the run started (in
+    // its first step), printed first.
+    let first = st.step();
+    out.lines.extend(db.take_notices());
     if !st.columns().is_empty() {
         let mut l = String::from("columns:");
         for (i, c) in st.columns().iter().enumerate() {
@@ -60,8 +67,10 @@ pub fn sql(db: &Database, text: &str, out: &mut Out) -> Result<()> {
         }
         out.lines.push(l);
     }
-    while st.step()? {
+    let mut more = first?;
+    while more {
         out.lines.push(row_text(st.row()));
+        more = st.step()?;
     }
     out.stats = st.stats();
     Ok(())

@@ -39,6 +39,13 @@
 //! programs), and links their programs into one (`platodb_vm::link`):
 //! one verified program, one transaction, so a row, an edge, a document
 //! and a session are written together or not at all.
+//!
+//! Chapter 19: a table may keep its rows a second time, column by
+//! column, in a column copy that every write keeps in step, in the same
+//! transaction. `ALTER TABLE ... SET (layout = ...)` asks for one or for
+//! none; a table left to `auto` gets one when this connection keeps
+//! scanning it whole, and loses it when it is mostly written (the
+//! layout policy, `observe`).
 #![forbid(unsafe_code)]
 
 pub mod kv;
@@ -54,14 +61,17 @@ pub use platodb_vm::{Fixed, Host, Stats};
 
 use platodb_sql::graph::{GRAPH_DEF, GRAPH_TABLE, NewGraph};
 use platodb_sql::plan::Options as PlanOptions;
+use platodb_sql::table::Layout;
 use platodb_sql::{
-    Compiled, Index, Lookup, NewIndex, NewTable, PlanLine, Table,
+    Compiled, Index, Lookup, NewIndex, NewTable, PlanLine, SetLayout, Table,
+    Use,
 };
 use platodb_store::{
-    BTree, Cursor, OsVfs, Pager, StoreError, Vfs, VfsFile, catalog,
+    BTree, Cursor, OsVfs, Pager, StoreError, Vfs, VfsFile, catalog, columns,
 };
 use platodb_vm::{Rejected, Run, VerifiedProgram, VmError, stored};
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
@@ -219,6 +229,54 @@ pub struct Database {
     /// Chapter 15: the join methods the planner may use (hash, nested
     /// loop with a scan, nested loop with a seek).
     methods: Cell<(bool, bool, bool)>,
+    /// Chapter 19: whether the planner may scan column copies; whether
+    /// the layout policy runs; whether a new `auto` table gets a copy
+    /// at once (for tests that run everything both ways).
+    columns: Cell<bool>,
+    policy: Cell<bool>,
+    default_columnar: Cell<bool>,
+    /// The policy's counts per table since its layout last changed:
+    /// statements that scanned it whole, and that wrote it.
+    usage: RefCell<BTreeMap<String, (u64, u64)>>,
+    /// What the policy did, for the shell to print.
+    notices: RefCell<Vec<String>>,
+    /// The page fetches the policy's builds and drops took, so that a
+    /// statement's count can leave them out.
+    policy_fetches: Cell<u64>,
+}
+
+/// Chapter 19: the layout policy's thresholds. A table left to `auto`
+/// gets a column copy after this many statements scanned it whole by
+/// its rows, if they outnumber the statements that wrote it since and
+/// the planner expects at least `POLICY_MIN_ROWS` rows (two groups);
+/// it loses the copy after `POLICY_WRITES` writes, if writes outnumber
+/// scans `POLICY_RATIO` to one.
+pub const POLICY_SCANS: u64 = 3;
+pub const POLICY_MIN_ROWS: f64 = 2048.0;
+pub const POLICY_WRITES: u64 = 8;
+pub const POLICY_RATIO: u64 = 4;
+
+/// Chapter 19: makes table `table`'s column copy and fills it from its
+/// rows, in the caller's write transaction.
+fn build_copy(
+    p: &Pager,
+    table: &str,
+) -> std::result::Result<columns::Built, StoreError> {
+    let ks = catalog::require(p, table)?;
+    let name = columns::copy_name(table);
+    let def = format!("{}{table}", columns::MARK);
+    let c = catalog::create_table(p, &name, "int bytes", "bytes", &def)?;
+    columns::build(&BTree::open(p, ks.root), &BTree::open(p, c.root))
+}
+
+fn built_text(b: &columns::Built) -> String {
+    format!(
+        "{} {} in {} {}",
+        b.rows,
+        if b.rows == 1 { "row" } else { "rows" },
+        b.groups,
+        if b.groups == 1 { "group" } else { "groups" }
+    )
 }
 
 /// A scratch file in the database's folder, removed when dropped.
@@ -353,6 +411,12 @@ impl Database {
         s.hits + s.misses
     }
 
+    /// Chapter 19: of those, the ones the layout policy took to build
+    /// and drop column copies before statements ran.
+    pub fn policy_page_fetches(&self) -> u64 {
+        self.policy_fetches.get()
+    }
+
     /// Chapter 15: which join methods the planner may choose, for the
     /// statements prepared from now on: hash joins, nested loops that
     /// scan the inner table, nested loops that seek into it. One that is
@@ -375,7 +439,144 @@ impl Database {
             hash,
             nested,
             index,
+            columns: self.columns.get(),
         }
+    }
+
+    /// Chapter 19: whether the planner may scan column copies, for the
+    /// statements prepared from now on. Off, every query reads rows:
+    /// for tests that run each query both ways.
+    pub fn set_column_scans(&self, on: bool) {
+        self.columns.set(on);
+        self.schema.set(self.schema.get() + 1);
+    }
+
+    /// Chapter 19: whether this connection's layout policy builds and
+    /// drops column copies of `auto` tables (on by default).
+    pub fn set_layout_policy(&self, on: bool) {
+        self.policy.set(on);
+    }
+
+    /// Chapter 19: a table made from now on with layout `auto` gets its
+    /// column copy at once, as `columnar` would.
+    pub fn set_default_columnar(&self, on: bool) {
+        self.default_columnar.set(on);
+    }
+
+    /// Chapter 19: what the layout policy did since the last call.
+    pub fn take_notices(&self) -> Vec<String> {
+        self.notices.take()
+    }
+
+    /// Chapter 19: ALTER TABLE ... SET (layout = ...): the definition
+    /// kept, and the column copy built or dropped, in one transaction.
+    pub fn set_layout(&self, sl: &SetLayout) -> Result<String> {
+        let msg = self.txn(true, |p| {
+            catalog::set_definition(p, &sl.table, &sl.definition)?;
+            let what = match (sl.layout, &sl.copy) {
+                (Layout::Columnar, None) => {
+                    let b = build_copy(p, &sl.table)?;
+                    format!(
+                        ", built its column copy {} ({})",
+                        columns::copy_name(&sl.table),
+                        built_text(&b)
+                    )
+                }
+                (Layout::Rows, Some(c)) => {
+                    catalog::drop(p, c)?;
+                    format!(", dropped its column copy {c}")
+                }
+                _ => String::new(),
+            };
+            Ok(format!(
+                "table {}: layout {}{what}",
+                sl.table,
+                sl.layout.name()
+            ))
+        })?;
+        self.usage.borrow_mut().remove(&sl.table);
+        self.schema.set(self.schema.get() + 1);
+        Ok(msg)
+    }
+
+    /// Chapter 19: the layout policy. Each statement that runs reports
+    /// how it uses each table (`platodb_sql::Use`); the counts decide.
+    /// Like a JIT compiler that compiles a method after it has run often
+    /// enough and throws the code away when its assumptions stop
+    /// holding, the policy builds a column copy for a table that keeps
+    /// being scanned whole, and drops it when writes take over. True if
+    /// it changed a layout (the statement compiles again).
+    fn observe(&self, uses: &[(String, Use)]) -> bool {
+        if !self.policy.get() || self.idle().is_err() {
+            return false;
+        }
+        let mut changed = false;
+        let before = self.page_fetches();
+        for (table, u) in uses {
+            let (scans, writes) = {
+                let mut m = self.usage.borrow_mut();
+                let e = m.entry(table.clone()).or_insert((0, 0));
+                match u {
+                    Use::Scan { .. } => e.0 += 1,
+                    Use::Write => e.1 += 1,
+                }
+                *e
+            };
+            let (layout, copy) = match self.lookup(table) {
+                Ok(Lookup::Table(def, ixs, _)) => (
+                    Table::parse(&def).map(|t| t.layout).ok(),
+                    ixs.iter().any(|d| columns::copy_of(d).is_some()),
+                ),
+                _ => (None, false),
+            };
+            if layout != Some(Layout::Auto) {
+                continue;
+            }
+            let notice = match u {
+                Use::Scan { rows, .. }
+                    if !copy
+                        && *rows >= POLICY_MIN_ROWS
+                        && scans >= POLICY_SCANS
+                        && scans > writes =>
+                {
+                    self.txn(true, |p| build_copy(p, table)).ok().map(|b| {
+                        format!(
+                            "platodb: {table} was scanned whole {scans} times \
+                             ({}): built its column copy {} ({})",
+                            plural(writes, "write"),
+                            columns::copy_name(table),
+                            built_text(&b)
+                        )
+                    })
+                }
+                Use::Write
+                    if copy
+                        && writes >= POLICY_WRITES
+                        && writes > POLICY_RATIO * scans =>
+                {
+                    let c = columns::copy_name(table);
+                    self.txn(true, |p| catalog::drop(p, &c)).ok().map(|_| {
+                        format!(
+                            "platodb: {table} was written {writes} times \
+                             ({}): dropped its column copy {c}",
+                            plural(scans, "scan")
+                        )
+                    })
+                }
+                _ => None,
+            };
+            if let Some(n) = notice {
+                self.usage.borrow_mut().remove(table);
+                self.notices.borrow_mut().push(n);
+                changed = true;
+            }
+        }
+        if changed {
+            self.schema.set(self.schema.get() + 1);
+        }
+        let spent = self.page_fetches() - before;
+        self.policy_fetches.set(self.policy_fetches.get() + spent);
+        changed
     }
 
     /// Runs every intrinsic as its reference program (spec 9.1) in the
@@ -406,6 +607,12 @@ impl Database {
             sort_memory: Cell::new(None),
             reference: Cell::new(false),
             methods: Cell::new((true, true, true)),
+            columns: Cell::new(true),
+            policy: Cell::new(true),
+            default_columnar: Cell::new(false),
+            usage: RefCell::new(BTreeMap::new()),
+            notices: RefCell::new(Vec::new()),
+            policy_fetches: Cell::new(0),
         })
     }
 
@@ -505,14 +712,25 @@ impl Database {
     /// Makes a SQL table: a keyspace whose catalog entry keeps the
     /// table's definition (spec 5.2). `CREATE TABLE` runs this.
     pub fn create_table(&self, t: &NewTable) -> Result<Keyspace> {
+        // Chapter 19: `columnar` makes its (empty) column copy with it.
+        let layout = Table::parse(&t.definition).map(|t| t.layout);
+        let copy = match layout {
+            Ok(Layout::Columnar) => true,
+            Ok(Layout::Auto) => self.default_columnar.get(),
+            _ => false,
+        };
         let ks = self.txn(true, |p| {
-            catalog::create_table(
+            let ks = catalog::create_table(
                 p,
                 &t.name,
                 &t.key_types,
                 &t.value_types,
                 &t.definition,
-            )
+            )?;
+            if copy {
+                build_copy(p, &t.name)?;
+            }
+            Ok(ks)
         })?;
         self.schema.set(self.schema.get() + 1);
         Ok(ks)
@@ -602,7 +820,8 @@ impl Database {
         let mut out = Vec::new();
         for ks in &all {
             let Some(def) = &ks.table else { continue };
-            if Index::table_of(def).is_some() {
+            if Index::table_of(def).is_some() || columns::copy_of(def).is_some()
+            {
                 continue;
             }
             let Ok(mut t) = Table::parse(def) else {
@@ -682,6 +901,53 @@ impl Database {
                     lines.push((line, ok));
                 }
             }
+            // Chapter 19: every column copy against its table, read back
+            // from its chunks by code that shares nothing with the
+            // instructions that wrote it (`columns::rows` also checks
+            // each group's header and zone maps).
+            for ks in catalog::list(p)? {
+                let Some(t) = ks.table.as_deref().and_then(columns::copy_of)
+                else {
+                    continue;
+                };
+                let table = catalog::require(p, t)?;
+                let mut want = Vec::new();
+                let tree = BTree::open(p, table.root);
+                let mut c = Cursor::new(&tree);
+                c.first()?;
+                while c.valid() {
+                    want.push((c.key().to_vec(), c.value()?));
+                    c.next()?;
+                }
+                let copy = BTree::open(p, ks.root);
+                let line = match columns::rows(&copy) {
+                    Ok(have) if have == want => {
+                        let groups = columns::headers(&copy)?.len();
+                        let n = |n: usize, w: &str| match n {
+                            1 => format!("1 {w}"),
+                            n => format!("{n} {w}s"),
+                        };
+                        Ok(format!(
+                            "column copy {} of {t}: ok, {} in {}",
+                            ks.name,
+                            n(have.len(), "row"),
+                            n(groups, "group")
+                        ))
+                    }
+                    Ok(have) => Err(format!(
+                        "column copy {} of {t}: {} rows where the table has \
+                         {}, or other values",
+                        ks.name,
+                        have.len(),
+                        want.len()
+                    )),
+                    Err(e) => Err(format!("column copy {}: {e}", ks.name)),
+                };
+                lines.push(match line {
+                    Ok(l) => (l, true),
+                    Err(l) => (l, false),
+                });
+            }
             Ok(lines)
         })
     }
@@ -701,8 +967,10 @@ impl Database {
                     if x.name == platodb_sql::stats::STAT_TABLE {
                         stat = Some(x.root);
                     }
+                    // Chapter 19: and its column copy, the same way.
                     if let Some(d) = x.table
-                        && Index::table_of(&d).as_deref() == Some(name)
+                        && (Index::table_of(&d).as_deref() == Some(name)
+                            || columns::copy_of(&d) == Some(name))
                     {
                         ixs.push(d);
                     }
@@ -723,6 +991,10 @@ impl Database {
             Ok((None, _, _, Some(def))) => Ok(Lookup::Graph(def)),
             Ok((None, ..)) => Ok(Lookup::Missing),
             Ok((Some(ks), ixs, rows, _)) => Ok(match ks.table {
+                Some(def) if columns::copy_of(&def).is_some() => {
+                    let t = columns::copy_of(&def).unwrap_or_default();
+                    Lookup::Columns(t.to_string())
+                }
                 Some(def) => match Index::table_of(&def) {
                     Some(t) => Lookup::Index(t),
                     None => Lookup::Table(def, ixs, rows),
@@ -756,7 +1028,11 @@ impl Database {
             let mut todo = Vec::new();
             for ks in &all {
                 let Some(def) = &ks.table else { continue };
-                if ks.name == STAT_TABLE || Index::table_of(def).is_some() {
+                // Chapter 19: nor a column copy.
+                if ks.name == STAT_TABLE
+                    || Index::table_of(def).is_some()
+                    || columns::copy_of(def).is_some()
+                {
                     continue;
                 }
                 if names.is_empty() || names.contains(&ks.name) {
@@ -886,6 +1162,7 @@ impl Database {
             sql,
             schema: self.schema.get(),
             message: None,
+            usage: platodb_sql::take_usage(),
         })
     }
 
@@ -945,6 +1222,8 @@ impl Database {
             sql: None,
             schema: self.schema.get(),
             message: None,
+            // Not counted by the layout policy: it compiles no part again.
+            usage: Vec::new(),
         })
     }
 
@@ -1136,10 +1415,14 @@ fn plan_text(lines: &[PlanLine], profile: Option<&[u64]>) -> Vec<String> {
         let actual = match (profile, l.pc) {
             (Some(p), Some(pc)) => {
                 let n = p.get(pc as usize).copied().unwrap_or(0);
-                Some(format!(
-                    "actual {n} {}",
-                    if n == 1 { "row" } else { "rows" }
-                ))
+                // Chapter 19: a scan that folds its aggregates per group
+                // runs its loop once a group, not once a row.
+                let w = if l.text.contains("folded per group") {
+                    "group"
+                } else {
+                    "row"
+                };
+                Some(format!("actual {n} {w}{}", if n == 1 { "" } else { "s" }))
             }
             _ => None,
         };
@@ -1193,6 +1476,8 @@ pub enum HostOp {
     /// Chapter 17: a property graph made or dropped.
     CreateGraph(NewGraph),
     DropGraph(String),
+    /// Chapter 19: ALTER TABLE ... SET (layout = ...).
+    SetLayout(SetLayout),
 }
 
 impl HostOp {
@@ -1237,6 +1522,25 @@ impl HostOp {
                 "; DROP PROPERTY GRAPH is a host operation, not a program:\n\
                  ; delete ('{n}') from {GRAPH_TABLE}\n"
             ),
+            HostOp::SetLayout(s) => {
+                let copy = columns::copy_name(&s.table);
+                let what = match (s.layout, &s.copy) {
+                    (Layout::Columnar, None) => format!(
+                        "; create keyspace {copy} (int, bytes) -> (bytes), \
+                         one group per 1024 rows of {}\n",
+                        s.table
+                    ),
+                    (Layout::Rows, Some(_)) => {
+                        format!("; drop keyspace {copy}\n")
+                    }
+                    _ => String::new(),
+                };
+                format!(
+                    "; ALTER TABLE is a host operation, not a program:\n\
+                     {what}; definition: {}\n",
+                    s.definition
+                )
+            }
             HostOp::Analyze(names) => format!(
                 "; ANALYZE is a host operation, not a program:\n\
                  ; read every row of {}, write its statistics to platodb_stat\n",
@@ -1275,6 +1579,7 @@ impl Body {
             Compiled::Analyze(n) => Body::Host(HostOp::Analyze(n)),
             Compiled::CreateGraph(g) => Body::Host(HostOp::CreateGraph(g)),
             Compiled::DropGraph(n) => Body::Host(HostOp::DropGraph(n)),
+            Compiled::SetLayout(s) => Body::Host(HostOp::SetLayout(s)),
             Compiled::Plan(p, lines, false) => {
                 let p = verified(expand(p))?;
                 Body::Lines(plan_text(&lines, None), Some(Box::new(p)))
@@ -1332,6 +1637,8 @@ pub struct Statement<'db> {
     schema: u64,
     /// What a host operation did, once done.
     message: Option<String>,
+    /// Chapter 19: how it uses each table, for the layout policy.
+    usage: Vec<(String, Use)>,
 }
 
 const EXPLAIN_COLUMNS: &[ResultCol] = &[];
@@ -1420,11 +1727,15 @@ impl Statement<'_> {
         self.row.clear();
         // Prepared under an older schema (an index made or dropped
         // since): compiled again, as SQLite does on SQLITE_SCHEMA.
-        if let (State::Ready, Some(sql)) = (&self.state, &self.sql)
-            && self.schema != self.db.schema.get()
+        self.refresh()?;
+        // Chapter 19: the layout policy sees each run of a query or a
+        // write before it starts; if it changes a layout, the statement
+        // compiles again, and this run already uses the new one.
+        if let (State::Ready, Body::Program(_)) = (&self.state, &self.body)
+            && !self.usage.is_empty()
+            && self.db.observe(&self.usage)
         {
-            self.body = self.db.body_of(sql)?;
-            self.schema = self.db.schema.get();
+            self.refresh()?;
         }
         if let (State::Ready, Body::Analyze(..)) = (&self.state, &self.body) {
             self.explain_analyze()?;
@@ -1477,6 +1788,7 @@ impl Statement<'_> {
                             self.db.drop_graph(n)?;
                             format!("dropped property graph {n}")
                         }
+                        HostOp::SetLayout(s) => self.db.set_layout(s)?,
                     };
                     self.message = Some(msg);
                     State::Done(Stats::default())
@@ -1551,6 +1863,17 @@ impl Statement<'_> {
         }
     }
 
+    fn refresh(&mut self) -> Result<()> {
+        if let (State::Ready, Some(sql)) = (&self.state, &self.sql)
+            && self.schema != self.db.schema.get()
+        {
+            self.body = self.db.body_of(sql)?;
+            self.usage = platodb_sql::take_usage();
+            self.schema = self.db.schema.get();
+        }
+        Ok(())
+    }
+
     /// EXPLAIN ANALYZE: the whole run, its rows thrown away and each
     /// instruction counted; then the plan's lines with the counts, and
     /// a line with the run's own counts. The statement then hands out
@@ -1603,6 +1926,15 @@ impl Statement<'_> {
         }
         if s.edges > 0 {
             last.push_str(&format!(", {} expanded", n(s.edges, "edge")));
+        }
+        if s.groups > 0 {
+            last.push_str(&format!(
+                ", {} ({} read, {} skipped by zone maps, {})",
+                n(s.groups, "group"),
+                n(s.chunks, "chunk"),
+                n(s.zone_skips, "filter"),
+                n(s.values, "value")
+            ));
         }
         if s.hashed > 0 {
             last.push_str(&format!(
@@ -1668,5 +2000,14 @@ impl Statement<'_> {
     /// same, so Rust cannot leak one. A run in the middle rolls back.
     pub fn finalize(mut self) {
         self.abandon();
+    }
+}
+
+/// `1 scan`, `2 scans`.
+fn plural(n: u64, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
     }
 }
