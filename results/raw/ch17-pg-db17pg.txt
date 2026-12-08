@@ -1,0 +1,209 @@
+# VM db17pg, e2-small, kernel 7.0.0-1021-gcp, 2026-12-07 07:54 UTC
+# PostgreSQL 19.0 from apt.postgresql.org, a new database. users-pg.tsv and follows-pg.tsv are written by the follows example (code/ch17-graph/README.md).
+$ psql -X -a -d g -f pg.sql   (in the folder of users-pg.tsv and follows-pg.tsv)
+-- Chapter 17 in PostgreSQL 19: the follows example's users and follows
+-- (users-pg.tsv, follows-pg.tsv, in the folder psql runs in), and the
+-- chapter's questions as joins and recursive CTEs. First: does this
+-- PostgreSQL know SQL/PGQ's GRAPH_TABLE? Its keywords say, and so does
+-- trying. Counts, not timings: EXPLAIN (ANALYZE, BUFFERS) with TIMING
+-- OFF prints rows and buffer hits.
+\pset pager off
+Pager usage is off.
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+SELECT word, catdesc FROM pg_get_keywords()
+  WHERE word IN ('graph', 'graph_table', 'property', 'vertex', 'edge');
+ word | catdesc 
+------+---------
+(0 rows)
+
+CREATE TABLE users (id int PRIMARY KEY, name text, city text,
+  joined timestamp);
+CREATE TABLE
+CREATE TABLE follows (src int, dst int, since timestamp,
+  PRIMARY KEY (src, dst));
+CREATE TABLE
+\copy users FROM 'users-pg.tsv'
+COPY 100000
+\copy follows FROM 'follows-pg.tsv'
+COPY 550068
+CREATE INDEX follows_dst ON follows (dst);
+CREATE INDEX
+VACUUM ANALYZE users;
+VACUUM
+VACUUM ANALYZE follows;
+VACUUM
+SELECT count(*) FROM users;
+ count  
+--------
+ 100000
+(1 row)
+
+SELECT count(*) FROM follows;
+ count  
+--------
+ 550068
+(1 row)
+
+SELECT pg_relation_size('follows') / 8192 AS heap_pages,
+  pg_relation_size('follows_pkey') / 8192 AS pkey_pages,
+  pg_relation_size('follows_dst') / 8192 AS dst_pages;
+ heap_pages | pkey_pages | dst_pages 
+------------+------------+-----------
+       2976 |       1511 |       768
+(1 row)
+
+-- SQL/PGQ, if this build has it.
+CREATE PROPERTY GRAPH social VERTEX TABLES (users)
+  EDGE TABLES (follows SOURCE KEY (src) REFERENCES users (id)
+    DESTINATION KEY (dst) REFERENCES users (id));
+psql:pg.sql:28: ERROR:  syntax error at or near "PROPERTY"
+LINE 1: CREATE PROPERTY GRAPH social VERTEX TABLES (users)
+               ^
+SELECT * FROM GRAPH_TABLE (social
+  MATCH (a IS users WHERE a.id = 4242)-[e IS follows]->(b IS users)
+  COLUMNS (b.id, b.name));
+psql:pg.sql:31: ERROR:  syntax error at or near "MATCH"
+LINE 2:   MATCH (a IS users WHERE a.id = 4242)-[e IS follows]->(b IS...
+          ^
+-- One hop: a join.
+SELECT u.id, u.name, u.city, f.since FROM follows f
+  JOIN users u ON u.id = f.dst WHERE f.src = 4242 ORDER BY u.id;
+  id   | name |  city   |        since        
+-------+------+---------+---------------------
+    34 | Dika | Osaka   | 2026-12-19 00:00:00
+ 11211 | Andi | Nairobi | 2026-12-19 00:00:00
+ 29031 | Losu | Recife  | 2026-12-19 00:00:00
+ 39344 | Peka | Cork    | 2026-12-19 00:00:00
+ 71372 | Orzu | Nairobi | 2026-12-19 00:00:00
+(5 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT u.id, u.name, u.city, f.since FROM follows f
+  JOIN users u ON u.id = f.dst WHERE f.src = 4242;
+                                 QUERY PLAN                                  
+-----------------------------------------------------------------------------
+ Nested Loop (actual rows=5.00 loops=1)
+   Buffers: shared hit=19
+   ->  Index Scan using follows_pkey on follows f (actual rows=5.00 loops=1)
+         Index Cond: (src = 4242)
+         Index Searches: 1
+         Buffers: shared hit=4
+   ->  Index Scan using users_pkey on users u (actual rows=1.00 loops=5)
+         Index Cond: (id = f.dst)
+         Index Searches: 5
+         Buffers: shared hit=15
+ Planning:
+   Buffers: shared hit=14
+(12 rows)
+
+-- A celebrity's followers.
+SELECT count(*) FROM follows WHERE dst = 7;
+ count 
+-------
+  1325
+(1 row)
+
+-- Friends of friends: walks, and distinct users.
+SELECT count(*) FROM follows f1, follows f2
+  WHERE f1.src = 4242 AND f2.src = f1.dst;
+ count 
+-------
+    19
+(1 row)
+
+SELECT count(DISTINCT f2.dst) FROM follows f1, follows f2
+  WHERE f1.src = 4242 AND f2.src = f1.dst;
+ count 
+-------
+    19
+(1 row)
+
+-- Walks of one to three hops, and of one to six: recursive CTEs.
+WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL
+  SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v
+  WHERE w.d < 3)
+SELECT count(*), count(DISTINCT v) FROM w WHERE d >= 1;
+ count | count 
+-------+-------
+   126 |   121
+(1 row)
+
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL
+  SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v
+  WHERE w.d < 3)
+SELECT count(*) FROM w WHERE d >= 1;
+                                           QUERY PLAN                                            
+-------------------------------------------------------------------------------------------------
+ Aggregate (actual rows=1.00 loops=1)
+   Buffers: shared hit=76
+   CTE w
+     ->  Recursive Union (actual rows=127.00 loops=1)
+           Storage: Memory  Maximum Storage: 36kB
+           Buffers: shared hit=76
+           ->  Result (actual rows=1.00 loops=1)
+           ->  Nested Loop (actual rows=31.50 loops=4)
+                 Buffers: shared hit=76
+                 ->  WorkTable Scan on w w_1 (actual rows=6.25 loops=4)
+                       Filter: (d < 3)
+                       Rows Removed by Filter: 26
+                 ->  Index Only Scan using follows_pkey on follows f (actual rows=5.04 loops=25)
+                       Index Cond: (src = w_1.v)
+                       Heap Fetches: 0
+                       Index Searches: 25
+                       Buffers: shared hit=76
+   ->  CTE Scan on w (actual rows=126.00 loops=1)
+         Filter: (d >= 1)
+         Rows Removed by Filter: 1
+         Storage: Memory  Maximum Storage: 20kB
+         Buffers: shared hit=76
+(22 rows)
+
+WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL
+  SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v
+  WHERE w.d < 6)
+SELECT count(*) FROM w WHERE d >= 1;
+ count 
+-------
+ 19645
+(1 row)
+
+-- PostgreSQL 14's CYCLE clause marks a walk that comes back to a user
+-- it has seen, and stops it there: paths, not walks.
+WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL
+  SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v
+  WHERE w.d < 6) CYCLE v SET looped USING path
+SELECT count(*) FILTER (WHERE NOT looped) AS paths,
+  count(*) FILTER (WHERE looped) AS cut FROM w WHERE d >= 1;
+ paths | cut 
+-------+-----
+ 19124 |  83
+(1 row)
+
+-- No bound: UNION ALL goes on until something stops it.
+SET statement_timeout = '20s';
+SET
+WITH RECURSIVE w(v) AS (SELECT 4242 UNION ALL
+  SELECT f.dst FROM w JOIN follows f ON f.src = w.v)
+SELECT count(*) FROM (SELECT v FROM w LIMIT 1000000) x;
+  count  
+---------
+ 1000000
+(1 row)
+
+RESET statement_timeout;
+RESET
+-- UNION keeps each user once, so it ends.
+WITH RECURSIVE r(v) AS (SELECT 4242 UNION
+  SELECT f.dst FROM r JOIN follows f ON f.src = r.v)
+SELECT count(*) FROM r;
+ count 
+-------
+ 98318
+(1 row)
+

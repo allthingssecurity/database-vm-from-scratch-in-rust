@@ -159,3 +159,57 @@ pub fn run(args: &[String]) -> Result<(), String> {
         n => Err(format!("{} failed", kv::count(n, "statement"))),
     }
 }
+
+/// `platodb txn FILE [explain]` (chapter 18): requests from standard
+/// input, one a line, each `sql STATEMENT` or a key-value request (`put
+/// sessions 'Qa' 7 ts:...`), linked into one program and run as one
+/// transaction: every request's writes are committed together, or, if
+/// one fails, none is. With `explain`, the linked program is printed
+/// instead. Lines that are empty or start with `--` are skipped.
+pub fn txn(args: &[String]) -> Result<(), String> {
+    let (path, explain) = match args {
+        [path] => (path, false),
+        [path, e] if e == "explain" => (path, true),
+        _ => return Err("usage: platodb txn FILE [explain] < REQUESTS".into()),
+    };
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .map_err(|e| format!("standard input: {e}"))?;
+    let reqs: Vec<Vec<String>> = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("--"))
+        .map(platodb::kv::words)
+        .collect();
+    let host = System::from_env()?;
+    let db = Database::open_os(Path::new(path), options(), Box::new(host))
+        .map_err(|e| format!("{path}: {e}"))?;
+    if explain {
+        let t = script::explain_txn(&db, &reqs).map_err(|e| e.to_string())?;
+        print!("{t}");
+        return db.close().map_err(|e| e.to_string());
+    }
+    let mut out = script::Out::default();
+    let r = script::txn(&db, &reqs, &mut out);
+    for l in &out.lines {
+        println!("{l}");
+    }
+    let n = kv::count(reqs.len() as u64, "request");
+    match r {
+        Ok(()) => {
+            let s = out.stats.unwrap_or_default();
+            println!(
+                "committed {n} as one transaction: {}, {}",
+                kv::count(s.changes, "change"),
+                kv::count(s.steps, "instruction")
+            );
+            db.close().map_err(|e| e.to_string())
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            db.close().map_err(|e| e.to_string())?;
+            Err(format!("rolled back: none of the {n} was written"))
+        }
+    }
+}

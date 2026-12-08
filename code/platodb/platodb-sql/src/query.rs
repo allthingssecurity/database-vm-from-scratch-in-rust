@@ -56,6 +56,11 @@ pub enum Access {
     /// Chapter 15: the rows whose first key columns are these values
     /// (perhaps none) and whose next column is within the bounds.
     Range(Option<usize>, Vec<TExpr>, Box<Bounds>),
+    /// Chapter 18: a GRAPH_TABLE's walks. None: from the start vertices
+    /// its own pattern finds; Some((col, value)): from the one vertex
+    /// whose key is `value`, at the end of the pattern whose key is
+    /// output column `col`.
+    Walk(Option<(usize, Box<TExpr>)>),
 }
 
 /// The ends of a range: a value and whether the end is included.
@@ -70,6 +75,7 @@ impl Access {
     pub fn exprs(&self) -> Vec<&TExpr> {
         match self {
             Access::Full => Vec::new(),
+            Access::Walk(w) => w.iter().map(|x| &*x.1).collect(),
             Access::Seek(p) | Access::Prefix(_, p) => p.iter().collect(),
             Access::Range(_, p, b) => p
                 .iter()
@@ -216,6 +222,7 @@ pub fn start(
         Access::Range(which, parts, b) => {
             range(g, s, &mut sc, *which, parts, b, ic, need)
         }
+        Access::Walk(_) => unreachable!("graph.rs writes a walk's loops"),
     }
     sc
 }
@@ -950,8 +957,9 @@ pub fn generate(
     // Chapter 16: the planner plans the stored tables; each JSON_TABLE
     // is a loop inside theirs, and a condition that reads its columns
     // is tested in it (in the last such loop, if it reads several).
-    // Chapter 17: a GRAPH_TABLE is a nest of loops inside theirs too,
-    // and tests the conditions that read its columns in the innermost.
+    // Chapter 17 made a GRAPH_TABLE a nest of loops inside theirs too;
+    // chapter 18 gives it to the planner as one more relation, with the
+    // conditions on its columns, so it can go first and feed the tables.
     let n_stored = q.tables.len() - q.jts.len() - q.graph.is_some() as usize;
     let jt_base = q.tables.get(n_stored).map_or(usize::MAX, |t| t.2);
     let mut jts = q.jts.clone();
@@ -962,9 +970,7 @@ pub fn generate(
         e.columns(&mut cols);
         match cols.iter().filter(|&&c| c >= jt_base).max() {
             None => filter.push(e.clone()),
-            Some(_) if graph.is_some() => {
-                graph.as_mut().expect("a graph").tests.push(e.clone())
-            }
+            Some(_) if graph.is_some() => filter.push(e.clone()),
             Some(&c) => {
                 let k = jts
                     .iter()
@@ -994,14 +1000,26 @@ pub fn generate(
             e.columns(&mut need);
         }
     }
-    let rels: Vec<Rel> = q.tables[..n_stored]
+    let mut rels: Vec<Rel> = q.tables[..n_stored]
         .iter()
         .map(|(s, called, base)| Rel {
             s,
             called: called.clone(),
             base: *base,
+            walk: None,
         })
         .collect();
+    // The walk is relation `n_stored`, as its table is `q.tables`'s.
+    let walk_rel = graph.as_ref().map(|gb| {
+        let (s, called, base) = &q.tables[gb.table];
+        rels.push(Rel {
+            s,
+            called: called.clone(),
+            base: *base,
+            walk: Some(crate::graph::estimate(gb, &g.opts)),
+        });
+        rels.len() - 1
+    });
     let width: usize =
         q.tables.iter().map(|t| t.0.table.width()).sum::<usize>()
             + graph.as_ref().map_or(0, |gb| gb.width);
@@ -1019,6 +1037,13 @@ pub fn generate(
     } else {
         plan::plan(&rels, filter, &need, &g.opts)
     };
+    // The walk's step: the conditions the planner placed there are tested
+    // in its innermost loop, where its output columns are known.
+    let walk_step =
+        walk_rel.and_then(|w| pl.steps.iter().position(|s| s.rel == w));
+    if let (Some(gb), Some(k)) = (graph.as_mut(), walk_step) {
+        gb.tests = pl.steps[k].tests.clone();
+    }
     g.home = vec![None; width];
     // An item that is a bare column is loaded straight into its place in
     // the output row.
@@ -1160,13 +1185,22 @@ pub fn generate(
     for e in q.limit.iter().chain(&q.offset) {
         g.hoist(e);
     }
-    let gplan = graph.as_ref().map(|gb| crate::graph::prepare(g, gb));
+    let drive = walk_step.and_then(|k| match &pl.steps[k].how {
+        How::Scan(Access::Walk(Some((c, e)))) => Some((*c, &**e)),
+        _ => None,
+    });
+    let gplan = graph.as_ref().map(|gb| crate::graph::prepare(g, gb, drive));
     // Read cursors, also in the write transaction of an INSERT ...
     // SELECT: the query only reads. A hash join's step has a hash
     // table too.
+    // (The walk's step has none here: graph.rs declared its cursors.)
     let mut curs: Vec<(u32, Option<u32>, Option<u32>)> = Vec::new();
     for st in &pl.steps {
         let s = &q.tables[st.rel].0;
+        if Some(st.rel) == walk_rel {
+            curs.push((u32::MAX, None, None));
+            continue;
+        }
         curs.push(match &st.how {
             How::Scan(a) => {
                 let (tc, ic) = cursors(g, s, a, Mode::Read);
@@ -1179,7 +1213,7 @@ pub fn generate(
         });
     }
     g.op(Op::Begin, [mode, 0, 0]);
-    for &(tc, ic, h) in &curs {
+    for &(tc, ic, h) in curs.iter().filter(|c| c.0 != u32::MAX) {
         for c in [Some(tc), ic, h].into_iter().flatten() {
             g.op(Op::Open, [c, 0, 0]);
         }
@@ -1253,10 +1287,40 @@ pub fn generate(
     // (`next_batch` at the end jumps back here); with none, once.
     let pass_top = g.here();
     let mut scans = Vec::new();
-    let mut marks = Vec::new();
+    let mut marks: Vec<Option<u32>> = Vec::new();
+    let mut graph_lines = Vec::new();
     for (i, st) in pl.steps.iter().enumerate() {
         let (s, _, base) = &q.tables[st.rel];
         let (tc, ic, h) = curs[i];
+        // Chapter 18: the walk's loops, where the planner put them.
+        if Some(st.rel) == walk_rel {
+            let (Some(gb), Some(gp)) = (&graph, &gplan) else {
+                unreachable!("a walk's step has its graph");
+            };
+            let tables: Vec<(&Schema, &str, usize)> =
+                q.tables.iter().map(|t| (&t.0, t.1.as_str(), t.2)).collect();
+            let mut names = column_names(&tables);
+            crate::graph::names(gb, &mut names);
+            let lead = match &st.how {
+                _ if i == 0 => "",
+                How::Scan(Access::Walk(Some(_))) => "nested loop, ",
+                _ => "nested loop, each time ",
+            };
+            let mut gmarks = Vec::new();
+            graph_lines = crate::graph::emit(
+                g,
+                gb,
+                gp,
+                *base,
+                &names,
+                i + 1,
+                lead,
+                &mut scans,
+                &mut gmarks,
+            );
+            marks.push(None);
+            continue;
+        }
         match &st.how {
             How::Scan(a) => {
                 let mut sc = start(g, s, a, tc, ic, &local(st.rel), *base);
@@ -1266,7 +1330,7 @@ pub fn generate(
                 }
                 load(g, s, &mut sc, &first);
                 tests(g, &mut sc, &st.tests);
-                marks.push(g.here());
+                marks.push(Some(g.here()));
                 load(g, s, &mut sc, &used);
                 scans.push(sc);
             }
@@ -1298,7 +1362,7 @@ pub fn generate(
                     g.op(Op::Column, [home, v, j as u32]);
                 }
                 tests(g, &mut sc, &st.tests);
-                marks.push(g.here());
+                marks.push(Some(g.here()));
                 scans.push(sc);
             }
         }
@@ -1350,27 +1414,8 @@ pub fn generate(
             }
         }
         tests(g, &mut sc, &j.tests);
-        marks.push(g.here());
+        marks.push(Some(g.here()));
         scans.push(sc);
-    }
-    // Chapter 17: the walk of the GRAPH_TABLE's pattern.
-    let mut graph_lines = Vec::new();
-    if let (Some(gb), Some(gp)) = (&graph, &gplan) {
-        let tables: Vec<(&Schema, &str, usize)> =
-            q.tables.iter().map(|t| (&t.0, t.1.as_str(), t.2)).collect();
-        let mut names = column_names(&tables);
-        crate::graph::names(gb, &mut names);
-        let out_base = q.tables[gb.table].2;
-        graph_lines = crate::graph::emit(
-            g,
-            gb,
-            gp,
-            out_base,
-            &names,
-            pl.steps.len() + 1,
-            &mut scans,
-            &mut marks,
-        );
     }
     if direct {
         for (i, (_, e)) in q.items.iter().enumerate() {
@@ -1425,15 +1470,8 @@ pub fn generate(
             g.op(Op::NextBatch, [h, pass_top, 0]);
         }
     }
-    let mut lines = plan_lines(q, &pl, &marks, &puts, &jts);
-    let after = pl.steps.len()
-        + pl.steps
-            .iter()
-            .filter(|s| matches!(s.how, How::Hash { .. }))
-            .count()
-        + jts.len();
-    lines.splice(after..after, graph_lines);
-    set_plan(lines);
+    let walk = walk_step.map(|k| (k, graph_lines));
+    set_plan(plan_lines(q, &pl, &marks, &puts, &jts, walk));
     if q.grouped {
         let finish_group =
             |g: &mut Gen, agg: &Aggs, lim: &mut Limit, sink: &mut Sink<'_>| {
@@ -1837,7 +1875,7 @@ pub fn describe(
     };
     let mut conds: Vec<String> = Vec::new();
     let parts: &[TExpr] = match access {
-        Access::Full => &[],
+        Access::Full | Access::Walk(_) => &[],
         Access::Seek(p) | Access::Prefix(_, p) | Access::Range(_, p, _) => p,
     };
     for (k, e) in key_cols.iter().zip(parts) {
@@ -1868,7 +1906,7 @@ pub fn describe(
         Some(i) => format!("index {}", s.indexes[i].name),
     };
     match access {
-        Access::Full => format!("scan {who}"),
+        Access::Full | Access::Walk(_) => format!("scan {who}"),
         Access::Seek(_) => {
             format!("seek {who} by its key ({})", conds.join(", "))
         }
@@ -1889,12 +1927,15 @@ pub fn est(rows: f64, cost: f64) -> String {
 
 /// EXPLAIN QUERY PLAN's lines for a query's plan: one per step (and
 /// one per hash table's build), then the stages after the loops.
+/// Chapter 18: the walk's lines (graph.rs wrote them) go in at its step,
+/// and the steps after it are numbered after them.
 fn plan_lines(
     q: &Bound,
     pl: &plan::Plan,
-    marks: &[u32],
+    marks: &[Option<u32>],
     puts: &[Option<u32>],
     jts: &[JtBound],
+    mut walk: Option<(usize, Vec<PlanLine>)>,
 ) -> Vec<PlanLine> {
     let tables: Vec<(&Schema, &str, usize)> =
         q.tables.iter().map(|t| (&t.0, t.1.as_str(), t.2)).collect();
@@ -1926,6 +1967,7 @@ fn plan_lines(
             tests.iter().map(|e| plan::text(e, &names)).collect();
         format!(", filter {}", t.join(" AND "))
     };
+    let mut extra = 0;
     for (i, st) in pl.steps.iter().enumerate() {
         let (s, called, base) = &q.tables[st.rel];
         let local: Vec<usize> = need
@@ -1933,7 +1975,14 @@ fn plan_lines(
             .filter(|&&c| c >= *base && c < base + s.table.width())
             .map(|c| c - base)
             .collect();
-        let n = i + 1;
+        let n = i + 1 + extra;
+        if let Some((k, wl)) = walk.as_mut()
+            && *k == i
+        {
+            extra = wl.len().saturating_sub(1);
+            lines.append(wl);
+            continue;
+        }
         match &st.how {
             How::Scan(a) => {
                 let what = if i > 0 && uses_columns(a) {
@@ -1950,7 +1999,7 @@ fn plan_lines(
                         filter(&st.tests)
                     ),
                     est: est(st.rows, st.cost),
-                    pc: marks.get(i).copied(),
+                    pc: marks.get(i).copied().flatten(),
                 });
             }
             How::Hash {
@@ -1996,13 +2045,13 @@ fn plan_lines(
                         filter(&st.tests)
                     ),
                     est: est(st.rows, st.cost),
-                    pc: marks.get(i).copied(),
+                    pc: marks.get(i).copied().flatten(),
                 });
             }
         }
     }
     for (k, j) in jts.iter().enumerate() {
-        let i = pl.steps.len() + k;
+        let i = pl.steps.len() + k + extra;
         let called = &q.tables[j.table].1;
         let what = if i > 0 { "nested loop, " } else { "" };
         lines.push(PlanLine {
@@ -2014,7 +2063,7 @@ fn plan_lines(
                 filter(&j.tests)
             ),
             est: String::new(),
-            pc: marks.get(i).copied(),
+            pc: marks.get(pl.steps.len() + k).copied().flatten(),
         });
     }
     let mut then = |text: &str| {

@@ -878,59 +878,159 @@ fn owner(gb: &GraphBound, c: usize) -> Option<usize> {
         .position(|e| c >= e.base && c < e.base + e.schema.table.width())
 }
 
-/// The first part, before `begin`: the walk's direction, its cursors,
-/// the registers of its columns, its constants hoisted.
-pub fn prepare(g: &mut Gen, gb: &GraphBound) -> GraphPlan {
-    let n = gb.elems.len();
-    let key_col = |i: usize| gb.elems[i].schema.table.key[0];
-    // The columns read: by the conditions, the output columns, and each
-    // vertex's key, which every hop needs.
+/// The columns a walk reads: the conditions', the output columns', and
+/// each vertex's key, which every hop needs.
+fn walk_need(gb: &GraphBound) -> Vec<usize> {
     let mut need = Vec::new();
     for e in gb.filter.iter().chain(&gb.cols) {
         e.columns(&mut need);
     }
+    need
+}
+
+/// The conditions of the pattern that read element `i` alone.
+fn only(gb: &GraphBound, i: usize) -> Vec<TExpr> {
+    let e = &gb.elems[i];
+    gb.filter
+        .iter()
+        .filter(|x| {
+            let mut c = Vec::new();
+            x.columns(&mut c);
+            c.iter()
+                .all(|&c| c >= e.base && c < e.base + e.schema.table.width())
+        })
+        .cloned()
+        .collect()
+}
+
+/// The planner's way to element `i` as a walk's first vertex, by its own
+/// conditions alone: a seek by its key beats a scan.
+fn first_step(gb: &GraphBound, i: usize, opts: &plan::Options) -> plan::Step {
+    let e = &gb.elems[i];
+    let rels = [Rel {
+        s: &e.schema,
+        called: e.var.clone().unwrap_or_else(|| e.schema.table.name.clone()),
+        base: e.base,
+        walk: None,
+    }];
+    let mut need = walk_need(gb);
+    need.push(e.base + e.schema.table.key[0]);
+    let p = plan::plan(&rels, only(gb, i), &need, opts);
+    p.steps.into_iter().next().expect("one step")
+}
+
+/// A table's rows, as the planner counts them.
+fn rows_of(s: &Schema) -> f64 {
+    match &s.stats {
+        Some(st) => (st.rows as f64).max(1.0),
+        None => plan::DEFAULT_ROWS,
+    }
+}
+
+/// Chapter 18: the walk as the planner sees it. Each hop multiplies the
+/// walks by the edge table's rows over the vertex table's (the average
+/// degree, from ANALYZE's row counts, or the planner's defaults) and
+/// costs a seek into the adjacency keyspace plus a row per edge copied.
+/// A quantified edge adds up its levels. Only `* /` and `+`, as in
+/// plan.rs.
+pub fn estimate(gb: &GraphBound, opts: &plan::Options) -> plan::WalkEst {
+    let n = gb.elems.len();
+    let (mut per_start, mut cost) = (1.0, 0.0);
+    for k in (1..n).step_by(2) {
+        let el = &gb.elems[k];
+        let ed = el.edge.expect("an edge");
+        let edges = rows_of(&el.schema);
+        let from = rows_of(&gb.elems[k - 1].schema);
+        let degree = edges / from;
+        let hop = plan::seek_cost(edges) + degree * plan::ROW;
+        match ed.quant {
+            None => {
+                cost += per_start * hop;
+                per_start *= degree;
+            }
+            Some((lo, hi)) => {
+                let (mut level, mut total) = (per_start, 0.0);
+                if lo == 0 {
+                    total += per_start;
+                }
+                for d in 1..=hi {
+                    cost += level * hop;
+                    level *= degree;
+                    if d >= lo {
+                        total += level;
+                    }
+                }
+                per_start = total;
+            }
+        }
+    }
+    let (s0, s1) = (first_step(gb, 0, opts), first_step(gb, n - 1, opts));
+    let first = if n > 1 && s1.cost < s0.cost { s1 } else { s0 };
+    // The ends: output columns that are the first or the last vertex's
+    // whole key.
+    let mut ends = Vec::new();
+    for (j, e) in gb.cols.iter().enumerate() {
+        let TExpr::Column(c, _) = e else { continue };
+        for i in [0, n - 1] {
+            let el = &gb.elems[i];
+            if el.schema.table.key.len() == 1
+                && *c == el.base + el.schema.table.key[0]
+                && !ends.iter().any(|x: &(usize, f64)| x.0 == j)
+            {
+                ends.push((j, rows_of(&el.schema)));
+            }
+        }
+    }
+    plan::WalkEst {
+        per_start,
+        cost,
+        own_rows: first.rows * per_start,
+        own_cost: first.cost + first.rows * cost,
+        ends,
+    }
+}
+
+/// The first part, before `begin`: the walk's direction, its cursors,
+/// the registers of its columns, its constants hoisted. `drive` is the
+/// planner's choice (chapter 18): start at the vertex whose key is this
+/// value, at the end of the pattern whose key is this output column.
+pub fn prepare(
+    g: &mut Gen,
+    gb: &GraphBound,
+    drive: Option<(usize, &TExpr)>,
+) -> GraphPlan {
+    let n = gb.elems.len();
+    let key_col = |i: usize| gb.elems[i].schema.table.key[0];
+    let need = walk_need(gb);
     // Start from the end whose first vertex costs less to find: a seek
-    // by its key beats a scan. Ties start where the pattern does.
-    let only = |i: usize| -> Vec<TExpr> {
-        let e = &gb.elems[i];
-        gb.filter
-            .iter()
-            .filter(|x| {
-                let mut c = Vec::new();
-                x.columns(&mut c);
-                c.iter().all(|&c| {
-                    c >= e.base && c < e.base + e.schema.table.width()
-                })
-            })
-            .cloned()
-            .collect()
+    // by its key beats a scan. Ties start where the pattern does. A
+    // walk the planner drives starts at the end it names.
+    let (reverse, access, first_tests) = match drive {
+        Some((col, v)) => {
+            let TExpr::Column(c, _) = &gb.cols[col] else {
+                unreachable!("the planner drives a walk by a key column");
+            };
+            let o = owner(gb, *c).expect("an element's column");
+            let last = gb.elems[n - 1].same.unwrap_or(n - 1);
+            let reverse = o != 0 && o == last;
+            let w = if reverse { n - 1 } else { 0 };
+            (reverse, Access::Seek(vec![v.clone()]), only(gb, w))
+        }
+        None => {
+            let (s0, s1) =
+                (first_step(gb, 0, &g.opts), first_step(gb, n - 1, &g.opts));
+            let reverse = n > 1 && s1.cost < s0.cost;
+            let first = if reverse { s1 } else { s0 };
+            match first.how {
+                How::Scan(a) => (reverse, a, first.tests),
+                How::Hash { .. } => unreachable!("one table has no join"),
+            }
+        }
     };
-    let step = |i: usize| {
-        let e = &gb.elems[i];
-        let rels = [Rel {
-            s: &e.schema,
-            called: e
-                .var
-                .clone()
-                .unwrap_or_else(|| e.schema.table.name.clone()),
-            base: e.base,
-        }];
-        let mut need = need.clone();
-        need.push(e.base + key_col(i));
-        let p = plan::plan(&rels, only(i), &need, &g.opts);
-        p.steps.into_iter().next().expect("one step")
-    };
-    let (s0, s1) = (step(0), step(n - 1));
-    let reverse = n > 1 && s1.cost < s0.cost;
     let walk: Vec<usize> = if reverse {
         (0..n).rev().collect()
     } else {
         (0..n).collect()
-    };
-    let first = if reverse { s1 } else { s0 };
-    let (access, first_tests) = match first.how {
-        How::Scan(a) => (a, first.tests),
-        How::Hash { .. } => unreachable!("one table has no join"),
     };
     // Where in the walk each element's columns become known: at its
     // first meeting.
@@ -954,7 +1054,7 @@ pub fn prepare(g: &mut Gen, gb: &GraphBound) -> GraphPlan {
     }
     // The first vertex's own conditions are the planner's (`first_tests`
     // and its access); drop them from step 0.
-    let firsts = only(walk[0]);
+    let firsts = only(gb, walk[0]);
     at[0].retain(|e| !firsts.contains(e));
     let mut used: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut all = need.clone();
@@ -1098,10 +1198,12 @@ fn scan(tc: u32, base: usize) -> Scan {
     }
 }
 
-/// The third part, after the stored tables' loops: the walk's loops,
-/// each pushed on `scans` (the query closes them, innermost first), and
-/// in the innermost one the output columns and the query's conditions
-/// on them. Returns the plan's lines, numbered from `n`.
+/// The third part, at the walk's place among the query's loops (chapter
+/// 18: where the planner put it; chapter 17: after the stored tables'):
+/// the walk's loops, each pushed on `scans` (the query closes them,
+/// innermost first), and in the innermost one the output columns and
+/// the query's conditions on them. Returns the plan's lines, numbered
+/// from `n`, the first after `lead` (`nested loop, `).
 #[allow(clippy::too_many_arguments)]
 pub fn emit(
     g: &mut Gen,
@@ -1110,6 +1212,7 @@ pub fn emit(
     out_base: usize,
     names: &[String],
     n: usize,
+    lead: &str,
     scans: &mut Vec<Scan>,
     marks: &mut Vec<u32>,
 ) -> Vec<PlanLine> {
@@ -1147,7 +1250,7 @@ pub fn emit(
     let all: Vec<&TExpr> = gp.first_tests.iter().chain(&gp.at[0]).collect();
     lines.push(PlanLine {
         text: format!(
-            "{n} graph {}: {}{}",
+            "{n} {lead}graph {}: {}{}",
             gb.graph,
             query::describe(s0, &who, e0.base, &gp.access, names, &local),
             filter(&all)

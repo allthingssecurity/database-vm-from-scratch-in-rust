@@ -1,0 +1,6 @@
+-- Orin signs up, but the profile request names Nova's id by mistake.
+sql INSERT INTO users VALUES (100002, 'Orin', 'Lisbon', '2026-12-07 00:00:00')
+sql INSERT INTO follows VALUES (100002, 4242, '2026-12-07 09:05:00')
+sql INSERT INTO profiles VALUES (100001, '{"handle": "orin", "bio": "Baker who likes go"}')
+put sessions 'Or3kT8vN2qWx5ZmP7cJh4s' 100002 ts:1797120000000000
+put user_sessions 100002 'Or3kT8vN2qWx5ZmP7cJh4s'

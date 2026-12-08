@@ -1,0 +1,43 @@
+# Chapter 18: requests of several front ends as one transaction (spec
+# 13.4.7). `txn` links the programs of its requests, each `sql` and a
+# statement or a key-value request, into one program: one begin, one
+# halt, all of the writes or none. `explain txn` prints that program.
+create sessions key=text value=int,timestamp
+create user_sessions key=int,text
+sql CREATE TABLE users (id int PRIMARY KEY, name text, city text)
+sql CREATE TABLE follows (src int, dst int, PRIMARY KEY (src, dst))
+sql CREATE COLLECTION profiles
+sql CREATE GRAPH social EDGE follows FROM users TO users
+sql INSERT INTO users VALUES (1, 'Ana', 'Pune'), (2, 'Ben', 'Cork')
+# A row, an edge (and its entry in follows_dst), a document, a session
+# both ways: five requests, two front ends, one program.
+explain txn sql INSERT INTO users VALUES (3, 'Chi', 'Pune') ; sql INSERT INTO follows VALUES (3, 1) ; sql INSERT INTO profiles VALUES (3, '{"bio": "Chi plays go"}') ; put sessions 'Qc' 3 ts:10 ; put user_sessions 3 'Qc'
+txn sql INSERT INTO users VALUES (3, 'Chi', 'Pune') ; sql INSERT INTO follows VALUES (3, 1) ; sql INSERT INTO profiles VALUES (3, '{"bio": "Chi plays go"}') ; put sessions 'Qc' 3 ts:10 ; put user_sessions 3 'Qc'
+sql SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 3)-[e]->(b) COLUMNS (a.name, b.name AS follows))
+sql SELECT JSON_VALUE(doc, '$.bio') FROM profiles
+scan user_sessions prefix 3
+# The third request fails (profile 3 exists): the user and the edge the
+# first two wrote go with it, and the puts never run.
+txn sql INSERT INTO users VALUES (4, 'Dev', 'Osaka') ; sql INSERT INTO follows VALUES (4, 1) ; sql INSERT INTO profiles VALUES (3, '{}') ; put sessions 'Qd' 4 ts:20 ; put user_sessions 4 'Qd'
+sql SELECT count(*) FROM users
+sql SELECT count(*) FROM follows
+scan sessions
+# The last request fails (user 1 exists): the writes before it, of
+# both front ends, go too.
+txn sql INSERT INTO users VALUES (4, 'Dev', 'Osaka') ; sql INSERT INTO follows VALUES (4, 1) ; put sessions 'Qd' 4 ts:20 ; sql INSERT INTO users VALUES (1, 'Ana', 'Pune')
+sql SELECT count(*) FROM users
+scan sessions
+# An argument of the wrong type is refused when it is bound: nothing
+# runs.
+txn sql INSERT INTO users VALUES (4, 'Dev', 'Osaka') ; put sessions 'Qd' 'four' ts:20
+# Reads and writes in one transaction: each part's rows, in order, if
+# they have the same columns.
+txn sql SELECT name FROM users WHERE id = 1 ; sql UPDATE users SET name = 'Ann' WHERE id = 1 ; sql SELECT name FROM users WHERE id = 1
+txn sql SELECT name FROM users WHERE id = 1 ; sql SELECT id, name FROM users WHERE id = 1
+txn get sessions 'Qc' ; del sessions 'Qc' ; get sessions 'Qc'
+# What cannot be a part: DDL (a host operation, not a program), and a
+# request its front end rejects.
+txn sql INSERT INTO users VALUES (5, 'Eve', 'Tartu') ; sql CREATE TABLE t (id int PRIMARY KEY)
+txn sql INSERT INTO users VALUES (5, 'Eve', 'Tartu') ; sql INSERT INTO nowhere VALUES (1)
+txn put nowhere 1
+sql SELECT count(*) FROM users

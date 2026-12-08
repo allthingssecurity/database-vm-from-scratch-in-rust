@@ -33,6 +33,12 @@
 //! operations too. A graph's definition is a row of the table
 //! `platodb_graph`, made with the first graph; the indexes its edge
 //! tables need are made and filled in the same transaction.
+//!
+//! Chapter 18: `prepare_transaction` takes several requests, from any
+//! front ends (SQL statements, key-value requests, assembly, stored
+//! programs), and links their programs into one (`platodb_vm::link`):
+//! one verified program, one transaction, so a row, an edge, a document
+//! and a session are written together or not at all.
 #![forbid(unsafe_code)]
 
 pub mod kv;
@@ -878,6 +884,65 @@ impl Database {
             state: State::Ready,
             token: Rc::new(()),
             sql,
+            schema: self.schema.get(),
+            message: None,
+        })
+    }
+
+    /// Chapter 18: several requests as one statement, in one transaction
+    /// (spec 13.4.7). Each compiles as `prepare` would compile it, then
+    /// the programs are linked into one, which is verified as a whole.
+    /// Its arguments are the parts' arguments, in order. A part that is
+    /// a host operation (CREATE, DROP, ANALYZE) cannot be one: 0A000.
+    pub fn prepare_transaction(
+        &self,
+        parts: Vec<Source>,
+    ) -> Result<Statement<'_>> {
+        self.idle()?;
+        let mut progs = Vec::new();
+        for (n, src) in parts.iter().enumerate() {
+            let p = match src {
+                Source::Sql(text) => match self.compile_sql(text)? {
+                    Compiled::Program(p) => self.maybe_expand(p),
+                    _ => {
+                        return Err(Error::Sql(SqlError {
+                            code: "0A000",
+                            msg: format!(
+                                "request {} is not a program (CREATE, DROP, \
+                                 ANALYZE, EXPLAIN): it cannot be part of a \
+                                 transaction in platodb",
+                                n + 1
+                            ),
+                            pos: None,
+                        }));
+                    }
+                },
+                src => self.compile(src)?,
+            };
+            progs.push(p);
+        }
+        let p = platodb_vm::link("transaction", &progs).map_err(|msg| {
+            Error::Sql(SqlError {
+                code: "0A000",
+                msg,
+                pos: None,
+            })
+        })?;
+        let body = Body::Program(verified(p)?);
+        let n = match &body {
+            Body::Program(p) => {
+                p.program().regs.iter().filter(|r| r.param).count()
+            }
+            _ => 0,
+        };
+        Ok(Statement {
+            db: self,
+            body,
+            args: vec![Value::Null; n],
+            row: Vec::new(),
+            state: State::Ready,
+            token: Rc::new(()),
+            sql: None,
             schema: self.schema.get(),
             message: None,
         })

@@ -167,8 +167,8 @@ columns: name text, n int
 4 rows, 0 changes
 > EXPLAIN QUERY PLAN SELECT u.name, g.n FROM users u, GRAPH_TABLE (social MATCH (a)->(b) COLUMNS (a.id AS a, b.id AS n)) g WHERE g.a = u.id AND u.city = 'Pune'
 1 scan users AS u, filter u.city = 'Pune' (est 5 rows, cost 3000)
-2 graph social: scan users AS a
-3 expand a -[follows]-> b by follows's key, filter g.a = u.id
+2 nested loop, graph social: seek users AS a by its key (a.id = u.id)
+3 expand a -[follows]-> b by follows's key
 > SELECT * FROM GRAPH_TABLE (social MATCH (a)-[]->*(b) COLUMNS (b.id))
 error 0A000: a quantifier with no upper bound is not supported in platodb
 LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)-[]->*(b) COLUMNS (b.id))

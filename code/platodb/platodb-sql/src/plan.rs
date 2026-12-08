@@ -19,6 +19,13 @@
 //!    for a set does not depend on how the set was joined. Beyond that,
 //!    a greedy search adds the cheapest next table each time.
 //!
+//! Chapter 18: a GRAPH_TABLE is one more relation in the join order,
+//! not a loop nest that always goes innermost. Its rows are walks; its
+//! estimate (`WalkEst`, made by graph.rs) is the walks from one start
+//! vertex and their cost; and a join condition that gives the key of
+//! the pattern's first or last vertex drives it, as an index nested
+//! loop is driven by its key (`Access::Walk`).
+//!
 //! Every number here is computed with `+ - * /` on f64 only, never `ln`
 //! or `pow`, whose results may differ in the last bit between platforms:
 //! the same statistics give the same plan on every build (spec 11.9).
@@ -83,10 +90,32 @@ pub struct Rel<'a> {
     pub s: &'a Schema,
     pub called: String,
     pub base: usize,
+    /// Chapter 18: a GRAPH_TABLE's estimate; None for a stored table.
+    pub walk: Option<WalkEst>,
+}
+
+/// What the planner knows of a GRAPH_TABLE (chapter 18; graph.rs makes
+/// it from the statistics of its vertex and edge tables).
+#[derive(Debug, Clone, Default)]
+pub struct WalkEst {
+    /// Walks from one start vertex, and what making them costs.
+    pub per_start: f64,
+    pub cost: f64,
+    /// The walks the pattern makes from the start vertices its own WHERE
+    /// finds, and what finding them and walking costs.
+    pub own_rows: f64,
+    pub own_cost: f64,
+    /// Output columns (numbered from 0) that hold the key of the
+    /// pattern's first or last vertex, with the rows of that vertex's
+    /// table: a value for one of them is a start.
+    pub ends: Vec<(usize, f64)>,
 }
 
 impl Rel<'_> {
     fn rows(&self) -> f64 {
+        if let Some(w) = &self.walk {
+            return w.own_rows.max(1.0);
+        }
         match &self.s.stats {
             Some(st) => (st.rows as f64).max(1.0),
             None => DEFAULT_ROWS,
@@ -105,6 +134,14 @@ impl Rel<'_> {
     /// Distinct values of a column: from ANALYZE; else all of them for a
     /// column that alone is the primary key or a unique index; else 200.
     fn distinct(&self, col: usize) -> f64 {
+        // A walk's end: as many values as its vertex table has rows.
+        if let Some(w) = &self.walk {
+            let c = col - self.base;
+            return match w.ends.iter().find(|e| e.0 == c) {
+                Some(e) => e.1.max(1.0),
+                None => DEFAULT_DISTINCT.min(self.rows()),
+            };
+        }
         if let Some(cs) = self.col_stats(col) {
             return (cs.distinct as f64).max(1.0);
         }
@@ -205,6 +242,39 @@ fn col_cmp(e: &TExpr) -> Option<(usize, Op, &TExpr)> {
         (TExpr::Column(c, _), other) => Some((*c, *op, other)),
         (other, TExpr::Column(c, _)) => Some((*c, flip, other)),
         _ => None,
+    }
+}
+
+/// `col_cmp`, with the column on the side `mine` accepts when both
+/// sides are columns (chapter 18: `u.id = g.b` drives a walk `g` as `g.b
+/// = u.id` does).
+fn col_cmp_of(
+    e: &TExpr,
+    mine: impl Fn(usize) -> bool,
+) -> Option<(usize, Op, &TExpr)> {
+    let r = col_cmp(e)?;
+    if mine(r.0) {
+        return Some(r);
+    }
+    match e {
+        TExpr::Binary(op, a, b, _) => match (&**a, &**b) {
+            (other @ TExpr::Column(..), TExpr::Column(c, _)) if mine(*c) => {
+                Some((*c, flip(*op), other))
+            }
+            _ => Some(r),
+        },
+        _ => Some(r),
+    }
+}
+
+/// The operator with its sides swapped.
+fn flip(op: Op) -> Op {
+    match op {
+        Op::Lt => Op::Gt,
+        Op::Le => Op::Ge,
+        Op::Gt => Op::Lt,
+        Op::Ge => Op::Le,
+        o => o,
     }
 }
 
@@ -472,7 +542,12 @@ fn paths(
         if c.tables & bit(r) == 0 || c.tables & !(outer | bit(r)) != 0 {
             continue;
         }
-        let Some((col, op, other)) = col_cmp(&c.e) else {
+        // Chapter 18: a walk's column may stand on either side; tables
+        // keep chapter 15's rule (the column on the left), and the plans
+        // printed in chapters 15 to 17 with it.
+        let walk = rel.walk.is_some();
+        let Some((col, op, other)) = col_cmp_of(&c.e, |c| !walk || rel.owns(c))
+        else {
             continue;
         };
         if !rel.owns(col) || tables_of(other, rels) & bit(r) != 0 {
@@ -486,6 +561,28 @@ fn paths(
         } else {
             ranges.push((col - rel.base, i, op, other.clone()));
         }
+    }
+    // Chapter 18: a walk, driven by a value for one of its ends, or
+    // from its own start vertices.
+    if let Some(w) = &rel.walk {
+        let mut out = Vec::new();
+        let drive = eqs
+            .iter()
+            .find_map(|e| w.ends.iter().find(|x| x.0 == e.0).map(|x| (e, x.1)));
+        if let Some(((c, i, v), vertices)) = drive {
+            out.push(Path {
+                access: Access::Walk(Some((*c, Box::new(v.clone())))),
+                used: vec![*i],
+                cost: seek_cost(vertices) + w.cost,
+            });
+        }
+        out.push(Path {
+            access: Access::Walk(None),
+            used: Vec::new(),
+            cost: w.own_cost,
+        });
+        out.sort_by(|a, b| a.cost.total_cmp(&b.cost));
+        return out;
     }
     let local_need: Vec<usize> = need
         .iter()
@@ -615,7 +712,8 @@ fn paths(
 fn uses_outer(a: &Access, rels: &[Rel]) -> bool {
     let reads = |e: &TExpr| tables_of(e, rels) != 0;
     match a {
-        Access::Full => false,
+        Access::Full | Access::Walk(None) => false,
+        Access::Walk(Some((_, e))) => reads(e),
         Access::Seek(p) | Access::Prefix(_, p) => p.iter().any(reads),
         Access::Range(_, p, b) => {
             p.iter().any(reads)
@@ -780,7 +878,7 @@ fn extend(
         let outer = uses_outer(&path.access, rels);
         let off = joining
             && match (&path.access, outer) {
-                (Access::Full, _) => !opts.nested,
+                (Access::Full | Access::Walk(None), _) => !opts.nested,
                 (_, true) => !opts.index,
                 _ => false,
             };
@@ -792,8 +890,9 @@ fn extend(
     }
     let (mut cost, mut how, mut used) = best.expect("a full scan at least");
     let mut rerun = 0.0;
-    // A hash join, on the conditions `build side = probe side`.
-    if joining {
+    // A hash join, on the conditions `build side = probe side`; never
+    // with a walk as the hash table's side (chapter 18).
+    if joining && rels[r].walk.is_none() {
         let keys: Vec<(usize, TExpr, TExpr)> = here
             .iter()
             .filter_map(|&i| {
@@ -906,6 +1005,7 @@ pub fn single(s: &Schema, filter: Vec<TExpr>, need: &[usize]) -> Step {
         s,
         called: s.table.name.clone(),
         base: 0,
+        walk: None,
     }];
     let p = plan(&rels, filter, need, &Options::default());
     p.steps.into_iter().next().expect("one step")

@@ -1,0 +1,399 @@
+# Chapter 17 timings (the two LINUX-TIMING markers), verifier's run on lab VM dbv12: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up with setup-vm.sh as in chapter 2; databases on the SSD (/mnt/ssd, ext4). Tag ch17 (08087ec), release build. Each timed command is one process (the follows example, platodb sql, sqlite3 or psql: start, open or connect, compile, run, close), timed by hyperfine 1.18.0 with -N (no shell), output to /dev/null; median, min and max computed from hyperfine's JSON. 17.3, the load: 10 runs each after 1 warm-up, a fresh file every run; the follows example (100,000 users and 550,068 follows as INSERTs of 1,000 rows, each its own transaction, sync mode full = fdatasync per commit) built from the ch17 tree (this chapter's Gen::konst) and from the same tree with chapter 16's platodb-sql/src/codegen.rs (git show ch16:code/platodb/platodb-sql/src/codegen.rs, copied over; diff -r says that file is the only difference; both builds write the same follows.db, cmp identical), against sqlite3 .read of follows-sqlite.sql (CREATE TABLEs, then all INSERTs in one transaction, journal_mode delete, synchronous 2 = full, the CLI's defaults). 17.8, the walks: on the database run.sh builds (the follows example, then CREATE GRAPH social), SQLite's file as run.sh builds it (follows-sqlite.sql, then CREATE INDEX follows_dst), PostgreSQL 19.0's tables as pg.sql loads them (# VM dbv12, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 08:34 UTC
+$ bash t17.sh   (the script, then its log)
+#!/bin/bash
+# Verifier's timings for chapter 17's two LINUX-TIMING markers on dbv12
+# (n2-standard-2, databases on the Local SSD at /mnt/ssd, ext4). Release
+# builds of the ch17 tag. Each command is one process (the follows
+# example, `platodb sql`, `sqlite3` or `psql`: start, open or connect,
+# compile, run, close), timed by hyperfine -N (no shell), output to
+# /dev/null. Median, min and max from hyperfine's JSON.
+# 17.3, the load: the follows example (100,000 users and 550,068
+# follows, INSERTs of 1,000 rows, each its own transaction, platodb's
+# default sync mode, full: fdatasync per commit), built from the ch17
+# tree as it is (new Gen::konst) and from the same tree with chapter
+# 16's codegen.rs (old Gen::konst, the only difference); against
+# sqlite3 reading follows-sqlite.sql (one transaction, journal_mode
+# delete, synchronous full, the CLI's defaults). 1 warm-up run, then 10
+# runs each, a fresh file every run.
+# 17.8, the walks: friends of friends (two hops from 4242), walks of one
+# to three hops and of one to six, on the database run.sh builds (after
+# CREATE GRAPH social), in platodb (GRAPH_TABLE patterns), SQLite
+# (run.sh's join and recursive CTEs, with follows_dst) and PostgreSQL 19
+# (pg.sql's tables, join and recursive CTEs); 5 warm-up runs, then 1,000
+# runs each for two hops and one to three hops, 10 for one to six; warm
+# page cache and warm shared buffers. SELECT 1, 1,000 runs per program,
+# for the cost of a process; pgbench for PostgreSQL inside one
+# connection.
+set -e
+C=$HOME/code/platodb
+P=$C/target/release/platodb
+APP=$C/target/release/examples/follows
+OLD=$HOME/konst16/platodb
+APP16=$OLD/target/release/examples/follows
+T=/mnt/ssd/t17
+DB=ch17t
+PSQL="psql -X -q -At -d $DB"
+echo "== machine"
+nproc; lscpu | grep 'Model name'; free -m | head -2
+mkdir -p "$T"; findmnt -no SOURCE,TARGET,FSTYPE --target "$T"
+hyperfine --version; sqlite3 --version | cut -d' ' -f1-2; psql --version
+echo "== the old-konst build: the ch17 tree with chapter 16's codegen.rs"
+rm -rf "$HOME/konst16"; mkdir -p "$HOME/konst16"
+(cd "$HOME/code" && tar -cf - --exclude target platodb) | tar -xf - -C "$HOME/konst16"
+cp "$HOME/codegen-ch16.rs" "$OLD/platodb-sql/src/codegen.rs"
+echo "\$ diff -u (ch17 tree) (the same with chapter 16's codegen.rs) | diffstat-like count"
+diff -u "$C/platodb-sql/src/codegen.rs" "$OLD/platodb-sql/src/codegen.rs" | grep -c '^[-+][^-+]' || true
+diff -u "$C/platodb-sql/src/codegen.rs" "$OLD/platodb-sql/src/codegen.rs" | sed -n '/pub fn konst/,/^@@/p' | head -40 || true
+diff -r -q -x target "$C" "$OLD" || true
+(cd "$OLD" && cargo build -q --locked --release -p platodb --example follows 2>&1 | grep -v '^warning\|^ *|\|^ *=\|^$\|-->' || true)
+(cd "$C" && cargo build -q --locked --release -p platodb-cli -p platodb --example follows)
+ls -l "$APP" "$APP16"
+rm -rf "$T"; mkdir -p "$T"; cd "$T"
+echo "== the databases"
+mkdir -p d n o L
+(cd d && $APP follows.db 100000 follows-sqlite.sql users-pg.tsv follows-pg.tsv)
+$P sql d/follows.db "CREATE GRAPH social EDGE follows FROM users TO users"
+$P check d/follows.db | tail -2
+echo "-- new and old konst write the same file?"
+(cd n && $APP follows.db 100000)
+(cd o && $APP16 follows.db 100000)
+cksum n/follows.db* o/follows.db* d/follows.db-wal 2>/dev/null || true
+cmp n/follows.db o/follows.db && echo "follows.db: new and old konst identical"
+sqlite3 s.sqlite < d/follows-sqlite.sql
+sqlite3 s.sqlite "CREATE INDEX follows_dst ON follows (dst)"
+sqlite3 s.sqlite "PRAGMA journal_mode" "PRAGMA synchronous" "PRAGMA page_count" \
+  "SELECT count(*) FROM users" "SELECT count(*) FROM follows"
+sudo -u postgres psql -X -q -c "DO \$\$BEGIN CREATE ROLE \"$USER\" SUPERUSER LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END\$\$"
+sudo -u postgres dropdb --if-exists $DB
+sudo -u postgres createdb -O "$USER" $DB
+$PSQL -c "SELECT version()"
+$PSQL -c "SELECT name, setting FROM pg_settings WHERE name IN ('shared_buffers', 'synchronous_commit', 'fsync', 'wal_sync_method', 'jit', 'max_parallel_workers_per_gather') ORDER BY 1"
+$PSQL -c "CREATE TABLE users (id int PRIMARY KEY, name text, city text, joined timestamp)"
+$PSQL -c "CREATE TABLE follows (src int, dst int, since timestamp, PRIMARY KEY (src, dst))"
+(cd d && $PSQL -c "\\copy users FROM 'users-pg.tsv'" && $PSQL -c "\\copy follows FROM 'follows-pg.tsv'")
+$PSQL -c "CREATE INDEX follows_dst ON follows (dst)"
+$PSQL -c "VACUUM ANALYZE users"
+$PSQL -c "VACUUM ANALYZE follows"
+$PSQL -c "SELECT count(*) FROM follows"
+ls -l d s.sqlite
+FOF="SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)->(b)->(c) COLUMNS (c.id))"
+W3="SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[IS follows]->{1,3}(b) COLUMNS (b.id))"
+W6="SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[IS follows]->{1,6}(b) COLUMNS (b.id))"
+J2="SELECT count(*) FROM follows f1, follows f2 WHERE f1.src = 4242 AND f2.src = f1.dst"
+R3="WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 3) SELECT count(*) FROM w WHERE d >= 1"
+R6="WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 6) SELECT count(*) FROM w WHERE d >= 1"
+echo "== the answers and counts before timing"
+for q in "$FOF" "$W3" "$W6"; do
+  echo "\$ PLATODB_PAGES=1 platodb sql d/follows.db \"$q\""
+  PLATODB_PAGES=1 $P sql d/follows.db "$q" 2>&1
+done
+for q in "$J2" "$R3" "$R6"; do
+  echo "\$ sqlite3 s.sqlite (answer, VM steps) \"$q\""
+  sqlite3 s.sqlite "$q"
+  printf '.stats vmstep\n%s;\n' "$q" | sqlite3 s.sqlite | tail -1
+  echo "\$ psql: $q"
+  $PSQL -c "$q"
+done
+summ() {
+  python3 - "$1" <<'PY'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}, mean {statistics.mean(t):.3f},"
+          f" total {sum(t) / 1000:.3f} s")
+PY
+}
+hf() {
+  name=$1; warm=$2; runs=$3; shift 3
+  hyperfine -N --warmup "$warm" --runs "$runs" --style basic \
+    --export-json "$name.json" "$@" 2>&1
+  summ "$name.json"
+}
+echo "== the files before timing"
+cksum d/follows.db* s.sqlite
+echo "== timing 1 (17.3): the load, 10 runs each after 1 warm-up, a new file every run"
+hf load 1 10 \
+  --prepare "rm -rf $T/L/p.db $T/L/p.db-wal $T/L/s.sqlite $T/L/s.sqlite-journal" \
+  -n "load, platodb, this chapter's Gen::konst (follows example, INSERTs of 1,000)" "$APP $T/L/p.db 100000" \
+  -n "load, platodb, chapter 16's Gen::konst (the same example)" "$APP16 $T/L/p.db 100000" \
+  -n "load, SQLite 3.54.1 (follows-sqlite.sql, one transaction)" "sqlite3 $T/L/s.sqlite '.read $T/d/follows-sqlite.sql'"
+$P check $T/L/p.db | tail -1
+sqlite3 $T/L/s.sqlite "SELECT count(*) FROM follows"
+echo "== timing 0: process start and open (SELECT 1), 1,000 runs"
+hf start 5 1000 -n "platodb SELECT 1" "$P sql d/follows.db 'SELECT 1'" \
+  -n "sqlite3 SELECT 1" "sqlite3 s.sqlite 'SELECT 1'" \
+  -n "psql SELECT 1" "$PSQL -c 'SELECT 1'"
+echo "== timing 2 (17.8): friends of friends and walks of one to three hops, 1,000 runs each"
+hf walk3 5 1000 \
+  -n "two hops, platodb pattern" "$P sql d/follows.db \"$FOF\"" \
+  -n "two hops, SQLite 3.54.1 join" "sqlite3 s.sqlite \"$J2\"" \
+  -n "two hops, PostgreSQL 19 join" "$PSQL -c \"$J2\"" \
+  -n "1 to 3 hops, platodb pattern" "$P sql d/follows.db \"$W3\"" \
+  -n "1 to 3 hops, SQLite 3.54.1 recursive CTE" "sqlite3 s.sqlite \"$R3\"" \
+  -n "1 to 3 hops, PostgreSQL 19 recursive CTE" "$PSQL -c \"$R3\""
+echo "== timing 3 (17.8): walks of one to six hops, 10 runs each"
+hf walk6 5 10 \
+  -n "1 to 6 hops, platodb pattern" "$P sql d/follows.db \"$W6\"" \
+  -n "1 to 6 hops, SQLite 3.54.1 recursive CTE" "sqlite3 s.sqlite \"$R6\"" \
+  -n "1 to 6 hops, PostgreSQL 19 recursive CTE" "$PSQL -c \"$R6\""
+echo "== PostgreSQL inside one connection (pgbench, no reconnect): average latency"
+for q in "$J2" "$R3" "$R6"; do
+  echo "$q;" > q.sql
+  echo "\$ pgbench -n -c 1 -t 1000 -f q.sql $DB   ($q)"
+  pgbench -n -c 1 -t 1000 -f q.sql $DB 2>&1 | grep -E "latency average|^tps"
+done
+echo "== the files after timing (unchanged by the SELECTs?)"
+cksum d/follows.db* s.sqlite
+sudo -u postgres dropdb $DB
+echo "== done"
+#### log
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         708        3180          78        4429        7226
+/dev/nvme0n1 /mnt/ssd ext4
+hyperfine 1.18.0
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+== the old-konst build: the ch17 tree with chapter 16's codegen.rs
+$ diff -u (ch17 tree) (the same with chapter 16's codegen.rs) | diffstat-like count
+71
+     pub fn konst(&mut self, v: Value) -> u32 {
+-        // Constants put in the pool some other way join the map first.
+-        while self.pooled < self.p.consts.len() {
+-            let c = &self.p.consts[self.pooled];
+-            let e = row::encode(std::slice::from_ref(c));
+-            self.pool.entry(e).or_insert(self.pooled as u32);
+-            self.pooled += 1;
+-        }
+         let enc = row::encode(std::slice::from_ref(&v));
+-        if let Some(&i) = self.pool.get(&enc) {
+-            return i;
++        let found = self
++            .p
++            .consts
++            .iter()
++            .position(|c| row::encode(std::slice::from_ref(c)) == enc);
++        match found {
++            Some(i) => i as u32,
++            None => {
++                self.p.consts.push(v);
++                self.p.consts.len() as u32 - 1
++            }
+         }
+-        self.p.consts.push(v);
+-        let i = self.p.consts.len() as u32 - 1;
+-        self.pool.insert(enc, i);
+-        self.pooled += 1;
+-        i
+     }
+ 
+     pub fn op(&mut self, op: Op, a: [u32; 3]) -> usize {
+@@ -310,38 +296,3 @@
+Files /home/user/code/platodb/platodb-sql/src/codegen.rs and /home/user/konst16/platodb/platodb-sql/src/codegen.rs differ
+-rwxrwxr-x 2 user user 2568416 Dec  7 08:18 /home/user/code/platodb/target/release/examples/follows
+-rwxrwxr-x 2 user user 2563512 Dec  7 08:20 /home/user/konst16/platodb/target/release/examples/follows
+== the databases
+100000 users, 700300 instructions
+550068 follows, 3302061 instructions
+created property graph social, index follows_dst on follows (550068 entries)
+d/follows.db: index follows_dst on follows: ok, 550068 entries for 550068 rows
+d/follows.db: ok, 1200141 keys, height 3; pages: 8193 tree, 0 overflow, 0 free
+-- new and old konst write the same file?
+100000 users, 700300 instructions
+550068 follows, 3302061 instructions
+100000 users, 700300 instructions
+550068 follows, 3302061 instructions
+918581443 14426112 n/follows.db
+984147134 32 n/follows.db-wal
+918581443 14426112 o/follows.db
+984147134 32 o/follows.db-wal
+380086420 32 d/follows.db-wal
+follows.db: new and old konst identical
+delete
+2
+7191
+100000
+550068
+NOTICE:  database "ch17t" does not exist, skipping
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+fsync|on
+jit|off
+max_parallel_workers_per_gather|2
+shared_buffers|16384
+synchronous_commit|on
+wal_sync_method|fdatasync
+550068
+-rw-r--r-- 1 user user 29454336 Dec  7 08:21 s.sqlite
+
+d:
+total 95288
+-rw-rw-r-- 1 user user 17074811 Dec  7 08:20 follows-pg.tsv
+-rw-rw-r-- 1 user user 43204228 Dec  7 08:20 follows-sqlite.sql
+-rw-rw-r-- 1 user user 33562624 Dec  7 08:20 follows.db
+-rw-rw-r-- 1 user user       32 Dec  7 08:20 follows.db-wal
+-rw-rw-r-- 1 user user  3726911 Dec  7 08:20 users-pg.tsv
+== the answers and counts before timing
+$ PLATODB_PAGES=1 platodb sql d/follows.db "SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)->(b)->(c) COLUMNS (c.id))"
+columns: count int
+(19)
+1 row, 0 changes, 118 instructions, 199 page fetches, 24 pairs sorted, 24 edges expanded
+$ PLATODB_PAGES=1 platodb sql d/follows.db "SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[IS follows]->{1,3}(b) COLUMNS (b.id))"
+columns: count int
+(126)
+1 row, 0 changes, 1200 instructions, 566 page fetches, 252 pairs sorted, 126 edges expanded
+$ PLATODB_PAGES=1 platodb sql d/follows.db "SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[IS follows]->{1,6}(b) COLUMNS (b.id))"
+columns: count int
+(19645)
+1 row, 0 changes, 183953 instructions, 77098 page fetches, 39290 pairs sorted, 19645 edges expanded
+$ sqlite3 s.sqlite (answer, VM steps) "SELECT count(*) FROM follows f1, follows f2 WHERE f1.src = 4242 AND f2.src = f1.dst"
+19
+VM-steps: 94
+$ psql: SELECT count(*) FROM follows f1, follows f2 WHERE f1.src = 4242 AND f2.src = f1.dst
+19
+$ sqlite3 s.sqlite (answer, VM steps) "WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 3) SELECT count(*) FROM w WHERE d >= 1"
+126
+VM-steps: 3161
+$ psql: WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 3) SELECT count(*) FROM w WHERE d >= 1
+126
+$ sqlite3 s.sqlite (answer, VM steps) "WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 6) SELECT count(*) FROM w WHERE d >= 1"
+19645
+VM-steps: 485781
+$ psql: WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 6) SELECT count(*) FROM w WHERE d >= 1
+19645
+== the files before timing
+3140461842 33562624 d/follows.db
+380086420 32 d/follows.db-wal
+2781005451 29454336 s.sqlite
+== timing 1 (17.3): the load, 10 runs each after 1 warm-up, a new file every run
+Benchmark 1: load, platodb, this chapter's Gen::konst (follows example, INSERTs of 1,000)
+  Time (mean ± σ):      4.372 s ±  0.085 s    [User: 4.154 s, System: 0.104 s]
+  Range (min … max):    4.320 s …  4.601 s    10 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs.
+ 
+Benchmark 2: load, platodb, chapter 16's Gen::konst (the same example)
+  Time (mean ± σ):     50.356 s ±  0.233 s    [User: 50.030 s, System: 0.138 s]
+  Range (min … max):   50.029 s … 50.798 s    10 runs
+ 
+Benchmark 3: load, SQLite 3.54.1 (follows-sqlite.sql, one transaction)
+  Time (mean ± σ):      1.866 s ±  0.021 s    [User: 1.811 s, System: 0.036 s]
+  Range (min … max):    1.834 s …  1.904 s    10 runs
+ 
+Summary
+  load, SQLite 3.54.1 (follows-sqlite.sql, one transaction) ran
+    2.34 ± 0.05 times faster than load, platodb, this chapter's Gen::konst (follows example, INSERTs of 1,000)
+   26.98 ± 0.33 times faster than load, platodb, chapter 16's Gen::konst (the same example)
+load, platodb, this chapter's Gen::konst (follows example, INSERTs of 1,000): n=10 median 4335.759 ms, min 4320.173, max 4601.314, mean 4371.816, total 43.718 s
+load, platodb, chapter 16's Gen::konst (the same example): n=10 median 50362.092 ms, min 50029.001, max 50798.110, mean 50356.091, total 503.561 s
+load, SQLite 3.54.1 (follows-sqlite.sql, one transaction): n=10 median 1870.409 ms, min 1834.449, max 1904.073, mean 1866.342, total 18.663 s
+platodb: /mnt/ssd/t17/L/p.db: No such file or directory (os error 2)
+550068
+== timing 0: process start and open (SELECT 1), 1,000 runs
+Benchmark 1: platodb SELECT 1
+  Time (mean ± σ):       1.9 ms ±   0.1 ms    [User: 0.6 ms, System: 1.2 ms]
+  Range (min … max):     1.7 ms …   2.7 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: sqlite3 SELECT 1
+  Time (mean ± σ):       1.3 ms ±   0.0 ms    [User: 0.6 ms, System: 0.7 ms]
+  Range (min … max):     1.3 ms …   1.8 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: psql SELECT 1
+  Time (mean ± σ):      35.6 ms ±   0.9 ms    [User: 25.1 ms, System: 7.2 ms]
+  Range (min … max):    33.0 ms …  42.1 ms    1000 runs
+ 
+Summary
+  sqlite3 SELECT 1 ran
+    1.41 ± 0.11 times faster than platodb SELECT 1
+   26.89 ± 1.12 times faster than psql SELECT 1
+platodb SELECT 1: n=1000 median 1.820 ms, min 1.709, max 2.674, mean 1.867, total 1.867 s
+sqlite3 SELECT 1: n=1000 median 1.314 ms, min 1.253, max 1.766, mean 1.322, total 1.322 s
+psql SELECT 1: n=1000 median 35.414 ms, min 33.025, max 42.130, mean 35.558, total 35.558 s
+== timing 2 (17.8): friends of friends and walks of one to three hops, 1,000 runs each
+Benchmark 1: two hops, platodb pattern
+  Time (mean ± σ):       2.4 ms ±   0.1 ms    [User: 1.0 ms, System: 1.4 ms]
+  Range (min … max):     2.2 ms …   3.5 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: two hops, SQLite 3.54.1 join
+  Time (mean ± σ):       1.4 ms ±   0.1 ms    [User: 0.6 ms, System: 0.7 ms]
+  Range (min … max):     1.3 ms …   1.8 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: two hops, PostgreSQL 19 join
+  Time (mean ± σ):      37.2 ms ±   0.7 ms    [User: 25.3 ms, System: 7.5 ms]
+  Range (min … max):    35.2 ms …  44.2 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 4: 1 to 3 hops, platodb pattern
+  Time (mean ± σ):       2.6 ms ±   0.1 ms    [User: 1.1 ms, System: 1.4 ms]
+  Range (min … max):     2.4 ms …   2.9 ms    1000 runs
+ 
+Benchmark 5: 1 to 3 hops, SQLite 3.54.1 recursive CTE
+  Time (mean ± σ):       1.6 ms ±   0.0 ms    [User: 0.7 ms, System: 0.8 ms]
+  Range (min … max):     1.5 ms …   1.9 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 6: 1 to 3 hops, PostgreSQL 19 recursive CTE
+  Time (mean ± σ):      36.5 ms ±   0.8 ms    [User: 25.0 ms, System: 7.3 ms]
+  Range (min … max):    34.9 ms …  42.7 ms    1000 runs
+ 
+Summary
+  two hops, SQLite 3.54.1 join ran
+    1.14 ± 0.05 times faster than 1 to 3 hops, SQLite 3.54.1 recursive CTE
+    1.79 ± 0.11 times faster than two hops, platodb pattern
+    1.90 ± 0.11 times faster than 1 to 3 hops, platodb pattern
+   26.92 ± 1.16 times faster than 1 to 3 hops, PostgreSQL 19 recursive CTE
+   27.39 ± 1.15 times faster than two hops, PostgreSQL 19 join
+two hops, platodb pattern: n=1000 median 2.407 ms, min 2.234, max 3.482, mean 2.430, total 2.430 s
+two hops, SQLite 3.54.1 join: n=1000 median 1.350 ms, min 1.288, max 1.785, mean 1.357, total 1.357 s
+two hops, PostgreSQL 19 join: n=1000 median 37.111 ms, min 35.174, max 44.188, mean 37.167, total 37.167 s
+1 to 3 hops, platodb pattern: n=1000 median 2.558 ms, min 2.388, max 2.944, mean 2.582, total 2.582 s
+1 to 3 hops, SQLite 3.54.1 recursive CTE: n=1000 median 1.545 ms, min 1.466, max 1.927, mean 1.550, total 1.550 s
+1 to 3 hops, PostgreSQL 19 recursive CTE: n=1000 median 36.449 ms, min 34.873, max 42.745, mean 36.534, total 36.534 s
+== timing 3 (17.8): walks of one to six hops, 10 runs each
+Benchmark 1: 1 to 6 hops, platodb pattern
+  Time (mean ± σ):      40.5 ms ±   0.7 ms    [User: 34.5 ms, System: 5.9 ms]
+  Range (min … max):    39.7 ms …  41.7 ms    10 runs
+ 
+Benchmark 2: 1 to 6 hops, SQLite 3.54.1 recursive CTE
+  Time (mean ± σ):      18.7 ms ±   0.2 ms    [User: 12.5 ms, System: 6.1 ms]
+  Range (min … max):    18.5 ms …  19.1 ms    10 runs
+ 
+Benchmark 3: 1 to 6 hops, PostgreSQL 19 recursive CTE
+  Time (mean ± σ):      54.4 ms ±   0.6 ms    [User: 24.7 ms, System: 8.6 ms]
+  Range (min … max):    53.7 ms …  55.3 ms    10 runs
+ 
+Summary
+  1 to 6 hops, SQLite 3.54.1 recursive CTE ran
+    2.17 ± 0.04 times faster than 1 to 6 hops, platodb pattern
+    2.91 ± 0.04 times faster than 1 to 6 hops, PostgreSQL 19 recursive CTE
+1 to 6 hops, platodb pattern: n=10 median 40.240 ms, min 39.748, max 41.656, mean 40.516, total 0.405 s
+1 to 6 hops, SQLite 3.54.1 recursive CTE: n=10 median 18.707 ms, min 18.505, max 19.076, mean 18.714, total 0.187 s
+1 to 6 hops, PostgreSQL 19 recursive CTE: n=10 median 54.040 ms, min 53.734, max 55.312, mean 54.387, total 0.544 s
+== PostgreSQL inside one connection (pgbench, no reconnect): average latency
+$ pgbench -n -c 1 -t 1000 -f q.sql ch17t   (SELECT count(*) FROM follows f1, follows f2 WHERE f1.src = 4242 AND f2.src = f1.dst)
+latency average = 0.238 ms
+tps = 4195.281986 (without initial connection time)
+$ pgbench -n -c 1 -t 1000 -f q.sql ch17t   (WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 3) SELECT count(*) FROM w WHERE d >= 1)
+latency average = 0.294 ms
+tps = 3406.980904 (without initial connection time)
+$ pgbench -n -c 1 -t 1000 -f q.sql ch17t   (WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 6) SELECT count(*) FROM w WHERE d >= 1)
+latency average = 14.763 ms
+tps = 67.736566 (without initial connection time)
+== the files after timing (unchanged by the SELECTs?)
+3140461842 33562624 d/follows.db
+380086420 32 d/follows.db-wal
+2781005451 29454336 s.sqlite
+== done
+ALLDONE

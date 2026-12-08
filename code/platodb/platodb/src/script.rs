@@ -16,6 +16,11 @@
 //!
 //! Chapter 13 adds `sql`: one SQL statement, printed as the shell and the
 //! conformance suite's `sql/` cases show it.
+//!
+//! Chapter 18 adds `sql` as a command of a script (`sql STATEMENT`) and
+//! `txn REQUEST ; REQUEST ...`: requests of any front end, each `sql
+//! STATEMENT` or a key-value request, linked into one program and run
+//! as one transaction (`explain txn ...` prints that program).
 
 use crate::{Database, Error, Result, Source, Stats, Type, Value, kv};
 use platodb_format::literal::parse_value;
@@ -60,6 +65,54 @@ pub fn sql(db: &Database, text: &str, out: &mut Out) -> Result<()> {
     }
     out.stats = st.stats();
     Ok(())
+}
+
+/// Chapter 18: one request of a transaction, from its words: `sql` and
+/// a SQL statement, or a key-value request (`put sessions 'Qa' 7 ...`),
+/// with the request's arguments.
+pub fn request(ws: &[String]) -> Result<(Source, Vec<Value>)> {
+    match ws {
+        [c, rest @ ..] if c == "sql" => {
+            Ok((Source::sql(&rest.join(" ")), Vec::new()))
+        }
+        req => {
+            let (op, a) = kv::parse(req)?;
+            Ok((op.into(), a))
+        }
+    }
+}
+
+/// The requests of `txn`, split at the words `;`.
+pub fn requests(ws: &[String]) -> Vec<Vec<String>> {
+    ws.split(|w| w == ";").map(<[String]>::to_vec).collect()
+}
+
+/// Chapter 18: the requests linked into one program, which runs them in
+/// one transaction: all of their writes, or (if any fails) none.
+pub fn txn(db: &Database, reqs: &[Vec<String>], out: &mut Out) -> Result<()> {
+    let (mut srcs, mut args) = (Vec::new(), Vec::new());
+    for r in reqs {
+        let (src, a) = request(r)?;
+        srcs.push(src);
+        args.extend(a);
+    }
+    let mut st = db.prepare_transaction(srcs)?;
+    st.bind_all(&args)?;
+    while st.step()? {
+        out.lines.push(row_text(st.row()));
+    }
+    out.stats = st.stats();
+    Ok(())
+}
+
+/// The program `txn` would run, as assembly.
+pub fn explain_txn(db: &Database, reqs: &[Vec<String>]) -> Result<String> {
+    let mut srcs = Vec::new();
+    for r in reqs {
+        srcs.push(request(r)?.0);
+    }
+    let st = db.prepare_transaction(srcs)?;
+    Ok(platodb_vm::disassemble(st.program()))
 }
 
 fn row_text(row: &[Value]) -> String {
@@ -136,6 +189,16 @@ pub fn command(
             for ks in db.keyspaces()? {
                 out.lines.push(keyspace_line(&ks));
             }
+        }
+        [c, t, reqs @ ..] if c == "explain" && t == "txn" => {
+            let text = explain_txn(db, &requests(reqs))?;
+            out.lines.extend(text.lines().map(str::to_string));
+        }
+        [c, rest @ ..] if c == "sql" => {
+            sql(db, &rest.join(" "), &mut out)?;
+        }
+        [c, reqs @ ..] if c == "txn" => {
+            txn(db, &requests(reqs), &mut out)?;
         }
         [c, req @ ..] if c == "explain" => {
             let (op, _) = kv::parse(req)?;

@@ -1,0 +1,1291 @@
+# Verification of chapter 17 on lab VM dbv12 (fresh n2-standard-2 + one Local SSD, x86-64, made with code/lab/ssd-vm.sh dbv12 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f, as inside-vm-setup.sh expects), and copied to the VM first with copy-to.sh; setup ran clean). ~/code is a link to /mnt/ssd/code (Local SSD). Tag ch17 (08087ec) checked out in a worktree and pushed fresh with code/lab/push.sh dbv12 platodb ch17-graph (push.sh added ch02-lab..ch16-documents itself). Passes 1 to 3 ran one after another under flock on the VM's lock (setsid nohup, logs ~/ch17.log, ~/pg17.log, ~/t17.log), all saved with record.sh. Result: fmt and clippy -D warnings clean (native and wasm32-wasip2); build.sh 147 tests pass, 0 fail; round trip 10000 statements (1696356 bytes) parse back, printed graph statements parse back (test ok), 10000 damaged graph statements: 142 compiled, 10000 damaged SQL/JSON: 281 compiled, 20000 damaged: 2595 parsed, 17405 refused, 638 compiled, all verified, SQLSTATE counts as on the Mac; intrinsic equivalence 14 files, 396 statements the same; vm programs and their reference programs 16 files, 120 programs the same; suite 35 files, 634 cases all pass; graphs.rs 120 runs equal to their joins, a_walk_pays_fuel_for_every_edge ok; konst_pools_each_encoding_once_in_first_order ok. SQLITE3=sqlite3 run.sh: its 302 output lines identical, byte for byte, to results/raw/ch17-run-mac.txt (SQLite part included). So matched exactly: load 700300 + 3302061 instructions, 650070 keys, 3521 pages; join 90 instructions / 74 page fetches; CREATE GRAPH, follows_dst 550068 entries, the stored long form; one hop 87 instructions / 115 page fetches / 5 edges, the 27-instruction program, reference program 122 / 115 with the nine-instruction expansion at 9 to 17; followers of 7: 1325 (EXPLAIN ANALYZE 5316 / 4025, plain run 5316 / 4079), via index follows_dst; friends of friends 19 in 118 / 199 / 24 edges, join 165 / 114, GROUP BY 19 rows in 382; 1-3 hops 126 (1200 / 566, 126 edges), the 41-instruction program, 121 distinct (2937), reference 2081; 1-6 hops 19645 (183953 / 77098 / 19645 edges); fuel 100000 -> 54000 at instruction 47 (put c8, r28, r28); {1,} -> 0A000; chase.pasm -> 42P13 at instruction 7, run without the verifier at fuel 2000: 10, 9, 10, then 54000 at expand; check 1200141 keys, 8193 pages; native and wasm32-wasip2 story both 230 lines (cksum 472933180), the same follows-pg.tsv, users-pg.tsv and follows-sqlite.sql; suite transcript 2901 lines crc32c 50502b16, native = wasm; SQLite 5715 / 7191 pages, 43, 3986, 94, 3161, 3651, 485781 VM steps, counts 1325, 19, 126, 121, 19645; UNION ALL with LIMIT 1000000 in 52841734 steps, UNION 98318 in 4474292. Chapter 11 verdicts on this build: 10519 lines crc32c 395e10b8, native = wasm byte-identical, every count as in results/raw/ch17-verdicts-mac.txt (only the build line differs). platodb check on the story database: ok, follows_dst 550068 entries for 550068 rows. The commands of results/raw/ch17-extras-mac.txt: the same output (key bytes, the three-table join 96 instructions / 109 page fetches, the backward hop 2 rows, {3} 102, {2} 19, the 0A000 and 42809 refusals, the catalog entry); the verifier's own last step (the two-table join on the story's file after CREATE GRAPH, 86 page fetches) is not a book claim: the book's 74 is the run.sh line before CREATE GRAPH, matched above. Pass 2: pg.sql on PostgreSQL 19.0: identical, line for line, to results/raw/ch17-pg-db17pg.txt apart from its header, the database name and createdb's NOTICE: no graph keywords, syntax errors at PROPERTY and MATCH, pages 2976 / 1511 / 768, shared hit=19 and 76, 1325, 19, 19, 126 / 121, 19645, CYCLE 19124 paths / 83 cut, LIMIT 1000000, UNION 98318. Pass 3: timings in results/raw/ch17-timing-dbv12.txt (summary below). check-listings.py on the Mac, ch17-graph.md against the ch17 tree: 1 chapter, 0 listing problems. Every What we learned bullet backed by this run. No code fix needed.
+#### pass 1: ~/ch17.log (tag ch17 = 08087ec, the script ~/v17.sh, listed at the end)
+# VM dbv12, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 08:25 UTC
+== machine
+$ nproc; free -g | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           4           0           2           7
+Ubuntu 24.04.5 LTS
+x86_64
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+== tools
+$ cd ~/code/platodb && rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr "\n" " "; echo; wasmtime --version; sqlite3 --version | cut -d" " -f1-2; psql --version
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy (native)
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded libc v0.2.191
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling libc v0.2.191
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.46s
+[exit 0]
+== cargo clippy (wasm32-wasip2)
+$ cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.31s
+[exit 0]
+== ./build.sh (cargo build + cargo test)
+$ cd ../ch17-graph && ./build.sh
+   Compiling libc v0.2.191
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+   Compiling platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+   Compiling platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+   Compiling platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.25s
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+   Compiling platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+   Compiling platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+   Compiling platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 16.34s
+     Running unittests src/lib.rs (target/debug/build/platodb/c0bf4d7aa442e0dc/out/platodb-c0bf4d7aa442e0dc)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/api.rs (target/debug/build/platodb/fb5e0e53afbed747/out/api-fb5e0e53afbed747)
+
+running 8 tests
+test a_limited_scan_has_a_static_bound ... ok
+test errors_name_the_keyspace ... ok
+test every_program_the_front_end_makes_is_verified ... ok
+test prepare_bind_step_column ... ok
+test put_get_delete_through_the_api ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test the_text_form_runs_commands ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/graphs.rs (target/debug/build/platodb/b34859061aba4a6a/out/graphs-b34859061aba4a6a)
+
+running 2 tests
+test a_walk_pays_fuel_for_every_edge ... ok
+test patterns_give_the_rows_of_their_joins ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.83s
+
+     Running tests/joins.rs (target/debug/build/platodb/6c926776a47d8ec3/out/joins-6c926776a47d8ec3)
+
+running 2 tests
+test analyze_writes_platodb_stat ... ok
+test every_join_method_gives_the_same_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 18.17s
+
+     Running tests/sql.rs (target/debug/build/platodb/748549032c0bafc4/out/sql-748549032c0bafc4)
+
+running 7 tests
+test a_failed_insert_changes_nothing ... ok
+test a_statement_in_its_run_holds_the_database ... ok
+test errors_point_into_the_text ... ok
+test parameters_take_their_types_from_where_they_stand ... ok
+test prepared_statements_see_a_new_index_and_indexes_stay_in_step ... ok
+test step_stops_at_each_row ... ok
+test a_spilled_sort_gives_the_same_rows ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+     Running unittests src/main.rs (target/debug/build/platodb-cli/410e88bc5b71fe11/out/platodb-410e88bc5b71fe11)
+
+running 4 tests
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/316a9b66264f7b90/out/format-316a9b66264f7b90)
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/front.rs (target/debug/build/platodb-cli/642e5f939b4be511/out/front-642e5f939b4be511)
+
+running 1 test
+test keyspaces_requests_and_check ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/ac870dc4c8000573/out/pool-ac870dc4c8000573)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/stored.rs (target/debug/build/platodb-cli/dd17811bf6e5e049/out/stored-dd17811bf6e5e049)
+
+running 2 tests
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/2a9cc77b7a7fab54/out/tree-2a9cc77b7a7fab54)
+
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.85s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/f1204e8ac7a5eb47/out/txn-f1204e8ac7a5eb47)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/22ab46f336526944/out/version-22ab46f336526944)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vm.rs (target/debug/build/platodb-cli/f562099107a93404/out/vm-f562099107a93404)
+
+running 1 test
+test scan_insert_rotate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-conformance/c93cbd684c8a4632/out/platodb_conformance-c93cbd684c8a4632)
+
+running 1 test
+test slt::tests::md5_of_rfc_1321_examples ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/platodb-conformance/98ea3e239b0bf7d2/out/platodb_conformance-98ea3e239b0bf7d2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/suite.rs (target/debug/build/platodb-conformance/c97ab35c858746cf/out/suite-c97ab35c858746cf)
+
+running 3 tests
+test intrinsics_agree_with_their_reference_programs ... ok
+test every_case_gives_the_expected_bytes ... ok
+test vm_programs_agree_with_their_reference_programs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.68s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 24 tests
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test json::tests::depth_is_limited ... ok
+test json::tests::layout_of_a_small_object ... ok
+test json::tests::text_round_trip_and_canonical_form ... ok
+test json::tests::validate_refuses_what_encode_never_writes ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+
+test result: ok. 24 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 1 test
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-sql/ee7ebc275db40d8a/out/platodb_sql-ee7ebc275db40d8a)
+
+running 8 tests
+test lexer::tests::a_select_in_tokens ... ok
+test lexer::tests::errors_point_at_the_token ... ok
+test lexer::tests::longest_symbol_quotes_and_comments ... ok
+test parser::tests::a_bare_alias_moves_the_error ... ok
+test parser::tests::comparisons_do_not_chain ... ok
+test parser::tests::precedence_and_associativity ... ok
+test parser::tests::statements_split_at_semicolons_outside_strings ... ok
+test codegen::tests::konst_pools_each_encoding_once_in_first_order ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-sql/831a21cc8d89f7cd/out/roundtrip-831a21cc8d89f7cd)
+
+running 6 tests
+test damaged_json_text_is_parsed_or_refused_and_programs_verify ... ok
+test damaged_graph_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_graph_statements_parse_back_to_the_same_tree ... ok
+test printed_json_statements_parse_back_to_the_same_tree ... ok
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_statements_parse_back_to_the_same_tree ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.86s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/01b1195d05ecf12a/out/platodb_store-01b1195d05ecf12a)
+
+running 13 tests
+test btree::tests::separators ... ok
+test btree::tests::balance_finds_the_middle ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test node::tests::spill_rule ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/39030757a7cef53c/out/crash-39030757a7cef53c)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.32s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/cac08292261d3ad0/out/damaged-cac08292261d3ad0)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.95s
+
+     Running tests/model.rs (target/debug/build/platodb-store/b4e424d6ba626dba/out/model-b4e424d6ba626dba)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.13s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/177ca076de71f69d/out/pool-177ca076de71f69d)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test a_real_file ... ok
+test page_numbers_are_checked ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test pages_survive_close_and_reopen ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/sync.rs (target/debug/build/platodb-store/012efe7bbd327df3/out/sync-012efe7bbd327df3)
+
+running 4 tests
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.16s
+
+     Running tests/txn.rs (target/debug/build/platodb-store/f22aadebdbf811e3/out/txn-f22aadebdbf811e3)
+
+running 8 tests
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_stale_snapshot_cannot_write ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test begin_twice_is_an_error ... ok
+test one_writer_at_a_time ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/41c63607c443a245/out/wal_bytes-41c63607c443a245)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-vm/360c1e77df33c041/out/platodb_vm-360c1e77df33c041)
+
+running 12 tests
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test asm::tests::errors_name_the_line ... ok
+test host::tests::splitmix64_reference_values ... ok
+test input::tests::timestamps_from_text ... ok
+test jsonpath::tests::canonical_text ... ok
+test jsonpath::tests::ints_and_floats_compare_exactly ... ok
+test jsonpath::tests::members_elements_and_filters ... ok
+test jsonpath::tests::strict_mode_errors ... ok
+test op::tests::table_is_consistent ... ok
+test sort::tests::spilling_changes_nothing_but_the_counts ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+test hash::tests::batches_change_nothing_but_the_passes ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/conformance.rs (target/debug/build/platodb-vm/f37dca0598215648/out/conformance-f37dca0598215648)
+
+running 1 test
+test conformance_cases ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-vm/9a6ec368bfb5c8d3/out/roundtrip-9a6ec368bfb5c8d3)
+
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.86s
+
+     Running tests/verifier.rs (target/debug/build/platodb-vm/55276386606cb821/out/verifier-55276386606cb821)
+
+running 2 tests
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+   Doc-tests platodb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_conformance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_sql
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests platodb_vm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit 0]
+== tests passed, summed
+$ cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6} END {print p\" passed, \"f\" failed\"}"
+147 passed, 0 failed
+[exit 0]
+== the parser round trip, the suite and the graph tests
+$ cargo test --locked -p platodb-sql --test roundtrip -- --nocapture 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+10000 damaged SQL/JSON statements: 281 compiled
+test damaged_json_text_is_parsed_or_refused_and_programs_verify ... ok
+10000 damaged graph statements: 142 compiled
+test damaged_graph_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_graph_statements_parse_back_to_the_same_tree ... ok
+test printed_json_statements_parse_back_to_the_same_tree ... ok
+20000 damaged statements: 2595 parsed, 17405 refused; 638 compiled, all verified
+errors by SQLSTATE: {"0A000": 18, "22007": 212, "22008": 11, "22P02": 175, "42601": 17228, "42703": 837, "42704": 102, "42804": 30, "42883": 79, "42P01": 491, "42P02": 7, "42P10": 1, "42P18": 11}
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+10000 statements, 1696356 bytes, all parsed back the same
+test printed_statements_parse_back_to_the_same_tree ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.94s
+[exit 0]
+$ cargo test --locked -p platodb-conformance --test suite -- --nocapture 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+14 files, 396 statements: the same
+test intrinsics_agree_with_their_reference_programs ... ok
+35 files, 634 cases: all pass
+test every_case_gives_the_expected_bytes ... ok
+16 files, 120 programs: the same
+test vm_programs_agree_with_their_reference_programs ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.63s
+[exit 0]
+$ cargo test --locked -p platodb --test graphs -- --nocapture 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+test a_walk_pays_fuel_for_every_edge ... ok
+10 patterns, 3 graphs, 2 ways, 2 memory sizes: 120 runs, the rows of their joins
+test patterns_give_the_rows_of_their_joins ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.84s
+[exit 0]
+$ cargo test --locked -p platodb-sql --lib konst 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+test codegen::tests::konst_pools_each_encoding_once_in_first_order ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.09s
+[exit 0]
+== ./run.sh
+$ cd ../ch17-graph && SQLITE3=sqlite3 ./run.sh
+== native build
+-- 100,000 users and who follows whom
+100000 users, 700300 instructions
+550068 follows, 3302061 instructions
+follows.db: ok, 650070 keys, height 3; pages: 3521 tree, 0 overflow, 0 free
+-- one hop, as chapter 15 wrote it: a join
+columns: id int, name text, city text, since timestamp
+(34, 'Dika', 'Osaka', ts:1797638400000000)
+(11211, 'Andi', 'Nairobi', ts:1797638400000000)
+(29031, 'Losu', 'Recife', ts:1797638400000000)
+(39344, 'Peka', 'Cork', ts:1797638400000000)
+(71372, 'Orzu', 'Nairobi', ts:1797638400000000)
+5 rows, 0 changes, 90 instructions, 74 page fetches
+-- the graph: a definition over the two tables
+; CREATE PROPERTY GRAPH is a host operation, not a program:
+; put ('social', definition) in platodb_graph
+; create keyspace follows_dst (int, int, int) -> (bytes), one entry per row of follows
+; definition: CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))
+created property graph social, index follows_dst on follows (550068 entries)
+columns: definition text
+('CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))')
+1 row, 0 changes, 8 instructions
+follows.db: index follows_dst on follows: ok, 550068 entries for 550068 rows
+-- one hop, as a pattern
+1 graph social: seek users AS a by its key (a.id = 4242)
+2 expand a -[e IS follows]-> b by follows's key, then seek users AS b by its key
+columns: id int, name text, city text, since timestamp
+(34, 'Dika', 'Osaka', ts:1797638400000000)
+(11211, 'Andi', 'Nairobi', ts:1797638400000000)
+(29031, 'Losu', 'Recife', ts:1797638400000000)
+(39344, 'Peka', 'Cork', ts:1797638400000000)
+(71372, 'Orzu', 'Nairobi', ts:1797638400000000)
+5 rows, 0 changes, 87 instructions, 115 page fetches, 5 pairs sorted, 5 edges expanded
+.program select.graph_table
+.const k0 4242
+.cursor c0 users read
+.cursor c1 follows read
+.sorter c2
+.cursor c3 users read
+.result id int
+.result name text
+.result city text
+.result since timestamp
+
+        load r9, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        open c3                      ; 4
+        make_key r10, r9..r9         ; 5
+        seek_eq c0, r10, L26         ; 6
+        key r11, c0                  ; 7
+        key_column r4, r11, 0        ; 8
+        expand c2, c1, r4            ; 9
+        first c2, L26                ; 10
+L11:    key r12, c2                  ; 11
+        key_column r6, r12, 1        ; 12
+        value r13, c2                ; 13
+        column r5, r13, 0            ; 14
+        make_key r14, r6..r6         ; 15
+        seek_eq c3, r14, L25         ; 16
+        value r15, c3                ; 17
+        column r7, r15, 0            ; 18
+        column r8, r15, 1            ; 19
+        move r0, r6                  ; 20
+        move r1, r7                  ; 21
+        move r2, r8                  ; 22
+        move r3, r5                  ; 23
+        emit r0..r3                  ; 24
+L25:    next c2, L11                 ; 25
+L26:    halt                         ; 26
+-- expand and its reference program
+columns: id int, name text, city text, since timestamp
+(34, 'Dika', 'Osaka', ts:1797638400000000)
+(11211, 'Andi', 'Nairobi', ts:1797638400000000)
+(29031, 'Losu', 'Recife', ts:1797638400000000)
+(39344, 'Peka', 'Cork', ts:1797638400000000)
+(71372, 'Orzu', 'Nairobi', ts:1797638400000000)
+5 rows, 0 changes, 122 instructions, 115 page fetches, 5 pairs sorted
+.program select.graph_table
+.const k0 4242
+.cursor c0 users read
+.cursor c1 follows read
+.sorter c2
+.cursor c3 users read
+.result id int
+.result name text
+.result city text
+.result since timestamp
+
+        load r9, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        open c3                      ; 4
+        make_key r10, r9..r9         ; 5
+        seek_eq c0, r10, L34         ; 6
+        key r11, c0                  ; 7
+        key_column r4, r11, 0        ; 8
+        open c2                      ; 9
+        make_key r18, r4..r4         ; 10
+        seek_ge c1, r18, L18         ; 11
+L12:    key r17, c1                  ; 12
+        starts_with r19, r17, r18    ; 13
+        jump_if_not r19, L18         ; 14
+        value r16, c1                ; 15
+        put c2, r17, r16             ; 16
+        next c1, L12                 ; 17
+L18:    first c2, L34                ; 18
+L19:    key r12, c2                  ; 19
+        key_column r6, r12, 1        ; 20
+        value r13, c2                ; 21
+        column r5, r13, 0            ; 22
+        make_key r14, r6..r6         ; 23
+        seek_eq c3, r14, L33         ; 24
+        value r15, c3                ; 25
+        column r7, r15, 0            ; 26
+        column r8, r15, 1            ; 27
+        move r0, r6                  ; 28
+        move r1, r7                  ; 29
+        move r2, r8                  ; 30
+        move r3, r5                  ; 31
+        emit r0..r3                  ; 32
+L33:    next c2, L19                 ; 33
+L34:    halt                         ; 34
+-- backwards: a celebrity's followers
+1 graph social: seek users AS c by its key (c.id = 7) (actual 1 row)
+2 expand c <-[follows]- f by index follows_dst (actual 1325 rows)
+then aggregate
+run: 1 row, 5316 instructions, 4025 page fetches, 1325 edges expanded
+columns: count int
+(1325)
+1 row, 0 changes, 5316 instructions, 4079 page fetches, 1325 pairs sorted, 1325 edges expanded
+-- two hops: friends of friends
+columns: count int
+(19)
+1 row, 0 changes, 118 instructions, 199 page fetches, 24 pairs sorted, 24 edges expanded
+columns: count int
+(19)
+1 row, 0 changes, 165 instructions, 114 page fetches
+1 graph social: seek users AS a by its key (a.id = 4242) (actual 1 row)
+2 expand a -[follows]-> b by follows's key (actual 5 rows)
+3 expand b -[follows]-> c by follows's key (actual 19 rows)
+then group by, in a sorter
+run: 19 rows, 382 instructions, 113 page fetches, 24 edges expanded
+-- walks of one to three hops
+1 graph social: seek users AS a by its key (a.id = 4242)
+2 walk a -[follows]->{1,3} b by follows's key
+then aggregate
+columns: count int
+(126)
+1 row, 0 changes, 1200 instructions, 566 page fetches, 252 pairs sorted, 126 edges expanded
+.program select.graph_table
+.const k0 4242
+.const k1 0
+.const k2 1
+.cursor c0 users read
+.cursor c1 follows read
+.sorter c2
+.sorter c3
+.sorter c4
+.sorter c5
+.result count int
+
+        load r3, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        load r4, k1                  ; 4
+        load r5, k2                  ; 5
+        move r7, r4                  ; 6
+        make_key r9, r3..r3          ; 7
+        seek_eq c0, r9, L38          ; 8
+        key r10, c0                  ; 9
+        key_column r1, r10, 0        ; 10
+        open c5                      ; 11
+        expand c2, c1, r1            ; 12
+        first c2, L33                ; 13
+L14:    key r11, c2                  ; 14
+        key_column r12, r11, 1       ; 15
+        make_key r13, r12..r12       ; 16
+        put c5, r13, r13             ; 17
+        expand c3, c1, r12           ; 18
+        first c3, L32                ; 19
+L20:    key r14, c3                  ; 20
+        key_column r15, r14, 1       ; 21
+        make_key r16, r15..r15       ; 22
+        put c5, r16, r16             ; 23
+        expand c4, c1, r15           ; 24
+        first c4, L31                ; 25
+L26:    key r17, c4                  ; 26
+        key_column r18, r17, 1       ; 27
+        make_key r19, r18..r18       ; 28
+        put c5, r19, r19             ; 29
+        next c4, L26                 ; 30
+L31:    next c3, L20                 ; 31
+L32:    next c2, L14                 ; 32
+L33:    first c5, L38                ; 33
+L34:    key r20, c5                  ; 34
+        key_column r2, r20, 0        ; 35
+        add r7, r7, r5               ; 36
+        next c5, L34                 ; 37
+L38:    move r0, r7                  ; 38
+        emit r0..r0                  ; 39
+        halt                         ; 40
+1 graph social: seek users AS a by its key (a.id = 4242) (actual 1 row)
+2 walk a -[follows]->{1,3} b by follows's key (actual 126 rows)
+then group by, in a sorter
+run: 121 rows, 2937 instructions, 512 page fetches, 126 edges expanded
+columns: count int
+(126)
+1 row, 0 changes, 2081 instructions, 566 page fetches, 252 pairs sorted
+-- six hops, and fuel
+columns: count int
+(19645)
+1 row, 0 changes, 183953 instructions, 77098 page fetches, 39290 pairs sorted, 19645 edges expanded
+columns: count int
+error 54000: instruction 47 (put c8, r28, r28): the run used up its fuel of 100000 instructions
+platodb: 1 statement failed
+-- no bound
+error 0A000: a quantifier with no upper bound is not supported in platodb
+LINE 2:   MATCH (a WHERE a.id = 4242)-[IS follows]->{1,}(b) COLUMNS (b.id))
+                                                       ^
+platodb: 1 statement failed
+chase.pasm: rejected 42P13: instruction 7 (jump L2): a jump back to instruction 2 must be a cursor step (next, prev) or a counted loop (loop)
+platodb: 1 program rejected
+(10)
+(9)
+(10)
+platodb: error 54000: instruction 2 (expand c1, c0, r0): the run used up its fuel of 2000 instructions
+follows.db: ok, 1200141 keys, height 3; pages: 8193 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 230 lines
+and wrote the same follows
+== the conformance suite
+35 files, 634 cases: all pass
+transcript: 2901 lines, crc32c 50502b16
+== the same, wasm32-wasip2 build
+35 files, 634 cases: all pass
+transcript: 2901 lines, crc32c 50502b16
+suite: native and wasm identical, 2901 lines
+== the same walks in SQLite, as recursive CTEs
+3.54.1 2026-10-16 14
+100000
+550068
+5715
+7191
+QUERY PLAN
+|--SEARCH f USING PRIMARY KEY (src=?)
+`--SEARCH u USING INTEGER PRIMARY KEY (rowid=?)
+34|Dika
+11211|Andi
+29031|Losu
+39344|Peka
+71372|Orzu
+VM-steps: 43
+QUERY PLAN
+`--SEARCH follows USING COVERING INDEX follows_dst (dst=?)
+1325
+VM-steps: 3986
+QUERY PLAN
+|--SEARCH f1 USING PRIMARY KEY (src=?)
+`--SEARCH f2 USING PRIMARY KEY (src=?)
+19
+VM-steps: 94
+QUERY PLAN
+|--CO-ROUTINE w
+|  |--SETUP
+|  |  `--SCAN CONSTANT ROW
+|  `--RECURSIVE STEP
+|     |--SCAN w
+|     `--SEARCH f USING PRIMARY KEY (src=?)
+`--SCAN w
+126
+VM-steps: 3161
+QUERY PLAN
+|--CO-ROUTINE w
+|  |--SETUP
+|  |  `--SCAN CONSTANT ROW
+|  `--RECURSIVE STEP
+|     |--SCAN w
+|     `--SEARCH f USING PRIMARY KEY (src=?)
+|--USE TEMP B-TREE FOR count(DISTINCT)
+`--SCAN w
+121
+VM-steps: 3651
+QUERY PLAN
+|--CO-ROUTINE w
+|  |--SETUP
+|  |  `--SCAN CONSTANT ROW
+|  `--RECURSIVE STEP
+|     |--SCAN w
+|     `--SEARCH f USING PRIMARY KEY (src=?)
+`--SCAN w
+19645
+VM-steps: 485781
+-- UNION ALL with no bound goes on until something stops it
+1000000
+VM-steps: 52841734
+-- UNION keeps each user once, so it ends: everyone reachable
+98318
+VM-steps: 4474292
+[exit 0]
+== story and suite files
+$ wc -l /home/user/code/ch17-graph/work/story-native.txt /home/user/code/ch17-graph/work/story-wasm.txt /home/user/code/ch17-graph/work/suite-native.txt /home/user/code/ch17-graph/work/suite-wasm.txt; cksum /home/user/code/ch17-graph/work/story-native.txt /home/user/code/ch17-graph/work/story-wasm.txt /home/user/code/ch17-graph/work/suite-native.txt /home/user/code/ch17-graph/work/suite-wasm.txt /home/user/code/ch17-graph/work/native/follows-pg.tsv /home/user/code/ch17-graph/work/wasm/follows-pg.tsv /home/user/code/ch17-graph/work/native/users-pg.tsv /home/user/code/ch17-graph/work/wasm/users-pg.tsv /home/user/code/ch17-graph/work/native/follows-sqlite.sql /home/user/code/ch17-graph/work/wasm/follows-sqlite.sql
+   230 /home/user/code/ch17-graph/work/story-native.txt
+   230 /home/user/code/ch17-graph/work/story-wasm.txt
+  2901 /home/user/code/ch17-graph/work/suite-native.txt
+  2901 /home/user/code/ch17-graph/work/suite-wasm.txt
+  6262 total
+472933180 9578 /home/user/code/ch17-graph/work/story-native.txt
+472933180 9578 /home/user/code/ch17-graph/work/story-wasm.txt
+2559052801 107793 /home/user/code/ch17-graph/work/suite-native.txt
+2559052801 107793 /home/user/code/ch17-graph/work/suite-wasm.txt
+2492817423 17074811 /home/user/code/ch17-graph/work/native/follows-pg.tsv
+2492817423 17074811 /home/user/code/ch17-graph/work/wasm/follows-pg.tsv
+227794222 3726911 /home/user/code/ch17-graph/work/native/users-pg.tsv
+227794222 3726911 /home/user/code/ch17-graph/work/wasm/users-pg.tsv
+1806289670 43204228 /home/user/code/ch17-graph/work/native/follows-sqlite.sql
+1806289670 43204228 /home/user/code/ch17-graph/work/wasm/follows-sqlite.sql
+[exit 0]
+== chapter 11 verdicts on this build (native)
+$ rm -rf ~/vd && mkdir -p ~/vd && cd ~/code/ch09-bytecode && /home/user/code/platodb/target/release/platodb-conformance --verdicts ~/vd/verdicts.txt insert.pasm rotate.pasm scan.pasm
+build x86_64-linux
+damaged: 10000 programs, 199 load; the verifier rejects 48, verifies 151
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 32, 42809 2, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       23  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 151 of 151 the same, 106 with a static bound, all within it
+  their 862 steps made 2174 checks unverified, 620 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9942, verifies 58
+  rejected, by code: 24000 683, 25001 26, 25006 14, 25P01 508, 42804 5516, 42809 603, 42846 92, 42883 2356, 42P13 144
+  verified ones run both ways: 58 of 58 the same, 58 with a static bound, all within it
+  their 70 steps made 266 checks unverified, 157 verified (0 of the fuel)
+verdicts: 10519 lines, crc32c 395e10b8
+[exit 0]
+== the same, wasm32-wasip2
+$ cd ~/code/ch09-bytecode && wasmtime run --dir . --dir ~/vd::out /home/user/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm --verdicts out/verdicts-wasm.txt insert.pasm rotate.pasm scan.pasm
+build wasm32-wasi
+damaged: 10000 programs, 199 load; the verifier rejects 48, verifies 151
+  4 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 32, 42809 2, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       23  failed with the code the verifier named
+        2  ran out of fuel
+       23  ran without an error
+  verified ones run both ways: 151 of 151 the same, 106 with a static bound, all within it
+  their 862 steps made 2174 checks unverified, 620 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9942, verifies 58
+  rejected, by code: 24000 683, 25001 26, 25006 14, 25P01 508, 42804 5516, 42809 603, 42846 92, 42883 2356, 42P13 144
+  verified ones run both ways: 58 of 58 the same, 58 with a static bound, all within it
+  their 70 steps made 266 checks unverified, 157 verified (0 of the fuel)
+verdicts: 10519 lines, crc32c 395e10b8
+[exit 0]
+== verdict files
+$ cmp ~/vd/verdicts.txt ~/vd/verdicts-wasm.txt && echo identical; wc -l ~/vd/verdicts.txt; cksum ~/vd/verdicts.txt
+identical
+10519 /home/user/vd/verdicts.txt
+3820106914 1006786 /home/user/vd/verdicts.txt
+[exit 0]
+== platodb check on the story database
+$ cd /home/user/code/ch17-graph/work/native && /home/user/code/platodb/target/release/platodb check follows.db
+follows.db: wal empty (seq 8, scan stopped: end of file)
+follows.db: index follows_dst on follows: ok, 550068 entries for 550068 rows
+follows.db: ok, 1200141 keys, height 3; pages: 8193 tree, 0 overflow, 0 free
+[exit 0]
+== extras (results/raw/ch17-extras-mac.txt), in work/native after run.sh
+$ platodb debug key 4242
+4242             int        16 10 92
+key 161092 (3 bytes)
+[exit 0]
+$ platodb debug key 4241 72728
+4241             int        16 10 91
+72728            int        17 01 1c 18
+key 16109117011c18 (7 bytes)
+[exit 0]
+$ platodb debug key 4242 34
+4242             int        16 10 92
+34               int        15 22
+key 1610921522 (5 bytes)
+[exit 0]
+$ platodb debug key 4242 11211
+4242             int        16 10 92
+11211            int        16 2b cb
+key 161092162bcb (6 bytes)
+[exit 0]
+$ platodb debug key 4242 71372
+4242             int        16 10 92
+71372            int        17 01 16 cc
+key 161092170116cc (7 bytes)
+[exit 0]
+$ platodb debug key 4243 64
+4243             int        16 10 93
+64               int        15 40
+key 1610931540 (5 bytes)
+[exit 0]
+$ platodb debug key 42420 7
+42420            int        16 a5 b4
+7                int        15 07
+key 16a5b41507 (5 bytes)
+[exit 0]
+$ platodb sql follows.db EXPLAIN QUERY PLAN SELECT u.id, u.name, u.city, f.since FROM users a, follows f, users u WHERE a.id = 4242 AND f.src = a.id AND u.id = f.dst
+1 seek users AS a by its key (a.id = 4242) (est 1 row, cost 4)
+2 nested loop, search follows AS f by its key (f.src = a.id) (est 1 row, cost 11)
+3 nested loop, seek users AS u by its key (u.id = f.dst) (est 1 row, cost 15)
+[exit 0]
+$ PLATODB_PAGES=1 platodb sql follows.db SELECT u.id, u.name, u.city, f.since FROM users a, follows f, users u WHERE a.id = 4242 AND f.src = a.id AND u.id = f.dst
+columns: id int, name text, city text, since timestamp
+(34, 'Dika', 'Osaka', ts:1797638400000000)
+(11211, 'Andi', 'Nairobi', ts:1797638400000000)
+(29031, 'Losu', 'Recife', ts:1797638400000000)
+(39344, 'Peka', 'Cork', ts:1797638400000000)
+(71372, 'Orzu', 'Nairobi', ts:1797638400000000)
+5 rows, 0 changes, 96 instructions, 109 page fetches
+[exit 0]
+$ platodb sql follows.db SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)<-[e]-(b) COLUMNS (b.id, e.since))
+columns: id int, since timestamp
+(37360, ts:1797638400000000)
+(87942, ts:1797638400000000)
+2 rows, 0 changes, 36 instructions, 2 pairs sorted, 2 edges expanded
+[exit 0]
+$ platodb sql follows.db SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)->{3}(b) COLUMNS (b.id))
+columns: count int
+(102)
+1 row, 0 changes, 1056 instructions, 228 pairs sorted, 126 edges expanded
+[exit 0]
+$ platodb sql follows.db SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)->{2}(b) COLUMNS (b.id))
+columns: count int
+(19)
+1 row, 0 changes, 214 instructions, 43 pairs sorted, 24 edges expanded
+[exit 0]
+$ platodb sql follows.db SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[e]-(b) COLUMNS (b.id))
+error 0A000: an edge pattern of either direction is not supported in platodb
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[e]-(b) COLUMNS (b.id))
+                                                                          ^
+platodb: 1 statement failed
+[exit 1]
+$ platodb sql follows.db SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[e]->{1,3}(b) COLUMNS (b.id))
+error 0A000: a variable or WHERE on a quantified edge is not supported in platodb
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[e]->{1,3}(b) COLUMNS (b.id))
+                                                                       ^
+platodb: 1 statement failed
+[exit 1]
+$ platodb sql follows.db SELECT * FROM social
+error 42809: "social" is a property graph, not a table: read it with GRAPH_TABLE
+LINE 1: SELECT * FROM social
+                      ^
+platodb: 1 statement failed
+[exit 1]
+$ /home/user/code/platodb/target/release/platodb catalog follows.db | grep -i graph
+('keyspace', 'platodb_graph') => (3522, 'text', 'text', 'CREATE TABLE platodb_graph (name text, definition text NOT NULL, PRIMARY KEY (name))')
+[exit 0]
+== the two-table join of 17.5 (90 instructions, 74 page fetches) and 17.6 friends of friends with GROUP BY
+$ PLATODB_PAGES=1 platodb sql follows.db SELECT u.id, u.name, u.city, f.since FROM follows f JOIN users u ON u.id = f.dst WHERE f.src = 4242
+columns: id int, name text, city text, since timestamp
+(34, 'Dika', 'Osaka', ts:1797638400000000)
+(11211, 'Andi', 'Nairobi', ts:1797638400000000)
+(29031, 'Losu', 'Recife', ts:1797638400000000)
+(39344, 'Peka', 'Cork', ts:1797638400000000)
+(71372, 'Orzu', 'Nairobi', ts:1797638400000000)
+5 rows, 0 changes, 90 instructions, 86 page fetches
+[exit 0]
+== done
+#### pass 2: code/ch17-graph/pg.sql on this VM's PostgreSQL 19, scratch database ch17 (dropped afterwards), users-pg.tsv and follows-pg.tsv from run.sh's work/native (the script ~/pg17.sh, listed at the end)
+# VM dbv12, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 08:25 UTC
+NOTICE:  database "ch17" does not exist, skipping
+$ psql -X -a -d ch17 -f pg.sql   (in the folder of users-pg.tsv and follows-pg.tsv)
+-- Chapter 17 in PostgreSQL 19: the follows example's users and follows
+-- (users-pg.tsv, follows-pg.tsv, in the folder psql runs in), and the
+-- chapter's questions as joins and recursive CTEs. First: does this
+-- PostgreSQL know SQL/PGQ's GRAPH_TABLE? Its keywords say, and so does
+-- trying. Counts, not timings: EXPLAIN (ANALYZE, BUFFERS) with TIMING
+-- OFF prints rows and buffer hits.
+\pset pager off
+Pager usage is off.
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+SELECT word, catdesc FROM pg_get_keywords()
+  WHERE word IN ('graph', 'graph_table', 'property', 'vertex', 'edge');
+ word | catdesc 
+------+---------
+(0 rows)
+
+CREATE TABLE users (id int PRIMARY KEY, name text, city text,
+  joined timestamp);
+CREATE TABLE
+CREATE TABLE follows (src int, dst int, since timestamp,
+  PRIMARY KEY (src, dst));
+CREATE TABLE
+\copy users FROM 'users-pg.tsv'
+COPY 100000
+\copy follows FROM 'follows-pg.tsv'
+COPY 550068
+CREATE INDEX follows_dst ON follows (dst);
+CREATE INDEX
+VACUUM ANALYZE users;
+VACUUM
+VACUUM ANALYZE follows;
+VACUUM
+SELECT count(*) FROM users;
+ count  
+--------
+ 100000
+(1 row)
+
+SELECT count(*) FROM follows;
+ count  
+--------
+ 550068
+(1 row)
+
+SELECT pg_relation_size('follows') / 8192 AS heap_pages,
+  pg_relation_size('follows_pkey') / 8192 AS pkey_pages,
+  pg_relation_size('follows_dst') / 8192 AS dst_pages;
+ heap_pages | pkey_pages | dst_pages 
+------------+------------+-----------
+       2976 |       1511 |       768
+(1 row)
+
+-- SQL/PGQ, if this build has it.
+CREATE PROPERTY GRAPH social VERTEX TABLES (users)
+  EDGE TABLES (follows SOURCE KEY (src) REFERENCES users (id)
+    DESTINATION KEY (dst) REFERENCES users (id));
+psql:pg.sql:28: ERROR:  syntax error at or near "PROPERTY"
+LINE 1: CREATE PROPERTY GRAPH social VERTEX TABLES (users)
+               ^
+SELECT * FROM GRAPH_TABLE (social
+  MATCH (a IS users WHERE a.id = 4242)-[e IS follows]->(b IS users)
+  COLUMNS (b.id, b.name));
+psql:pg.sql:31: ERROR:  syntax error at or near "MATCH"
+LINE 2:   MATCH (a IS users WHERE a.id = 4242)-[e IS follows]->(b IS...
+          ^
+-- One hop: a join.
+SELECT u.id, u.name, u.city, f.since FROM follows f
+  JOIN users u ON u.id = f.dst WHERE f.src = 4242 ORDER BY u.id;
+  id   | name |  city   |        since        
+-------+------+---------+---------------------
+    34 | Dika | Osaka   | 2026-12-19 00:00:00
+ 11211 | Andi | Nairobi | 2026-12-19 00:00:00
+ 29031 | Losu | Recife  | 2026-12-19 00:00:00
+ 39344 | Peka | Cork    | 2026-12-19 00:00:00
+ 71372 | Orzu | Nairobi | 2026-12-19 00:00:00
+(5 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+SELECT u.id, u.name, u.city, f.since FROM follows f
+  JOIN users u ON u.id = f.dst WHERE f.src = 4242;
+                                 QUERY PLAN                                  
+-----------------------------------------------------------------------------
+ Nested Loop (actual rows=5.00 loops=1)
+   Buffers: shared hit=19
+   ->  Index Scan using follows_pkey on follows f (actual rows=5.00 loops=1)
+         Index Cond: (src = 4242)
+         Index Searches: 1
+         Buffers: shared hit=4
+   ->  Index Scan using users_pkey on users u (actual rows=1.00 loops=5)
+         Index Cond: (id = f.dst)
+         Index Searches: 5
+         Buffers: shared hit=15
+ Planning:
+   Buffers: shared hit=14
+(12 rows)
+
+-- A celebrity's followers.
+SELECT count(*) FROM follows WHERE dst = 7;
+ count 
+-------
+  1325
+(1 row)
+
+-- Friends of friends: walks, and distinct users.
+SELECT count(*) FROM follows f1, follows f2
+  WHERE f1.src = 4242 AND f2.src = f1.dst;
+ count 
+-------
+    19
+(1 row)
+
+SELECT count(DISTINCT f2.dst) FROM follows f1, follows f2
+  WHERE f1.src = 4242 AND f2.src = f1.dst;
+ count 
+-------
+    19
+(1 row)
+
+-- Walks of one to three hops, and of one to six: recursive CTEs.
+WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL
+  SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v
+  WHERE w.d < 3)
+SELECT count(*), count(DISTINCT v) FROM w WHERE d >= 1;
+ count | count 
+-------+-------
+   126 |   121
+(1 row)
+
+EXPLAIN (ANALYZE, BUFFERS, COSTS OFF, TIMING OFF, SUMMARY OFF)
+WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL
+  SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v
+  WHERE w.d < 3)
+SELECT count(*) FROM w WHERE d >= 1;
+                                           QUERY PLAN                                            
+-------------------------------------------------------------------------------------------------
+ Aggregate (actual rows=1.00 loops=1)
+   Buffers: shared hit=76
+   CTE w
+     ->  Recursive Union (actual rows=127.00 loops=1)
+           Storage: Memory  Maximum Storage: 36kB
+           Buffers: shared hit=76
+           ->  Result (actual rows=1.00 loops=1)
+           ->  Nested Loop (actual rows=31.50 loops=4)
+                 Buffers: shared hit=76
+                 ->  WorkTable Scan on w w_1 (actual rows=6.25 loops=4)
+                       Filter: (d < 3)
+                       Rows Removed by Filter: 26
+                 ->  Index Only Scan using follows_pkey on follows f (actual rows=5.04 loops=25)
+                       Index Cond: (src = w_1.v)
+                       Heap Fetches: 0
+                       Index Searches: 25
+                       Buffers: shared hit=76
+   ->  CTE Scan on w (actual rows=126.00 loops=1)
+         Filter: (d >= 1)
+         Rows Removed by Filter: 1
+         Storage: Memory  Maximum Storage: 20kB
+         Buffers: shared hit=76
+(22 rows)
+
+WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL
+  SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v
+  WHERE w.d < 6)
+SELECT count(*) FROM w WHERE d >= 1;
+ count 
+-------
+ 19645
+(1 row)
+
+-- PostgreSQL 14's CYCLE clause marks a walk that comes back to a user
+-- it has seen, and stops it there: paths, not walks.
+WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL
+  SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v
+  WHERE w.d < 6) CYCLE v SET looped USING path
+SELECT count(*) FILTER (WHERE NOT looped) AS paths,
+  count(*) FILTER (WHERE looped) AS cut FROM w WHERE d >= 1;
+ paths | cut 
+-------+-----
+ 19124 |  83
+(1 row)
+
+-- No bound: UNION ALL goes on until something stops it.
+SET statement_timeout = '20s';
+SET
+WITH RECURSIVE w(v) AS (SELECT 4242 UNION ALL
+  SELECT f.dst FROM w JOIN follows f ON f.src = w.v)
+SELECT count(*) FROM (SELECT v FROM w LIMIT 1000000) x;
+  count  
+---------
+ 1000000
+(1 row)
+
+RESET statement_timeout;
+RESET
+-- UNION keeps each user once, so it ends.
+WITH RECURSIVE r(v) AS (SELECT 4242 UNION
+  SELECT f.dst FROM r JOIN follows f ON f.src = r.v)
+SELECT count(*) FROM r;
+ count 
+-------
+ 98318
+(1 row)
+
+#### pass 3: timings (full output, the script and the hyperfine runs in results/raw/ch17-timing-dbv12.txt); medians, warm cache, release build, one process per run
+load, platodb, this chapter's Gen::konst (follows example, INSERTs of 1,000): n=10 median 4335.759 ms, min 4320.173, max 4601.314, mean 4371.816, total 43.718 s
+load, platodb, chapter 16's Gen::konst (the same example): n=10 median 50362.092 ms, min 50029.001, max 50798.110, mean 50356.091, total 503.561 s
+load, SQLite 3.54.1 (follows-sqlite.sql, one transaction): n=10 median 1870.409 ms, min 1834.449, max 1904.073, mean 1866.342, total 18.663 s
+platodb SELECT 1: n=1000 median 1.820 ms, min 1.709, max 2.674, mean 1.867, total 1.867 s
+sqlite3 SELECT 1: n=1000 median 1.314 ms, min 1.253, max 1.766, mean 1.322, total 1.322 s
+psql SELECT 1: n=1000 median 35.414 ms, min 33.025, max 42.130, mean 35.558, total 35.558 s
+two hops, platodb pattern: n=1000 median 2.407 ms, min 2.234, max 3.482, mean 2.430, total 2.430 s
+two hops, SQLite 3.54.1 join: n=1000 median 1.350 ms, min 1.288, max 1.785, mean 1.357, total 1.357 s
+two hops, PostgreSQL 19 join: n=1000 median 37.111 ms, min 35.174, max 44.188, mean 37.167, total 37.167 s
+1 to 3 hops, platodb pattern: n=1000 median 2.558 ms, min 2.388, max 2.944, mean 2.582, total 2.582 s
+1 to 3 hops, SQLite 3.54.1 recursive CTE: n=1000 median 1.545 ms, min 1.466, max 1.927, mean 1.550, total 1.550 s
+1 to 3 hops, PostgreSQL 19 recursive CTE: n=1000 median 36.449 ms, min 34.873, max 42.745, mean 36.534, total 36.534 s
+1 to 6 hops, platodb pattern: n=10 median 40.240 ms, min 39.748, max 41.656, mean 40.516, total 0.405 s
+1 to 6 hops, SQLite 3.54.1 recursive CTE: n=10 median 18.707 ms, min 18.505, max 19.076, mean 18.714, total 0.187 s
+1 to 6 hops, PostgreSQL 19 recursive CTE: n=10 median 54.040 ms, min 53.734, max 55.312, mean 54.387, total 0.544 s
+$ pgbench -n -c 1 -t 1000 -f q.sql ch17t   (SELECT count(*) FROM follows f1, follows f2 WHERE f1.src = 4242 AND f2.src = f1.dst)
+latency average = 0.238 ms
+$ pgbench -n -c 1 -t 1000 -f q.sql ch17t   (WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 3) SELECT count(*) FROM w WHERE d >= 1)
+latency average = 0.294 ms
+$ pgbench -n -c 1 -t 1000 -f q.sql ch17t   (WITH RECURSIVE w(v, d) AS (SELECT 4242, 0 UNION ALL SELECT f.dst, w.d + 1 FROM w JOIN follows f ON f.src = w.v WHERE w.d < 6) SELECT count(*) FROM w WHERE d >= 1)
+latency average = 14.763 ms
+#### the verifier's scripts for passes 1 and 2
+# VM dbv12, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 08:26 UTC
+$ cat v17.sh
+#!/bin/bash
+# Verifier's pass 1 for chapter 17 on dbv12: fmt, clippy (native and
+# wasm32-wasip2), build.sh, the round trip, suite and graph tests,
+# run.sh with SQLite, chapter 11's verdicts on both builds, platodb
+# check, and the commands of results/raw/ch17-extras-mac.txt. Every step
+# prints its command and exit.
+cd ~/code/platodb
+P=$HOME/code/platodb/target/release/platodb
+step() { echo "== $1"; }
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+F='grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"'
+step machine
+r 'nproc; free -g | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code'
+step tools
+r 'cd ~/code/platodb && rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr "\n" " "; echo; wasmtime --version; sqlite3 --version | cut -d" " -f1-2; psql --version'
+step 'cargo fmt --all --check'
+r 'cargo fmt --all --check'
+step 'cargo clippy (native)'
+r 'cargo clippy --workspace --all-targets --locked -- -D warnings'
+step 'cargo clippy (wasm32-wasip2)'
+r 'cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings'
+step './build.sh (cargo build + cargo test)'
+r 'cd ../ch17-graph && ./build.sh'
+step 'tests passed, summed'
+r 'cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6} END {print p\" passed, \"f\" failed\"}"'
+step 'the parser round trip, the suite and the graph tests'
+r "cargo test --locked -p platodb-sql --test roundtrip -- --nocapture 2>&1 | $F"
+r "cargo test --locked -p platodb-conformance --test suite -- --nocapture 2>&1 | $F"
+r "cargo test --locked -p platodb --test graphs -- --nocapture 2>&1 | $F"
+r "cargo test --locked -p platodb-sql --lib konst 2>&1 | $F"
+step './run.sh'
+r 'cd ../ch17-graph && SQLITE3=sqlite3 ./run.sh'
+step 'story and suite files'
+W=$HOME/code/ch17-graph/work
+r "wc -l $W/story-native.txt $W/story-wasm.txt $W/suite-native.txt $W/suite-wasm.txt; cksum $W/story-native.txt $W/story-wasm.txt $W/suite-native.txt $W/suite-wasm.txt $W/native/follows-pg.tsv $W/wasm/follows-pg.tsv $W/native/users-pg.tsv $W/wasm/users-pg.tsv $W/native/follows-sqlite.sql $W/wasm/follows-sqlite.sql"
+step 'chapter 11 verdicts on this build (native)'
+r "rm -rf ~/vd && mkdir -p ~/vd && cd ~/code/ch09-bytecode && $HOME/code/platodb/target/release/platodb-conformance --verdicts ~/vd/verdicts.txt insert.pasm rotate.pasm scan.pasm"
+step 'the same, wasm32-wasip2'
+r "cd ~/code/ch09-bytecode && wasmtime run --dir . --dir ~/vd::out $HOME/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm --verdicts out/verdicts-wasm.txt insert.pasm rotate.pasm scan.pasm"
+step 'verdict files'
+r 'cmp ~/vd/verdicts.txt ~/vd/verdicts-wasm.txt && echo identical; wc -l ~/vd/verdicts.txt; cksum ~/vd/verdicts.txt'
+step 'platodb check on the story database'
+r "cd $W/native && $P check follows.db"
+step 'extras (results/raw/ch17-extras-mac.txt), in work/native after run.sh'
+cd "$W/native"
+e() { echo "\$ platodb ${*:2}"; "$@" 2>&1; echo "[exit $?]"; }
+ep() { echo "\$ PLATODB_PAGES=1 platodb ${*:2}"; PLATODB_PAGES=1 "$@" 2>&1; echo "[exit $?]"; }
+e $P debug key 4242
+e $P debug key 4241 72728
+e $P debug key 4242 34
+e $P debug key 4242 11211
+e $P debug key 4242 71372
+e $P debug key 4243 64
+e $P debug key 42420 7
+J="SELECT u.id, u.name, u.city, f.since FROM users a, follows f, users u WHERE a.id = 4242 AND f.src = a.id AND u.id = f.dst"
+e $P sql follows.db "EXPLAIN QUERY PLAN $J"
+ep $P sql follows.db "$J"
+e $P sql follows.db "SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)<-[e]-(b) COLUMNS (b.id, e.since))"
+e $P sql follows.db "SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)->{3}(b) COLUMNS (b.id))"
+e $P sql follows.db "SELECT count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)->{2}(b) COLUMNS (b.id))"
+e $P sql follows.db "SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[e]-(b) COLUMNS (b.id))"
+e $P sql follows.db "SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4242)-[e]->{1,3}(b) COLUMNS (b.id))"
+e $P sql follows.db "SELECT * FROM social"
+r "$P catalog follows.db | grep -i graph"
+step 'the two-table join of 17.5 (90 instructions, 74 page fetches) and 17.6 friends of friends with GROUP BY'
+ep $P sql follows.db "SELECT u.id, u.name, u.city, f.since FROM follows f JOIN users u ON u.id = f.dst WHERE f.src = 4242"
+step done
+$ cat pg17.sh
+#!/bin/bash
+# Verifier's pass 2: code/ch17-graph/pg.sql on this VM's PostgreSQL 19,
+# a new scratch database ch17 (dropped afterwards), users-pg.tsv and
+# follows-pg.tsv from run.sh's work/native, pg.sql copied beside them
+# (its \copy reads the files from the current folder).
+set -e
+sudo -u postgres psql -X -q -c "DO \$\$BEGIN CREATE ROLE \"$USER\" SUPERUSER LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END\$\$"
+sudo -u postgres dropdb --if-exists ch17
+sudo -u postgres createdb -O "$USER" ch17
+rm -rf ~/pg17 && mkdir ~/pg17 && cd ~/pg17
+cp ~/code/ch17-graph/work/native/users-pg.tsv ~/code/ch17-graph/work/native/follows-pg.tsv ~/code/ch17-graph/pg.sql .
+echo '$ psql -X -a -d ch17 -f pg.sql   (in the folder of users-pg.tsv and follows-pg.tsv)'
+psql -X -a -d ch17 -f pg.sql 2>&1
+sudo -u postgres dropdb ch17
+#### check-listings (Mac, worktree of tag ch17)
+$ python3 code/tools/check-listings.py ch17-graph.md
+1 chapter(s), 0 listing problem(s)

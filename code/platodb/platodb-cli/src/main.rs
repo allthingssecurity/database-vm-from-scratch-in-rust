@@ -13,7 +13,9 @@
 //! of the SQL front end; chapter 14 makes `check` check every index
 //! against its table, and gives `sql` sort memory (PLATODB_SORT_MEM),
 //! page counts (PLATODB_PAGES) and reference intrinsics
-//! (PLATODB_REFERENCE). Later chapters add `serve`.
+//! (PLATODB_REFERENCE); chapter 18 adds `txn`, requests of several front
+//! ends as one transaction, and the cross-model crash loop. Later
+//! chapters add `serve`.
 #![forbid(unsafe_code)]
 
 mod crash;
@@ -29,6 +31,7 @@ mod sqlcrash;
 mod tree;
 mod vm;
 mod wal;
+mod xcrash;
 
 use std::process::ExitCode;
 
@@ -56,6 +59,9 @@ usage: platodb [--version | --help]
        platodb sql FILE [STATEMENTS]   SQL statements, or read from stdin;
                                 PLATODB_SORT_MEM=BYTES, PLATODB_PAGES=1,
                                 PLATODB_REFERENCE=1
+       platodb txn FILE [explain]     requests from stdin, one a line (sql
+                                STATEMENT, or put|del|get KEYSPACE ...),
+                                as one transaction
        platodb session FILE [busy=MS]  transactions, one command a line
        platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
        platodb disasm PROGRAM.pbc      a program as assembly
@@ -94,6 +100,9 @@ usage: platodb [--version | --help]
                                        the same with SQL and two indexes
        platodb debug verify FILE [seed=S min=N max=M]
                                        the writer's file against its model
+       platodb debug xcrash FILE [kills=N seed=S max_ms=M]
+                                       kill a writer of transactions over
+                                       four models N times, check
        platodb debug hermitage DIR [sqlite=PATH only=TEST]
                                        isolation tests, two processes
        platodb debug plant FILE NAME PROGRAM  store a program unverified";
@@ -113,6 +122,8 @@ enum Command {
     Session(Vec<String>),
     /// Chapter 13: `sql FILE [STATEMENTS]`.
     Sql(Vec<String>),
+    /// Chapter 18: `txn FILE [explain]`.
+    Txn(Vec<String>),
     /// `asm`, `disasm`, `run`: the virtual machine (chapter 9); `verify`,
     /// `store`, `call`, `programs` (chapter 11).
     Vm(String, Vec<String>),
@@ -139,6 +150,7 @@ fn parse(args: &[String]) -> Command {
         }
         Some("session") if args.len() >= 2 => Command::Session(rest()),
         Some("sql") if args.len() >= 2 => Command::Sql(rest()),
+        Some("txn") if args.len() >= 2 => Command::Txn(rest()),
         Some(
             c @ ("asm" | "disasm" | "run" | "verify" | "store" | "call"
             | "programs"),
@@ -148,7 +160,7 @@ fn parse(args: &[String]) -> Command {
         }
         Some(
             other @ ("init" | "inspect" | "debug" | "kv" | "check" | "wal"
-            | "checkpoint" | "session" | "sql"),
+            | "checkpoint" | "session" | "sql" | "txn"),
         ) => Command::Unknown(format!("{other} {}", rest().join(" "))),
         Some(other) => Command::Unknown(other.to_string()),
     }
@@ -186,6 +198,7 @@ fn main() -> ExitCode {
         },
         Command::Session(args) => session::run(&args),
         Command::Sql(args) => sql::run(&args),
+        Command::Txn(args) => sql::txn(&args),
         Command::Vm(cmd, args) => match cmd.as_str() {
             "asm" => vm::asm(&args),
             "disasm" => vm::disasm(&args),

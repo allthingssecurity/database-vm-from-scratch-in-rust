@@ -37,6 +37,8 @@ pub fn run(tool: &str, args: &[String]) -> Result<(), String> {
         "verify" => crate::crash::verify(args),
         "sqlwriter" => crate::sqlcrash::writer(args),
         "sqlcrash" => crate::sqlcrash::crash(args),
+        "xwriter" => crate::xcrash::writer(args),
+        "xcrash" => crate::xcrash::crash(args),
         "hermitage" => crate::hermitage::run(args),
         "plant" => crate::vm::plant(args),
         _ => Err(format!("unknown debug tool '{tool}'")),

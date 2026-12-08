@@ -1,0 +1,304 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 07:56 UTC. Builds niced (-j4). Counts, no timings. Run twice, without and with the Gen::konst fix (warstories-ch17.md): the two outputs are byte-identical.
+$ SQLITE3=sqlite3 code/ch17-graph/run.sh   (sqlite3 3.54.1, Homebrew)
+== native build
+-- 100,000 users and who follows whom
+100000 users, 700300 instructions
+550068 follows, 3302061 instructions
+follows.db: ok, 650070 keys, height 3; pages: 3521 tree, 0 overflow, 0 free
+-- one hop, as chapter 15 wrote it: a join
+columns: id int, name text, city text, since timestamp
+(34, 'Dika', 'Osaka', ts:1797638400000000)
+(11211, 'Andi', 'Nairobi', ts:1797638400000000)
+(29031, 'Losu', 'Recife', ts:1797638400000000)
+(39344, 'Peka', 'Cork', ts:1797638400000000)
+(71372, 'Orzu', 'Nairobi', ts:1797638400000000)
+5 rows, 0 changes, 90 instructions, 74 page fetches
+-- the graph: a definition over the two tables
+; CREATE PROPERTY GRAPH is a host operation, not a program:
+; put ('social', definition) in platodb_graph
+; create keyspace follows_dst (int, int, int) -> (bytes), one entry per row of follows
+; definition: CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))
+created property graph social, index follows_dst on follows (550068 entries)
+columns: definition text
+('CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))')
+1 row, 0 changes, 8 instructions
+follows.db: index follows_dst on follows: ok, 550068 entries for 550068 rows
+-- one hop, as a pattern
+1 graph social: seek users AS a by its key (a.id = 4242)
+2 expand a -[e IS follows]-> b by follows's key, then seek users AS b by its key
+columns: id int, name text, city text, since timestamp
+(34, 'Dika', 'Osaka', ts:1797638400000000)
+(11211, 'Andi', 'Nairobi', ts:1797638400000000)
+(29031, 'Losu', 'Recife', ts:1797638400000000)
+(39344, 'Peka', 'Cork', ts:1797638400000000)
+(71372, 'Orzu', 'Nairobi', ts:1797638400000000)
+5 rows, 0 changes, 87 instructions, 115 page fetches, 5 pairs sorted, 5 edges expanded
+.program select.graph_table
+.const k0 4242
+.cursor c0 users read
+.cursor c1 follows read
+.sorter c2
+.cursor c3 users read
+.result id int
+.result name text
+.result city text
+.result since timestamp
+
+        load r9, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        open c3                      ; 4
+        make_key r10, r9..r9         ; 5
+        seek_eq c0, r10, L26         ; 6
+        key r11, c0                  ; 7
+        key_column r4, r11, 0        ; 8
+        expand c2, c1, r4            ; 9
+        first c2, L26                ; 10
+L11:    key r12, c2                  ; 11
+        key_column r6, r12, 1        ; 12
+        value r13, c2                ; 13
+        column r5, r13, 0            ; 14
+        make_key r14, r6..r6         ; 15
+        seek_eq c3, r14, L25         ; 16
+        value r15, c3                ; 17
+        column r7, r15, 0            ; 18
+        column r8, r15, 1            ; 19
+        move r0, r6                  ; 20
+        move r1, r7                  ; 21
+        move r2, r8                  ; 22
+        move r3, r5                  ; 23
+        emit r0..r3                  ; 24
+L25:    next c2, L11                 ; 25
+L26:    halt                         ; 26
+-- expand and its reference program
+columns: id int, name text, city text, since timestamp
+(34, 'Dika', 'Osaka', ts:1797638400000000)
+(11211, 'Andi', 'Nairobi', ts:1797638400000000)
+(29031, 'Losu', 'Recife', ts:1797638400000000)
+(39344, 'Peka', 'Cork', ts:1797638400000000)
+(71372, 'Orzu', 'Nairobi', ts:1797638400000000)
+5 rows, 0 changes, 122 instructions, 115 page fetches, 5 pairs sorted
+.program select.graph_table
+.const k0 4242
+.cursor c0 users read
+.cursor c1 follows read
+.sorter c2
+.cursor c3 users read
+.result id int
+.result name text
+.result city text
+.result since timestamp
+
+        load r9, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        open c3                      ; 4
+        make_key r10, r9..r9         ; 5
+        seek_eq c0, r10, L34         ; 6
+        key r11, c0                  ; 7
+        key_column r4, r11, 0        ; 8
+        open c2                      ; 9
+        make_key r18, r4..r4         ; 10
+        seek_ge c1, r18, L18         ; 11
+L12:    key r17, c1                  ; 12
+        starts_with r19, r17, r18    ; 13
+        jump_if_not r19, L18         ; 14
+        value r16, c1                ; 15
+        put c2, r17, r16             ; 16
+        next c1, L12                 ; 17
+L18:    first c2, L34                ; 18
+L19:    key r12, c2                  ; 19
+        key_column r6, r12, 1        ; 20
+        value r13, c2                ; 21
+        column r5, r13, 0            ; 22
+        make_key r14, r6..r6         ; 23
+        seek_eq c3, r14, L33         ; 24
+        value r15, c3                ; 25
+        column r7, r15, 0            ; 26
+        column r8, r15, 1            ; 27
+        move r0, r6                  ; 28
+        move r1, r7                  ; 29
+        move r2, r8                  ; 30
+        move r3, r5                  ; 31
+        emit r0..r3                  ; 32
+L33:    next c2, L19                 ; 33
+L34:    halt                         ; 34
+-- backwards: a celebrity's followers
+1 graph social: seek users AS c by its key (c.id = 7) (actual 1 row)
+2 expand c <-[follows]- f by index follows_dst (actual 1325 rows)
+then aggregate
+run: 1 row, 5316 instructions, 4025 page fetches, 1325 edges expanded
+columns: count int
+(1325)
+1 row, 0 changes, 5316 instructions, 4079 page fetches, 1325 pairs sorted, 1325 edges expanded
+-- two hops: friends of friends
+columns: count int
+(19)
+1 row, 0 changes, 118 instructions, 199 page fetches, 24 pairs sorted, 24 edges expanded
+columns: count int
+(19)
+1 row, 0 changes, 165 instructions, 114 page fetches
+1 graph social: seek users AS a by its key (a.id = 4242) (actual 1 row)
+2 expand a -[follows]-> b by follows's key (actual 5 rows)
+3 expand b -[follows]-> c by follows's key (actual 19 rows)
+then group by, in a sorter
+run: 19 rows, 382 instructions, 113 page fetches, 24 edges expanded
+-- walks of one to three hops
+1 graph social: seek users AS a by its key (a.id = 4242)
+2 walk a -[follows]->{1,3} b by follows's key
+then aggregate
+columns: count int
+(126)
+1 row, 0 changes, 1200 instructions, 566 page fetches, 252 pairs sorted, 126 edges expanded
+.program select.graph_table
+.const k0 4242
+.const k1 0
+.const k2 1
+.cursor c0 users read
+.cursor c1 follows read
+.sorter c2
+.sorter c3
+.sorter c4
+.sorter c5
+.result count int
+
+        load r3, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        load r4, k1                  ; 4
+        load r5, k2                  ; 5
+        move r7, r4                  ; 6
+        make_key r9, r3..r3          ; 7
+        seek_eq c0, r9, L38          ; 8
+        key r10, c0                  ; 9
+        key_column r1, r10, 0        ; 10
+        open c5                      ; 11
+        expand c2, c1, r1            ; 12
+        first c2, L33                ; 13
+L14:    key r11, c2                  ; 14
+        key_column r12, r11, 1       ; 15
+        make_key r13, r12..r12       ; 16
+        put c5, r13, r13             ; 17
+        expand c3, c1, r12           ; 18
+        first c3, L32                ; 19
+L20:    key r14, c3                  ; 20
+        key_column r15, r14, 1       ; 21
+        make_key r16, r15..r15       ; 22
+        put c5, r16, r16             ; 23
+        expand c4, c1, r15           ; 24
+        first c4, L31                ; 25
+L26:    key r17, c4                  ; 26
+        key_column r18, r17, 1       ; 27
+        make_key r19, r18..r18       ; 28
+        put c5, r19, r19             ; 29
+        next c4, L26                 ; 30
+L31:    next c3, L20                 ; 31
+L32:    next c2, L14                 ; 32
+L33:    first c5, L38                ; 33
+L34:    key r20, c5                  ; 34
+        key_column r2, r20, 0        ; 35
+        add r7, r7, r5               ; 36
+        next c5, L34                 ; 37
+L38:    move r0, r7                  ; 38
+        emit r0..r0                  ; 39
+        halt                         ; 40
+1 graph social: seek users AS a by its key (a.id = 4242) (actual 1 row)
+2 walk a -[follows]->{1,3} b by follows's key (actual 126 rows)
+then group by, in a sorter
+run: 121 rows, 2937 instructions, 512 page fetches, 126 edges expanded
+columns: count int
+(126)
+1 row, 0 changes, 2081 instructions, 566 page fetches, 252 pairs sorted
+-- six hops, and fuel
+columns: count int
+(19645)
+1 row, 0 changes, 183953 instructions, 77098 page fetches, 39290 pairs sorted, 19645 edges expanded
+columns: count int
+error 54000: instruction 47 (put c8, r28, r28): the run used up its fuel of 100000 instructions
+platodb: 1 statement failed
+-- no bound
+error 0A000: a quantifier with no upper bound is not supported in platodb
+LINE 2:   MATCH (a WHERE a.id = 4242)-[IS follows]->{1,}(b) COLUMNS (b.id))
+                                                       ^
+platodb: 1 statement failed
+chase.pasm: rejected 42P13: instruction 7 (jump L2): a jump back to instruction 2 must be a cursor step (next, prev) or a counted loop (loop)
+platodb: 1 program rejected
+(10)
+(9)
+(10)
+platodb: error 54000: instruction 2 (expand c1, c0, r0): the run used up its fuel of 2000 instructions
+follows.db: ok, 1200141 keys, height 3; pages: 8193 tree, 0 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 230 lines
+and wrote the same follows
+== the conformance suite
+35 files, 634 cases: all pass
+transcript: 2901 lines, crc32c 50502b16
+== the same, wasm32-wasip2 build
+35 files, 634 cases: all pass
+transcript: 2901 lines, crc32c 50502b16
+suite: native and wasm identical, 2901 lines
+== the same walks in SQLite, as recursive CTEs
+3.54.1 2026-10-16 14
+100000
+550068
+5715
+7191
+QUERY PLAN
+|--SEARCH f USING PRIMARY KEY (src=?)
+`--SEARCH u USING INTEGER PRIMARY KEY (rowid=?)
+34|Dika
+11211|Andi
+29031|Losu
+39344|Peka
+71372|Orzu
+VM-steps: 43
+QUERY PLAN
+`--SEARCH follows USING COVERING INDEX follows_dst (dst=?)
+1325
+VM-steps: 3986
+QUERY PLAN
+|--SEARCH f1 USING PRIMARY KEY (src=?)
+`--SEARCH f2 USING PRIMARY KEY (src=?)
+19
+VM-steps: 94
+QUERY PLAN
+|--CO-ROUTINE w
+|  |--SETUP
+|  |  `--SCAN CONSTANT ROW
+|  `--RECURSIVE STEP
+|     |--SCAN w
+|     `--SEARCH f USING PRIMARY KEY (src=?)
+`--SCAN w
+126
+VM-steps: 3161
+QUERY PLAN
+|--CO-ROUTINE w
+|  |--SETUP
+|  |  `--SCAN CONSTANT ROW
+|  `--RECURSIVE STEP
+|     |--SCAN w
+|     `--SEARCH f USING PRIMARY KEY (src=?)
+|--USE TEMP B-TREE FOR count(DISTINCT)
+`--SCAN w
+121
+VM-steps: 3651
+QUERY PLAN
+|--CO-ROUTINE w
+|  |--SETUP
+|  |  `--SCAN CONSTANT ROW
+|  `--RECURSIVE STEP
+|     |--SCAN w
+|     `--SEARCH f USING PRIMARY KEY (src=?)
+`--SCAN w
+19645
+VM-steps: 485781
+-- UNION ALL with no bound goes on until something stops it
+1000000
+VM-steps: 52841734
+-- UNION keeps each user once, so it ends: everyone reachable
+98318
+VM-steps: 4474292

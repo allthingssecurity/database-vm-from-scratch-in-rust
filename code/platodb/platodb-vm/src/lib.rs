@@ -10,6 +10,8 @@
 //! declare their results (`.result`), which the verifier checks.
 //! Chapter 16: documents: the `json` type, the SQL/JSON path language
 //! (`jsonpath`) and item cursors over the parts of a document.
+//! Chapter 18: linking (`link`), the programs of several requests, from
+//! any front ends, as one program and one transaction.
 #![forbid(unsafe_code)]
 
 pub mod asm;
@@ -21,6 +23,7 @@ pub mod input;
 pub mod interp;
 pub mod intrinsic;
 pub mod jsonpath;
+pub mod link;
 pub mod op;
 pub mod program;
 mod sort;
@@ -35,6 +38,7 @@ pub use disasm::disassemble;
 pub use hash::MAX_BATCHES;
 pub use host::{Fixed, Host};
 pub use interp::{Run, Stats, VmError, run, run_unverified};
+pub use link::link;
 pub use op::{Instr, Op};
 pub use program::{LoadError, Program, ResultCol};
 pub use sort::PAIR_COST;

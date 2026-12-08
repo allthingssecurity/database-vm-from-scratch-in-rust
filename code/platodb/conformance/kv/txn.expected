@@ -1,0 +1,151 @@
+> create sessions key=text value=int,timestamp
+created sessions (text) -> (int, timestamp)
+> create user_sessions key=int,text
+created user_sessions (int, text) -> ()
+> sql CREATE TABLE users (id int PRIMARY KEY, name text, city text)
+created table users (int) -> (text, text)
+> sql CREATE TABLE follows (src int, dst int, PRIMARY KEY (src, dst))
+created table follows (int, int) -> ()
+> sql CREATE COLLECTION profiles
+created table profiles (int) -> (json)
+> sql CREATE GRAPH social EDGE follows FROM users TO users
+created property graph social, index follows_dst on follows (0 entries)
+> sql INSERT INTO users VALUES (1, 'Ana', 'Pune'), (2, 'Ben', 'Cork')
+0 rows, 2 changes
+> explain txn sql INSERT INTO users VALUES (3, 'Chi', 'Pune') ; sql INSERT INTO follows VALUES (3, 1) ; sql INSERT INTO profiles VALUES (3, '{"bio": "Chi plays go"}') ; put sessions 'Qc' 3 ts:10 ; put user_sessions 3 'Qc'
+.program transaction
+.reg r0 int
+.reg r1 text
+.reg r2 text
+.reg r3 bytes
+.reg r4 bytes
+.reg r5 int
+.reg r6 int
+.reg r7 bytes
+.reg r8 bytes
+.reg r9 bytes
+.reg r10 int
+.reg r11 int
+.reg r12 int
+.reg r13 bytes
+.reg r14 int
+.reg r15 json
+.reg r16 bytes
+.reg r17 bytes
+.param r18 text
+.param r19 int
+.param r20 timestamp
+.reg r21 bytes
+.reg r22 bytes
+.param r23 int
+.param r24 text
+.reg r25 bytes
+.reg r26 bytes
+.const k0 3
+.const k1 'Chi'
+.const k2 'Pune'
+.const k3 x'00'
+.const k4 3
+.const k5 1
+.const k6 3
+.const k7 json'{"bio": "Chi plays go"}'
+.const k8 x'00'
+.cursor c0 users write
+.cursor c1 follows write
+.cursor c2 follows_dst write
+.cursor c3 profiles write
+.cursor c4 sessions write
+.cursor c5 user_sessions write
+
+        begin write                  ; 0
+        open c0                      ; 1
+        load r0, k0                  ; 2
+        load r1, k1                  ; 3
+        load r2, k2                  ; 4
+        make_key r3, r0..r0          ; 5
+        make_row r4, r1..r2          ; 6
+        insert c0, r3, r4            ; 7
+        open c1                      ; 8
+        open c2                      ; 9
+        load r8, k3                  ; 10
+        load r5, k4                  ; 11
+        load r6, k5                  ; 12
+        make_key r7, r5..r6          ; 13
+        insert c1, r7, r8            ; 14
+        move r10, r6                 ; 15
+        move r11, r5                 ; 16
+        move r12, r6                 ; 17
+        make_key r9, r10..r12        ; 18
+        make_row r13, r7..r7         ; 19
+        insert c2, r9, r13           ; 20
+        open c3                      ; 21
+        load r14, k6                 ; 22
+        load r15, k7                 ; 23
+        make_key r16, r14..r14       ; 24
+        make_row r17, r15..r15       ; 25
+        insert c3, r16, r17          ; 26
+        open c4                      ; 27
+        make_key r21, r18..r18       ; 28
+        make_row r22, r19..r20       ; 29
+        put c4, r21, r22             ; 30
+        open c5                      ; 31
+        make_key r25, r23..r24       ; 32
+        load r26, k8                 ; 33
+        put c5, r25, r26             ; 34
+        halt                         ; 35
+> txn sql INSERT INTO users VALUES (3, 'Chi', 'Pune') ; sql INSERT INTO follows VALUES (3, 1) ; sql INSERT INTO profiles VALUES (3, '{"bio": "Chi plays go"}') ; put sessions 'Qc' 3 ts:10 ; put user_sessions 3 'Qc'
+0 rows, 6 changes
+> sql SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 3)-[e]->(b) COLUMNS (a.name, b.name AS follows))
+columns: name text, follows text
+('Chi', 'Ana')
+1 row, 0 changes
+> sql SELECT JSON_VALUE(doc, '$.bio') FROM profiles
+columns: json_value text
+('Chi plays go')
+1 row, 0 changes
+> scan user_sessions prefix 3
+(3, 'Qc')
+1 row, 0 changes
+> txn sql INSERT INTO users VALUES (4, 'Dev', 'Osaka') ; sql INSERT INTO follows VALUES (4, 1) ; sql INSERT INTO profiles VALUES (3, '{}') ; put sessions 'Qd' 4 ts:20 ; put user_sessions 4 'Qd'
+error 23505: instruction 26 (insert c3, r16, r17): duplicate key value violates unique constraint "profiles": key (3) already exists
+> sql SELECT count(*) FROM users
+columns: count int
+(3)
+1 row, 0 changes
+> sql SELECT count(*) FROM follows
+columns: count int
+(1)
+1 row, 0 changes
+> scan sessions
+('Qc', 3, ts:10)
+1 row, 0 changes
+> txn sql INSERT INTO users VALUES (4, 'Dev', 'Osaka') ; sql INSERT INTO follows VALUES (4, 1) ; put sessions 'Qd' 4 ts:20 ; sql INSERT INTO users VALUES (1, 'Ana', 'Pune')
+error 23505: instruction 31 (insert c4, r22, r23): duplicate key value violates unique constraint "users": key (1) already exists
+> sql SELECT count(*) FROM users
+columns: count int
+(3)
+1 row, 0 changes
+> scan sessions
+('Qc', 3, ts:10)
+1 row, 0 changes
+> txn sql INSERT INTO users VALUES (4, 'Dev', 'Osaka') ; put sessions 'Qd' 'four' ts:20
+error 42804: r6 is int, the value is text
+> txn sql SELECT name FROM users WHERE id = 1 ; sql UPDATE users SET name = 'Ann' WHERE id = 1 ; sql SELECT name FROM users WHERE id = 1
+('Ana')
+('Ann')
+2 rows, 1 change
+> txn sql SELECT name FROM users WHERE id = 1 ; sql SELECT id, name FROM users WHERE id = 1
+error 0A000: request 2 returns other columns than the requests before it
+> txn get sessions 'Qc' ; del sessions 'Qc' ; get sessions 'Qc'
+(3, ts:10)
+1 row, 1 change
+> txn sql INSERT INTO users VALUES (5, 'Eve', 'Tartu') ; sql CREATE TABLE t (id int PRIMARY KEY)
+error 0A000: request 2 is not a program (CREATE, DROP, ANALYZE, EXPLAIN): it cannot be part of a transaction in platodb
+> txn sql INSERT INTO users VALUES (5, 'Eve', 'Tartu') ; sql INSERT INTO nowhere VALUES (1)
+error 42P01: table "nowhere" does not exist
+> txn put nowhere 1
+error 42P01: keyspace "nowhere" does not exist
+> sql SELECT count(*) FROM users
+columns: count int
+(3)
+1 row, 0 changes

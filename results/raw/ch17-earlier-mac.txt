@@ -1,0 +1,115 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 UTC. The earlier chapters' run.sh on the chapter 17 build, each with WORK set to a scratch folder and PLATODB_SYNC=off, wasmtime not on the PATH (their wasm parts skip), SQLITE3 not set. Run twice: with the Gen::konst fix of this chapter (codegen.rs at the ch17 snapshot) and with chapter 16's Gen::konst (the only change), the whole output of each kept. The last two lines of each run with the fix follow, then the comparison of the two runs.
+$ code/ch02-lab/run.sh   (exit 0)
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch03-format/run.sh   (exit 0)
+== the same new.db from the wasm32-wasip2 build
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch04-bufferpool/run.sh   (exit 0)
+== the same in WebAssembly (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch05-btree/run.sh   (exit 0)
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch06-wal/run.sh   (exit 0)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch07-txn/run.sh   (exit 0)
+ok
+1 = 1, 2 = 2
+$ code/ch08-durability/run.sh   (exit 0)
+per commit: median 13 us, p99 38 us, max 86 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+$ code/ch09-bytecode/run.sh   (exit 0)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch10-semantics/run.sh   (exit 0)
+2 rows, 0 changes, 8 instructions
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch11-verifier/run.sh   (exit 0)
+  their 70 steps made 266 checks unverified, 157 verified (0 of the fuel)
+verdicts: 10519 lines, crc32c 395e10b8
+$ code/ch12-catalog/run.sh   (exit 0)
+transcript: 2901 lines, crc32c 50502b16
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch13-sql/run.sh   (exit 0)
+transcript: 2901 lines, crc32c 50502b16
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch14-indexes/run.sh   (exit 0)
+transcript: 2901 lines, crc32c 50502b16
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch15-planner/run.sh   (exit 0)
+transcript: 2901 lines, crc32c 50502b16
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch16-documents/run.sh   (exit 0)
+transcript: 2901 lines, crc32c 50502b16
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+== the two runs compared (diff of the whole outputs, after replacing cargo test's 'finished in N s' and the shell's PID in 'line N: PID Killed')
+identical  ch02-lab.txt (142 lines)
+identical  ch03-format.txt (79 lines)
+identical  ch04-bufferpool.txt (69 lines)
+identical  ch05-btree.txt (195 lines)
+differ     ch06-wal.txt (468 lines)
+identical  ch07-txn.txt (156 lines)
+differ     ch08-durability.txt (16 lines)
+identical  ch09-bytecode.txt (147 lines)
+differ     ch10-semantics.txt (8 lines)
+identical  ch11-verifier.txt (79 lines)
+identical  ch12-catalog.txt (83 lines)
+identical  ch13-sql.txt (109 lines)
+differ     ch14-indexes.txt (12 lines)
+identical  ch15-planner.txt (145 lines)
+identical  ch16-documents.txt (152 lines)
+-- what differs, and why: each is a run-to-run difference the chapter itself prints (it differs between any two runs of the same build)
+ch06-wal: the kill -9 crash tests (where the writer was killed, its commit numbers, the WAL's random salt)
+ch08-durability: commit timings (commits/s, per-commit microseconds)
+ch10-semantics: now and random from the real clock and seed
+ch14-indexes: the 100-kill crash test (statements run before each kill, rows at a kill)
+-- ch08-durability, first lines of the diff
+25,26c25,26
+< 300 commits in 0.951 s: 315 commits/s, sync mode full
+< per commit: median 3013 us, p99 5043 us, max 8022 us
+---
+> 300 commits in 0.932 s: 322 commits/s, sync mode full
+> per commit: median 3008 us, p99 4889 us, max 5008 us
+-- ch10-semantics, the whole diff
+95,96c95,96
+< (-6767711345005341862, ts:1796630341847304)
+< (ts:1799222341847304)
+---
+> (-8593569629007106537, ts:1796630520064726)
+> (ts:1799222520064726)
+98,99c98,99
+< (7102859267227611139, ts:1796630341850719)
+< (ts:1799222341850719)
+---
+> (-8313019358135466918, ts:1796630520068181)
+> (ts:1799222520068181)
+-- ch14-indexes, the whole diff
+165,170c165,170
+< 100 kills, 151527 statements, every reported statement present, the table equal to the model and 2 indexes in step with it after each kill
+< statements on disk but not yet reported: 3
+< most rows in the table at a kill: 136
+< crash.db: index t_a on t: ok, 92 entries for 92 rows
+< crash.db: index t_b on t: ok, 92 entries for 92 rows
+< crash.db: ok, 279 keys, height 2; pages: 14 tree, 0 overflow, 2 free
+---
+> 100 kills, 143944 statements, every reported statement present, the table equal to the model and 2 indexes in step with it after each kill
+> statements on disk but not yet reported: 1
+> most rows in the table at a kill: 118
+> crash.db: index t_a on t: ok, 94 entries for 94 rows
+> crash.db: index t_b on t: ok, 94 entries for 94 rows
+> crash.db: ok, 285 keys, height 2; pages: 16 tree, 0 overflow, 0 free
+-- ch06-wal, first lines of the diff
+16c16
+< code/ch06-wal/run.sh: line N: PID Killed: 9               "$P" debug writer k.db > writer.log
+---
+> code/ch06-wal/run.sh: line N: PID Killed: 9               "$P" debug writer k.db > writer.log
+18,20c18,20
+< commit 4510
+< commit 4511
+< k.db-wal: salt 91871422d87062b4; 140 frames committed by 7 commits, seq 377 (scan stopped: frame 140 has an old salt)
+---
+> commit 4577
+> commit 4578
+> k.db-wal: salt 2c607a85f29ba082; 61 frames committed by 3 commits, seq 383 (scan stopped: frame 81 has an old salt)
