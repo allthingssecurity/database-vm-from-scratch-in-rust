@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+# Chapter 21: the C ABI (`platodb::capi`). Built as a C library with
+# `cargo rustc -p platodb --features capi --lib --crate-type cdylib`
+# (or `staticlib`): the Rust crate itself stays a plain rlib.
+[features]
+capi = []
+
 [dependencies]
 platodb-format = { path = "../platodb-format" }
 platodb-store = { path = "../platodb-store" }

@@ -1,0 +1,1105 @@
+# Verification of chapter 20 on lab VM dbv15 (fresh n2-standard-2 + one Local SSD, x86-64, made with code/lab/ssd-vm.sh dbv15 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f, as inside-vm-setup.sh expects), and copied to the VM first with copy-to.sh; setup ran clean). ~/code is a link to /mnt/ssd/code (Local SSD). Tag ch20 (6b93b84) checked out in a worktree and pushed fresh with code/lab/push.sh dbv15 platodb ch20-browser. The browsers exactly as the chapter and code/ch20-browser/README.md say: ./install.sh on the VM, which had no node: it fetched the current Node.js LTS (v26.14.0) from nodejs.org, ran npm ci (Playwright 1.65.2) and npx playwright install --with-deps chromium firefox webkit (Chromium 159.0.8154.6, Firefox 159.0, WebKit 27.2, and 293 system packages with sudo); it ran clean, nothing missing from the README. Then the script ~/v20.sh (listed at the end) under flock on the VM's lock (setsid nohup, log ~/ch20.log), saved with record.sh. Result: fmt clean; clippy -D warnings clean natively, for wasm32-wasip2 and for wasm32-unknown-unknown (platodb-web, with and without the feature suite); build.sh: 168 tests pass, 0 fail, 0 ignored; the suite on the native and wasm32-wasip2 builds: 39 files, 727 cases, all pass, transcript 3315 lines, crc32c 4a7a9d9a, identical. run.sh in Chromium, Firefox and WebKit: 310 output lines, identical, line for line, to results/raw/ch20-run-db20.txt (its two header lines and exit line left out) except the crash tests' rounds and totals, which depend on when the kills land: on OPFS, 20 kills each, Chromium 6709 rows (db20: 3275), Firefox 3738 (1658), WebKit 5821 (2299); on the IndexedDB fallback, 5 kills each, 666 (322), 930 (402), 722 (291); every round of every browser: rows = max id >= acknowledged, check ok, 'every acknowledged insert present, every check ok'. So matched exactly: the modules 1198356 and 1242692 bytes with the Mac's SHA-256 (39c76258...a623, 98d60b3d...60d2; GNU gzip -9 makes 436620 and 452613 bytes of them, the Mac's gzip 436382 and 453536); the native answers, writes and sign-up; in each browser 39 files, 727 cases, all pass, transcript 3315 lines crc32c 4a7a9d9a, cmp with the native one silent (cksum 1261199495 for all four); the round trip: import with an empty WAL, exported 5636096 bytes, the module's memory 11206656 bytes, queries/scan/writes/transaction/builder lines as native, the browser's and the native check 183560 keys in 1375 pages, the export asked natively gives the native answers, and one SHA-256 af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a for native/written.db and the three exports; two tabs: 0 failed inserts, 101 requests run by tab A for tab B, the third worker refused (Chromium and Firefox NoModificationAllowedError, WebKit InvalidStateError, with the chapter's messages), check 201 keys, B leader with 0 retries, 0 failed, 251 keys; the kills took 6 processes of Chromium, 7 of Firefox, 5 of WebKit; offline: the service worker controls the page, the probe request failed (TypeError) and the signature query gave the online answer in all three; the Firefox private window had OPFS and after a restart 42P01 table notes does not exist. check-listings.py on the Mac: ch20-browser.md against the ch20 tree, 1 chapter, 0 listing problems. Timings: results/raw/ch20-timing-dbv15.txt. Every What we learned bullet backed by this run (the trap of the first bullet is the Mac's results/raw/ch20-trap-mac.txt; this build has the fix and ran the suite in all three browsers). No code fix needed.
+#### setup: ./install.sh in ~/code/ch20-browser on the fresh VM (record.sh; download progress bars and apt's per-package lines left out)
+# VM dbv15, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 12:14 UTC
+v26.14.0
+
+added 2 packages in 743ms
+npm notice
+npm notice New major version of npm available! 11.21.3 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+Installing dependencies...
+Switching to root user to install dependencies...
+Hit:1 http://us-central1.gce.archive.ubuntu.com/ubuntu noble InRelease
+Hit:2 http://us-central1.gce.archive.ubuntu.com/ubuntu noble-updates InRelease
+Hit:3 http://us-central1.gce.archive.ubuntu.com/ubuntu noble-backports InRelease
+Hit:4 https://apt.postgresql.org/pub/repos/apt noble-pgdg InRelease
+Hit:5 http://security.ubuntu.com/ubuntu noble-security InRelease
+Hit:6 https://ppa.launchpadcontent.net/cloud-images/google-cloud/ubuntu noble InRelease
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+The following additional packages will be installed:
+  adwaita-icon-theme at-spi2-common dconf-gsettings-backend dconf-service
+  dictionaries-common emacsen-common fontconfig glib-networking
+  glib-networking-common glib-networking-services gsettings-desktop-schemas
+  gtk-update-icon-cache hicolor-icon-theme humanity-icon-theme hunspell-en-us
+  libaa1 libabsl20220623t64 libasound2-data libaspell15 libass9 libasyncns0
+  libavahi-client3 libavahi-common-data libavahi-common3 libavc1394-0
+  libavfilter9 libavformat60 libavtp0 libavutil58 libblas3 libbluray2 libbs2b0
+  libcaca0 libcairo-script-interpreter2 libcdparanoia0 libchromaprint1
+  libcjson1 libcodec2-1.2 libcolord2 libdatrie1 libdav1d7 libdc1394-25 libdca0
+  libdconf1 libde265-0 libdecor-0-0 libdirectfb-1.7-7t64 libdrm-amdgpu1
+  libdrm-intel1 libdv4t64 libdvdnav4 libdvdread8t64 libegl-mesa0 libegl1
+  libfaad2 libfftw3-double3 libflac12t64 libfluidsynth3 libfontenc1
+  libfreeaptx0 libgav1-1 libgdk-pixbuf2.0-common libgfortran5 libgl1
+  libgl1-mesa-dri libglvnd0 libglx-mesa0 libglx0 libgme0 libgraphene-1.0-0
+  libgraphite2-3 libgsm1 libgssdp-1.6-0 libgstreamer-plugins-good1.0-0
+  libgtk-3-common libgtk-4-common libgudev-1.0-0 libgupnp-1.6-0
+  libgupnp-igd-1.6-0 libhunspell-1.7-0 libhwy1t64 libice6 libiec61883-0
+  libimath-3-1-29t64 libinstpatch-1.0-2 libjack-jackd2-0 libjson-glib-1.0-0
+  libjson-glib-1.0-common libjxl0.7 liblapack3 liblc3-1 libldacbt-enc2
+  liblilv-0-0 libllvm20 liblrdf0 libltc11 libmbedcrypto7t64 libmfx1
+  libmjpegutils-2.1-0t64 libmodplug1 libmp3lame0 libmpcdec6
+  libmpeg2encpp-2.1-0t64 libmpg123-0t64 libmplex2-2.1-0t64 libmysofa1
+  libneon27t64 libnice10 libnorm1t64 libogg0 libopenal-data libopenal1
+  libopenexr-3-1-30 libopenh264-7 libopenjp2-7 libopenmpt0t64 libopenni2-0
+  liborc-0.4-0t64 libpangoft2-1.0-0 libpciaccess0 libpgm-5.3-0t64
+  libpipewire-0.3-0t64 libpixman-1-0 libplacebo338 libpocketsphinx3
+  libpostproc57 libproxy1v5 libpulse0 libqrencode4 librabbitmq4 libraptor2-0
+  librav1e0 libraw1394-11 librist4 librsvg2-2 librubberband2 libsamplerate0
+  libsbc1 libsdl2-2.0-0 libsecret-common libserd-0-0 libshine3 libshout3
+  libsm6 libsnappy1v5 libsndfile1 libsndio7.0 libsord-0-0 libsoundtouch1
+  libsoup-3.0-0 libsoup-3.0-common libsoxr0 libspa-0.2-modules libspandsp2t64
+  libspeex1 libsphinxbase3t64 libsratom-0-0 libsrt1.5-gnutls libsrtp2-1
+  libssh-gcrypt-4 libsvtav1enc1d1 libswresample4 libswscale7 libtag1v5
+  libtag1v5-vanilla libthai-data libthai0 libtheora0 libtwolame0 libudfread0
+  libunibreak5 libv4l-0t64 libv4lconvert0t64 libva-drm2 libva-x11-2 libva2
+  libvdpau1 libvidstab1.1 libvisual-0.4-0 libvo-aacenc0 libvo-amrwbenc0
+  libvorbis0a libvorbisenc2 libvorbisfile3 libvpl2 libvulkan1 libwavpack1
+  libwayland-cursor0 libwebpmux3 libwebrtc-audio-processing1 libwildmidi2
+  libx265-199 libxaw7 libxcb-dri3-0 libxcb-glx0 libxcb-present0 libxcb-randr0
+  libxcb-render0 libxcb-sync1 libxcb-xfixes0 libxcb-xkb1 libxfont2
+  libxinerama1 libxkbcommon-x11-0 libxkbfile1 libxmu6 libxshmfence1 libxss1
+  libxt6t64 libxtst6 libxvidcore4 libxxf86vm1 libyajl2 libyuv0 libzbar0t64
+  libzimg2 libzix-0-0 libzmq5 libzvbi-common libzvbi0t64 libzxing3
+  mesa-libgallium ocl-icd-libopencl1 session-migration timgm6mb-soundfont
+  ubuntu-mono x11-common x11-xkb-utils xfonts-encodings xfonts-utils
+  xserver-common
+Suggested packages:
+  ispell | aspell | hunspell wordlist frei0r-plugins gvfs hunspell
+  openoffice.org-hunspell | openoffice.org-core alsa-utils libasound2-plugins
+  aspell libcuda1 libnvcuvid1 libnvidia-encode1 libbluray-bdj colord
+  cups-common libdirectfb-extra libdv-bin oss-compat libdvdcss2
+  libenchant-2-voikko libfftw3-bin libfftw3-dev libvisual-0.4-plugins jackd2
+  liblcms2-utils liblrdf0-dev libportaudio2 opus-tools pipewire pulseaudio
+  raptor2-utils libraw1394-doc librsvg2-bin xdg-utils serdi sndiod sordi speex
+  libwildmidi-config opencl-icd fluid-soundfont-gm
+Recommended packages:
+  librsvg2-common fonts-ipafont-mincho fonts-liberation-sans-narrow
+  fonts-tlwg-loma gstreamer1.0-x alsa-ucm-conf alsa-topology-conf aspell-en
+  | aspell-dictionary | aspell6a-dictionary at-spi2-core libaacs0
+  default-libdecor-0-plugin-1 | libdecor-0-plugin-1 enchant-2
+  libgdk-pixbuf2.0-bin gstreamer1.0-gl libgtk-3-bin libgtk-4-bin
+  libgtk-4-media-gstreamer libpipewire-0.3-common pocketsphinx-en-us
+  va-driver-all | va-driver vdpau-driver-all | vdpau-driver
+  mesa-vulkan-drivers | vulkan-icd libmagickcore-6.q16-7-extra xfonts-base
+The following NEW packages will be installed:
+  adwaita-icon-theme at-spi2-common dconf-gsettings-backend dconf-service
+  dictionaries-common emacsen-common fontconfig fonts-freefont-ttf
+  fonts-ipafont-gothic fonts-liberation fonts-noto-color-emoji
+  fonts-tlwg-loma-otf fonts-unifont fonts-wqy-zenhei glib-networking
+  glib-networking-common glib-networking-services gsettings-desktop-schemas
+  gstreamer1.0-libav gstreamer1.0-plugins-bad gstreamer1.0-plugins-base
+  gstreamer1.0-plugins-good gtk-update-icon-cache hicolor-icon-theme
+  humanity-icon-theme hunspell-en-us libaa1 libabsl20220623t64 libasound2-data
+  libasound2t64 libaspell15 libass9 libasyncns0 libatk-bridge2.0-0t64
+  libatk1.0-0t64 libatspi2.0-0t64 libavahi-client3 libavahi-common-data
+  libavahi-common3 libavc1394-0 libavcodec60 libavfilter9 libavformat60
+  libavif16 libavtp0 libavutil58 libblas3 libbluray2 libbs2b0 libcaca0
+  libcairo-gobject2 libcairo-script-interpreter2 libcairo2 libcdparanoia0
+  libchromaprint1 libcjson1 libcodec2-1.2 libcolord2 libcups2t64 libdatrie1
+  libdav1d7 libdc1394-25 libdca0 libdconf1 libde265-0 libdecor-0-0
+  libdirectfb-1.7-7t64 libdrm-amdgpu1 libdrm-intel1 libdv4t64 libdvdnav4
+  libdvdread8t64 libegl-mesa0 libegl1 libenchant-2-2 libepoxy0
+  libevent-2.1-7t64 libfaad2 libfftw3-double3 libflac12t64 libflite1
+  libfluidsynth3 libfontenc1 libfreeaptx0 libgav1-1 libgbm1
+  libgdk-pixbuf-2.0-0 libgdk-pixbuf2.0-common libgfortran5 libgl1
+  libgl1-mesa-dri libgles2 libglvnd0 libglx-mesa0 libglx0 libgme0
+  libgraphene-1.0-0 libgraphite2-3 libgsm1 libgssdp-1.6-0 libgstreamer-gl1.0-0
+  libgstreamer-plugins-bad1.0-0 libgstreamer-plugins-base1.0-0
+  libgstreamer-plugins-good1.0-0 libgtk-3-0t64 libgtk-3-common libgtk-4-1
+  libgtk-4-common libgudev-1.0-0 libgupnp-1.6-0 libgupnp-igd-1.6-0
+  libharfbuzz-icu0 libharfbuzz0b libhunspell-1.7-0 libhwy1t64 libhyphen0
+  libice6 libiec61883-0 libimath-3-1-29t64 libinstpatch-1.0-2 libjack-jackd2-0
+  libjson-glib-1.0-0 libjson-glib-1.0-common libjxl0.7 liblapack3 liblc3-1
+  liblcms2-2 libldacbt-enc2 liblilv-0-0 libllvm20 liblrdf0 libltc11
+  libmanette-0.2-0 libmbedcrypto7t64 libmfx1 libmjpegutils-2.1-0t64
+  libmodplug1 libmp3lame0 libmpcdec6 libmpeg2encpp-2.1-0t64 libmpg123-0t64
+  libmplex2-2.1-0t64 libmysofa1 libneon27t64 libnice10 libnorm1t64 libnspr4
+  libnss3 libogg0 libopenal-data libopenal1 libopenexr-3-1-30 libopenh264-7
+  libopenjp2-7 libopenmpt0t64 libopenni2-0 libopus0 liborc-0.4-0t64
+  libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 libpciaccess0
+  libpgm-5.3-0t64 libpipewire-0.3-0t64 libpixman-1-0 libplacebo338
+  libpocketsphinx3 libpostproc57 libproxy1v5 libpulse0 libqrencode4
+  librabbitmq4 libraptor2-0 librav1e0 libraw1394-11 librist4 librsvg2-2
+  librubberband2 libsamplerate0 libsbc1 libsdl2-2.0-0 libsecret-1-0
+  libsecret-common libserd-0-0 libshine3 libshout3 libsm6 libsnappy1v5
+  libsndfile1 libsndio7.0 libsord-0-0 libsoundtouch1 libsoup-3.0-0
+  libsoup-3.0-common libsoxr0 libspa-0.2-modules libspandsp2t64 libspeex1
+  libsphinxbase3t64 libsratom-0-0 libsrt1.5-gnutls libsrtp2-1 libssh-gcrypt-4
+  libsvtav1enc1d1 libswresample4 libswscale7 libtag1v5 libtag1v5-vanilla
+  libthai-data libthai0 libtheora0 libtwolame0 libudfread0 libunibreak5
+  libv4l-0t64 libv4lconvert0t64 libva-drm2 libva-x11-2 libva2 libvdpau1
+  libvidstab1.1 libvisual-0.4-0 libvo-aacenc0 libvo-amrwbenc0 libvorbis0a
+  libvorbisenc2 libvorbisfile3 libvpl2 libvpx9 libvulkan1 libwavpack1
+  libwayland-client0 libwayland-cursor0 libwayland-egl1 libwayland-server0
+  libwebpdemux2 libwebpmux3 libwebrtc-audio-processing1 libwildmidi2 libwoff1
+  libx11-xcb1 libx264-164 libx265-199 libxaw7 libxcb-dri3-0 libxcb-glx0
+  libxcb-present0 libxcb-randr0 libxcb-render0 libxcb-shm0 libxcb-sync1
+  libxcb-xfixes0 libxcb-xkb1 libxcomposite1 libxcursor1 libxdamage1 libxfixes3
+  libxfont2 libxi6 libxinerama1 libxkbcommon-x11-0 libxkbfile1 libxmu6
+  libxrandr2 libxrender1 libxshmfence1 libxss1 libxt6t64 libxtst6 libxvidcore4
+  libxxf86vm1 libyajl2 libyuv0 libzbar0t64 libzimg2 libzix-0-0 libzmq5
+  libzvbi-common libzvbi0t64 libzxing3 mesa-libgallium ocl-icd-libopencl1
+  session-migration timgm6mb-soundfont ubuntu-mono x11-common x11-xkb-utils
+  xfonts-cyrillic xfonts-encodings xfonts-scalable xfonts-utils xserver-common
+  xvfb
+0 upgraded, 293 newly installed, 0 to remove and 0 not upgraded.
+Need to get 186 MB of archives.
+After this operation, 660 MB of additional disk space will be used.
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+dpkg-preconfigure: unable to re-open stdin: 
+Fetched 186 MB in 6s (31.9 MB/s)
+Adding 'diversion of /usr/share/dict/words to /usr/share/dict/words.pre-dictionaries-common by dictionaries-common'
+Created symlink /etc/systemd/user/graphical-session-pre.target.wants/session-migration.service → /usr/lib/systemd/user/session-migration.service.
+Regenerating fonts cache... done.
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+update-alternatives: using /usr/lib/x86_64-linux-gnu/blas/libblas.so.3 to provide /usr/lib/x86_64-linux-gnu/libblas.so.3 (libblas.so.3-x86_64-linux-gnu) in auto mode
+update-alternatives: using /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf to provide /usr/share/fonts/truetype/fonts-japanese-gothic.ttf (fonts-japanese-gothic.ttf) in auto mode
+update-alternatives: using /usr/share/sounds/sf2/TimGM6mb.sf2 to provide /usr/share/sounds/sf2/default-GM.sf2 (default-GM.sf2) in auto mode
+update-alternatives: using /usr/share/sounds/sf2/TimGM6mb.sf2 to provide /usr/share/sounds/sf3/default-GM.sf3 (default-GM.sf3) in auto mode
+update-alternatives: using /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3 to provide /usr/lib/x86_64-linux-gnu/liblapack.so.3 (liblapack.so.3-x86_64-linux-gnu) in auto mode
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+update-alternatives: using /usr/share/icons/Adwaita/cursor.theme to provide /usr/share/icons/default/index.theme (x-cursor-theme) in auto mode
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+Building PostgreSQL dictionaries from installed myspell/hunspell packages...
+  en_us
+Removing obsolete dictionary files:
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+
+Running kernel seems to be up-to-date.
+
+No services need to be restarted.
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+Downloading Chrome for Testing 159.0.8154.6 (playwright chromium v1255) from https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-linux64.zip
+Chrome for Testing 159.0.8154.6 (playwright chromium v1255) downloaded to /home/user/.cache/ms-playwright/chromium-1255
+Downloading FFmpeg (playwright ffmpeg v1013) from https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip
+FFmpeg (playwright ffmpeg v1013) downloaded to /home/user/.cache/ms-playwright/ffmpeg-1013
+Downloading Chrome Headless Shell 159.0.8154.6 (playwright chromium-headless-shell v1255) from https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
+Chrome Headless Shell 159.0.8154.6 (playwright chromium-headless-shell v1255) downloaded to /home/user/.cache/ms-playwright/chromium_headless_shell-1255
+Downloading Firefox 159.0 (playwright firefox v1572) from https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-ubuntu-24.04.zip
+Firefox 159.0 (playwright firefox v1572) downloaded to /home/user/.cache/ms-playwright/firefox-1572
+Downloading WebKit 27.2 (playwright webkit v2388) from https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-ubuntu-24.04.zip
+WebKit 27.2 (playwright webkit v2388) downloaded to /home/user/.cache/ms-playwright/webkit-2388
+Version 1.65.2
+[exit 0]
+#### pass 1: ~/ch20.log (tag ch20 = 6b93b84, the script ~/v20.sh, listed at the end)
+# VM dbv15, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 12:27 UTC
+== machine
+$ nproc; free -g | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           2           0           5           6
+Ubuntu 24.04.5 LTS
+x86_64
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+== tools
+$ rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; sqlite3 --version | cut -d' ' -f1-2; node --version; npm --version; cd /home/user/code/ch20-browser && npx playwright --version; ls ~/.cache/ms-playwright
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+3.54.1 2026-10-16
+v26.14.0
+11.21.3
+Version 1.65.2
+chromium-1255
+chromium_headless_shell-1255
+ffmpeg-1013
+firefox-1572
+webkit-2388
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy (native)
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded libc v0.2.191
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling libc v0.2.191
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Checking platodb-web v0.1.0 (/mnt/ssd/code/platodb/platodb-web)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 10.20s
+[exit 0]
+== cargo clippy (wasm32-wasip2)
+$ cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Checking platodb-web v0.1.0 (/mnt/ssd/code/platodb/platodb-web)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.38s
+[exit 0]
+== cargo clippy (wasm32-unknown-unknown, platodb-web, as on the Mac)
+$ cargo clippy --locked -p platodb-web --target wasm32-unknown-unknown -- -D warnings
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-web v0.1.0 (/mnt/ssd/code/platodb/platodb-web)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.49s
+[exit 0]
+$ cargo clippy --locked -p platodb-web --features suite --target wasm32-unknown-unknown -- -D warnings
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-web v0.1.0 (/mnt/ssd/code/platodb/platodb-web)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.32s
+[exit 0]
+== ./build.sh (cargo build + cargo test + the two modules)
+$ cd /home/user/code/ch20-browser && ./build.sh 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^ *Checking\|^running\|^$"
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test a_limited_scan_has_a_static_bound ... ok
+test errors_name_the_keyspace ... ok
+test every_program_the_front_end_makes_is_verified ... ok
+test prepare_bind_step_column ... ok
+test put_get_delete_through_the_api ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test the_text_form_runs_commands ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test layouts_are_kept_built_and_dropped ... ok
+test the_policy_builds_a_copy_for_scans_and_drops_it_for_writes ... ok
+test the_verifier_keeps_column_cursors_to_their_instructions ... ok
+test a_column_copy_answers_as_the_rows_do ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.60s
+test a_driven_walk_seeks_its_start ... ok
+test a_linked_transaction_writes_all_or_nothing ... ok
+test a_paused_statement_reads_one_snapshot_of_every_model ... ok
+test what_cannot_be_linked ... ok
+test walks_among_joins_give_the_rows_of_their_joins ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.97s
+test a_walk_pays_fuel_for_every_edge ... ok
+test patterns_give_the_rows_of_their_joins ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s
+test analyze_writes_platodb_stat ... ok
+test every_join_method_gives_the_same_rows ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.19s
+test a_failed_insert_changes_nothing ... ok
+test a_statement_in_its_run_holds_the_database ... ok
+test errors_point_into_the_text ... ok
+test parameters_take_their_types_from_where_they_stand ... ok
+test prepared_statements_see_a_new_index_and_indexes_stay_in_step ... ok
+test step_stops_at_each_row ... ok
+test a_spilled_sort_gives_the_same_rows ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+test xcrash::tests::the_model_skips_every_seventh ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test keyspaces_requests_and_check ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+test hermitage_in_separate_processes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test scan_insert_rotate ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test slt::tests::md5_of_rfc_1321_examples ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test column_copies_give_the_same_results ... ok
+test every_case_gives_the_expected_bytes ... ok
+test intrinsics_agree_with_their_reference_programs ... ok
+test vm_programs_agree_with_their_reference_programs ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.51s
+test chunk::tests::each_encoding_wins_somewhere ... ok
+test chunk::tests::nulls_mixed_types_and_edges ... ok
+test chunk::tests::zone_maps ... ok
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test json::tests::depth_is_limited ... ok
+test json::tests::layout_of_a_small_object ... ok
+test json::tests::text_round_trip_and_canonical_form ... ok
+test json::tests::validate_refuses_what_encode_never_writes ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test chunk::tests::damaged_chunks_are_errors_never_panics ... ok
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test round_trip_keeps_every_bit ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test lexer::tests::a_select_in_tokens ... ok
+test lexer::tests::errors_point_at_the_token ... ok
+test lexer::tests::longest_symbol_quotes_and_comments ... ok
+test parser::tests::a_bare_alias_moves_the_error ... ok
+test parser::tests::comparisons_do_not_chain ... ok
+test parser::tests::precedence_and_associativity ... ok
+test parser::tests::statements_split_at_semicolons_outside_strings ... ok
+test codegen::tests::konst_pools_each_encoding_once_in_first_order ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test damaged_json_text_is_parsed_or_refused_and_programs_verify ... ok
+test damaged_graph_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_graph_statements_parse_back_to_the_same_tree ... ok
+test printed_json_statements_parse_back_to_the_same_tree ... ok
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_statements_parse_back_to_the_same_tree ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test node::tests::spill_rule ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test a_copy_refuses_rows_of_another_shape ... ok
+test a_copy_keeps_the_rows_of_its_keyspace ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.68s
+test crashes_lose_nothing_that_was_committed ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.27s
+test damaged_pages_give_errors_not_panics ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.96s
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.99s
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test a_real_file ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.05s
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test a_stale_snapshot_cannot_write ... ok
+test begin_twice_is_an_error ... ok
+test one_writer_at_a_time ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+test wal_bytes_match_the_conformance_vector ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test asm::tests::errors_name_the_line ... ok
+test colscan::tests::the_zone_map_answers_only_when_it_knows ... ok
+test host::tests::splitmix64_reference_values ... ok
+test input::tests::timestamps_from_text ... ok
+test jsonpath::tests::canonical_text ... ok
+test jsonpath::tests::ints_and_floats_compare_exactly ... ok
+test jsonpath::tests::members_elements_and_filters ... ok
+test jsonpath::tests::strict_mode_errors ... ok
+test op::tests::table_is_consistent ... ok
+test sort::tests::spilling_changes_nothing_but_the_counts ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+test hash::tests::batches_change_nothing_but_the_passes ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test conformance_cases ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+test shell::tests::errors_are_answers_not_panics ... ok
+test shell::tests::a_database_lives_through_close_and_open ... ok
+test shell::tests::kv_and_linked_transactions ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+   Doc-tests platodb
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests platodb_conformance
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests platodb_format
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests platodb_sql
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests platodb_store
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+   Doc-tests platodb_vm
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Doc-tests platodb_web
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+1198356 /home/user/code/ch20-browser/web/pkg/platodb.wasm
+1242692 /home/user/code/ch20-browser/web/pkg/platodb-suite.wasm
+2441048 total
+[exit 0]
+== tests passed, summed
+$ cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"
+168 passed, 0 failed, 0 ignored
+[exit 0]
+== the suite on the wasm32-wasip2 build (wasmtime), against the native transcript
+$ cargo build -q --locked --release --target wasm32-wasip2 -p platodb-conformance && cargo build -q --locked --release -p platodb-conformance && mkdir -p ~/s20 && target/release/platodb-conformance conformance --transcript ~/s20/suite-native.txt | tail -2 && wasmtime run --dir conformance::conformance --dir ~/s20::work target/wasm32-wasip2/release/platodb-conformance.wasm conformance --transcript work/suite-wasm.txt | tail -2 && cmp ~/s20/suite-native.txt ~/s20/suite-wasm.txt && echo identical
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+identical
+[exit 0]
+== ./run.sh (all three browsers, KILLS=20, IDB_KILLS=5)
+$ cd /home/user/code/ch20-browser && ./run.sh > ~/run20.txt 2>&1; s=$?; cat ~/run20.txt; exit $s
+== the modules
+1198356 web/pkg/platodb.wasm
+1242692 web/pkg/platodb-suite.wasm
+2441048 total
+== native: social.db, the questions, the writes
+analyzed follows (55535 rows), platodb_graph (1 rows), posts (25232 rows), profiles (10000 rows), users (10000 rows)
+columns: count int, min timestamp, max timestamp
+(10000, ts:1767225600000000, ts:1793059200000000)
+1 row, 0 changes, 120020 instructions
+columns: id int, name text, city text
+(4242, 'Lora', 'Lisbon')
+1 row, 0 changes, 12 instructions
+columns: count int, max timestamp
+(3, ts:1796803200000000)
+1 row, 0 changes, 53 instructions
+columns: who int
+(20)
+(43)
+(62)
+(97)
+(793)
+(4482)
+(6937)
+7 rows, 0 changes, 111 instructions, 14 pairs sorted, 7 edges expanded
+columns: json_value text
+('Rower who likes ml and bikes and go')
+1 row, 0 changes, 13 instructions, 1 item from paths
+columns: id int, name text, bio text, last_post timestamp
+(7960, 'Noel', 'Painter who likes hiking and chess', ts:1797202800000000)
+(63, 'Ansu', 'Student who likes sql and hiking', ts:1797166800000000)
+(9870, 'Valo', 'Cyclist who likes ml and bikes', ts:1797166800000000)
+(2955, 'Orka', 'Baker who likes hiking and jazz and sql', ts:1797012000000000)
+(2205, 'Vava', 'Rower who likes chess and go and ml', ts:1796666400000000)
+5 rows, 0 changes, 842 instructions, 7 items from paths, 41 pairs sorted, 29 edges expanded
+('-5t9VKXFDh4GMkcpRrNO87', 9280, ts:1798588800000000)
+('-9WOPa3PLmOULeZ1bEr4kJ', 2010, ts:1797984000000000)
+('-DiUPcullDZIgVtTLO3WaZ', 2930, ts:1797292800000000)
+3 rows, 0 changes, 29 instructions
+0 rows, 1 change, 19 instructions
+0 rows, 8 changes, 50 instructions
+0 rows, 2 changes, 16 instructions
+committed 5 requests as one transaction: 6 changes, 38 instructions
+written.db: ok, 183560 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+== the suite in the browsers
+== chromium 159.0.8154.6
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+== firefox 159.0
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+== webkit 27.2
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+suite-chromium: the native build's transcript, byte for byte
+suite-firefox: the native build's transcript, byte for byte
+suite-webkit: the native build's transcript, byte for byte
+== one file, both ways
+== chromium 159.0.8154.6
+role leader, storage opfs
+import: social.db: wal empty (seq 0, scan stopped: no header)
+opened social.db, sync full
+exported 5636096 bytes
+the module's memory after all this: 11206656 bytes
+== firefox 159.0
+role leader, storage opfs
+import: social.db: wal empty (seq 0, scan stopped: no header)
+opened social.db, sync full
+exported 5636096 bytes
+the module's memory after all this: 11206656 bytes
+== webkit 27.2
+role leader, storage opfs
+import: social.db: wal empty (seq 0, scan stopped: no header)
+opened social.db, sync full
+exported 5636096 bytes
+the module's memory after all this: 11206656 bytes
+chromium: queries, scan, writes, transaction and builder lines as native
+social.db: ok, 183560 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+chromium/social.db: ok, 183560 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+chromium: its export asked natively gives the native answers
+firefox: queries, scan, writes, transaction and builder lines as native
+social.db: ok, 183560 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+firefox/social.db: ok, 183560 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+firefox: its export asked natively gives the native answers
+webkit: queries, scan, writes, transaction and builder lines as native
+social.db: ok, 183560 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+webkit/social.db: ok, 183560 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+webkit: its export asked natively gives the native answers
+af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a  native/written.db
+af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a  chromium/social.db
+af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a  firefox/social.db
+af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a  webkit/social.db
+== two tabs
+== chromium 159.0.8154.6
+tab A: leader
+created table t (int) -> (text)
+tab B: follower
+inserts that failed: A 0, B 0
+columns: tab text, count int, min int, max int
+('A', 100, 1, 100)
+('B', 100, 101, 200)
+2 rows, 0 changes, 5625 instructions, 200 pairs sorted
+tab A ran 101 requests for other tabs
+a third worker opening tabs.db: NoModificationAllowedError: Failed to execute 'createSyncAccessHandle' on 'FileSystemFileHandle': Access Handles cannot be created if there is another open Access Handle or Writable stream associated with the same file.
+after it: (200) rows
+check: tabs.db: ok, 201 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+tab A closed; tab B: leader (0 retries for the handles)
+B's open: tabs.db: wal empty (seq 1, scan stopped: end of file); opened tabs.db, sync full
+inserts that failed: B 0
+columns: tab text, count int, min int, max int
+('A', 100, 1, 100)
+('B', 150, 101, 250)
+2 rows, 0 changes, 7025 instructions, 250 pairs sorted
+check: tabs.db: wal empty (seq 3, scan stopped: end of file); tabs.db: ok, 251 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+== firefox 159.0
+tab A: leader
+created table t (int) -> (text)
+tab B: follower
+inserts that failed: A 0, B 0
+columns: tab text, count int, min int, max int
+('A', 100, 1, 100)
+('B', 100, 101, 200)
+2 rows, 0 changes, 5625 instructions, 200 pairs sorted
+tab A ran 101 requests for other tabs
+a third worker opening tabs.db: NoModificationAllowedError: No modification allowed
+after it: (200) rows
+check: tabs.db: ok, 201 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+tab A closed; tab B: leader (0 retries for the handles)
+B's open: tabs.db: wal empty (seq 1, scan stopped: end of file); opened tabs.db, sync full
+inserts that failed: B 0
+columns: tab text, count int, min int, max int
+('A', 100, 1, 100)
+('B', 150, 101, 250)
+2 rows, 0 changes, 7025 instructions, 250 pairs sorted
+check: tabs.db: wal empty (seq 3, scan stopped: end of file); tabs.db: ok, 251 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+== webkit 27.2
+tab A: leader
+created table t (int) -> (text)
+tab B: follower
+inserts that failed: A 0, B 0
+columns: tab text, count int, min int, max int
+('A', 100, 1, 100)
+('B', 100, 101, 200)
+2 rows, 0 changes, 5625 instructions, 200 pairs sorted
+tab A ran 101 requests for other tabs
+a third worker opening tabs.db: InvalidStateError: The object is in an invalid state.
+after it: (200) rows
+check: tabs.db: ok, 201 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+tab A closed; tab B: leader (0 retries for the handles)
+B's open: tabs.db: wal empty (seq 1, scan stopped: end of file); opened tabs.db, sync full
+inserts that failed: B 0
+columns: tab text, count int, min int, max int
+('A', 100, 1, 100)
+('B', 150, 101, 250)
+2 rows, 0 changes, 7025 instructions, 250 pairs sorted
+check: tabs.db: wal empty (seq 3, scan stopped: end of file); tabs.db: ok, 251 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+== the browser killed while it commits
+== chromium 159.0.8154.6, store auto, 20 kills
+round 0: opened crash.db, sync full; rows 0, max id 0, acknowledged 0; crash.db: ok, 1 key, height 1; pages: 2 tree, 0 overflow, 0 free
+killed 6 processes of chromium
+round 1: crash.db: wal 106 frames committed by 106 commits, seq 2 (scan stopped: frame 106 is empty); rows 106, max id 106, acknowledged 106; crash.db: ok, 107 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+round 2: crash.db: wal 294 frames committed by 291 commits, seq 3 (scan stopped: frame 294 is empty); rows 397, max id 397, acknowledged 397; crash.db: ok, 398 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+round 3: crash.db: wal 271 frames committed by 268 commits, seq 4 (scan stopped: frame 271 has an old salt); rows 665, max id 665, acknowledged 665; crash.db: ok, 666 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+round 4: crash.db: wal 388 frames committed by 382 commits, seq 5 (scan stopped: frame 388 is empty); rows 1047, max id 1047, acknowledged 1047; crash.db: ok, 1048 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+round 5: crash.db: wal 252 frames committed by 249 commits, seq 6 (scan stopped: frame 252 has an old salt); rows 1296, max id 1296, acknowledged 1296; crash.db: ok, 1297 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+round 6: crash.db: wal 458 frames committed by 452 commits, seq 7 (scan stopped: frame 458 is empty); rows 1748, max id 1748, acknowledged 1748; crash.db: ok, 1749 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+round 7: crash.db: wal 467 frames committed by 461 commits, seq 8 (scan stopped: frame 467 is empty); rows 2209, max id 2209, acknowledged 2209; crash.db: ok, 2210 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+round 8: crash.db: wal 139 frames committed by 136 commits, seq 9 (scan stopped: frame 139 has an old salt); rows 2345, max id 2345, acknowledged 2345; crash.db: ok, 2346 keys, height 2; pages: 13 tree, 0 overflow, 0 free
+round 9: crash.db: wal 498 frames committed by 492 commits, seq 10 (scan stopped: frame 498 is empty); rows 2837, max id 2837, acknowledged 2837; crash.db: ok, 2838 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+round 10: crash.db: wal 446 frames committed by 440 commits, seq 11 (scan stopped: frame 446 has an old salt); rows 3277, max id 3277, acknowledged 3277; crash.db: ok, 3278 keys, height 2; pages: 17 tree, 0 overflow, 0 free
+round 11: crash.db: wal 215 frames committed by 212 commits, seq 12 (scan stopped: frame 215 has an old salt); rows 3489, max id 3489, acknowledged 3489; crash.db: ok, 3490 keys, height 2; pages: 18 tree, 0 overflow, 0 free
+round 12: crash.db: wal 535 frames committed by 529 commits, seq 13 (scan stopped: frame 535 is empty); rows 4018, max id 4018, acknowledged 4018; crash.db: ok, 4019 keys, height 2; pages: 20 tree, 0 overflow, 0 free
+round 13: crash.db: wal 469 frames committed by 463 commits, seq 14 (scan stopped: frame 469 has an old salt); rows 4481, max id 4481, acknowledged 4481; crash.db: ok, 4482 keys, height 2; pages: 22 tree, 0 overflow, 0 free
+round 14: crash.db: wal 150 frames committed by 147 commits, seq 15 (scan stopped: frame 150 has an old salt); rows 4628, max id 4628, acknowledged 4628; crash.db: ok, 4629 keys, height 2; pages: 23 tree, 0 overflow, 0 free
+round 15: crash.db: wal 283 frames committed by 280 commits, seq 16 (scan stopped: frame 283 has an old salt); rows 4908, max id 4908, acknowledged 4908; crash.db: ok, 4909 keys, height 2; pages: 24 tree, 0 overflow, 0 free
+round 16: crash.db: wal 177 frames committed by 174 commits, seq 17 (scan stopped: frame 177 has an old salt); rows 5082, max id 5082, acknowledged 5082; crash.db: ok, 5083 keys, height 2; pages: 25 tree, 0 overflow, 0 free
+round 17: crash.db: wal 443 frames committed by 437 commits, seq 18 (scan stopped: frame 443 has an old salt); rows 5519, max id 5519, acknowledged 5519; crash.db: ok, 5520 keys, height 2; pages: 27 tree, 0 overflow, 0 free
+round 18: crash.db: wal 389 frames committed by 386 commits, seq 19 (scan stopped: frame 389 has an old salt); rows 5905, max id 5905, acknowledged 5905; crash.db: ok, 5906 keys, height 2; pages: 28 tree, 0 overflow, 0 free
+round 19: crash.db: wal 321 frames committed by 315 commits, seq 20 (scan stopped: frame 321 has an old salt); rows 6220, max id 6220, acknowledged 6220; crash.db: ok, 6221 keys, height 2; pages: 30 tree, 0 overflow, 0 free
+round 20: crash.db: wal 495 frames committed by 489 commits, seq 21 (scan stopped: frame 495 has an old salt); rows 6709, max id 6709, acknowledged 6709; crash.db: ok, 6710 keys, height 2; pages: 32 tree, 0 overflow, 0 free
+chromium: 20 kills, 6709 rows at the end, every acknowledged insert present, every check ok
+== firefox 159.0, store auto, 20 kills
+round 0: opened crash.db, sync full; rows 0, max id 0, acknowledged 0; crash.db: ok, 1 key, height 1; pages: 2 tree, 0 overflow, 0 free
+killed 7 processes of firefox
+round 1: crash.db: wal 88 frames committed by 88 commits, seq 2 (scan stopped: frame 88 is empty); rows 88, max id 88, acknowledged 88; crash.db: ok, 89 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+round 2: crash.db: wal 240 frames committed by 237 commits, seq 3 (scan stopped: frame 240 is empty); rows 325, max id 325, acknowledged 325; crash.db: ok, 326 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+round 3: crash.db: wal 147 frames committed by 147 commits, seq 4 (scan stopped: frame 147 has an old salt); rows 472, max id 472, acknowledged 472; crash.db: ok, 473 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+round 4: crash.db: wal 299 frames committed by 293 commits, seq 5 (scan stopped: frame 299 is empty); rows 765, max id 765, acknowledged 765; crash.db: ok, 766 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+round 5: crash.db: wal 78 frames committed by 78 commits, seq 6 (scan stopped: frame 78 has an old salt); rows 843, max id 843, acknowledged 843; crash.db: ok, 844 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+round 6: crash.db: wal 222 frames committed by 219 commits, seq 7 (scan stopped: frame 222 has an old salt); rows 1062, max id 1062, acknowledged 1062; crash.db: ok, 1063 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+round 7: crash.db: wal 187 frames committed by 184 commits, seq 8 (scan stopped: frame 187 has an old salt); rows 1246, max id 1246, acknowledged 1246; crash.db: ok, 1247 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+round 8: crash.db: wal 69 frames committed by 69 commits, seq 9 (scan stopped: frame 69 has an old salt); rows 1315, max id 1315, acknowledged 1315; crash.db: ok, 1316 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+round 9: crash.db: wal 189 frames committed by 186 commits, seq 10 (scan stopped: frame 189 has an old salt); rows 1501, max id 1501, acknowledged 1501; crash.db: ok, 1502 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+round 10: crash.db: wal 85 frames committed by 85 commits, seq 11 (scan stopped: frame 85 has an old salt); rows 1586, max id 1586, acknowledged 1586; crash.db: ok, 1587 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+round 11: crash.db: wal 286 frames committed by 283 commits, seq 12 (scan stopped: frame 286 has an old salt); rows 1869, max id 1869, acknowledged 1869; crash.db: ok, 1870 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+round 12: crash.db: wal 61 frames committed by 58 commits, seq 13 (scan stopped: frame 61 has an old salt); rows 1927, max id 1927, acknowledged 1927; crash.db: ok, 1928 keys, height 2; pages: 11 tree, 0 overflow, 0 free
+round 13: crash.db: wal 303 frames committed by 300 commits, seq 14 (scan stopped: frame 303 is empty); rows 2227, max id 2227, acknowledged 2227; crash.db: ok, 2228 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+round 14: crash.db: wal 262 frames committed by 259 commits, seq 15 (scan stopped: frame 262 has an old salt); rows 2486, max id 2486, acknowledged 2486; crash.db: ok, 2487 keys, height 2; pages: 13 tree, 0 overflow, 0 free
+round 15: crash.db: wal 133 frames committed by 130 commits, seq 16 (scan stopped: frame 133 has an old salt); rows 2616, max id 2616, acknowledged 2616; crash.db: ok, 2617 keys, height 2; pages: 14 tree, 0 overflow, 0 free
+round 16: crash.db: wal 279 frames committed by 276 commits, seq 17 (scan stopped: frame 279 has an old salt); rows 2892, max id 2892, acknowledged 2892; crash.db: ok, 2893 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+round 17: crash.db: wal 117 frames committed by 117 commits, seq 18 (scan stopped: frame 117 has an old salt); rows 3009, max id 3009, acknowledged 3009; crash.db: ok, 3010 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+round 18: crash.db: wal 301 frames committed by 295 commits, seq 19 (scan stopped: frame 301 has an old salt); rows 3304, max id 3304, acknowledged 3304; crash.db: ok, 3305 keys, height 2; pages: 17 tree, 0 overflow, 0 free
+round 19: crash.db: wal 292 frames committed by 289 commits, seq 20 (scan stopped: frame 292 has an old salt); rows 3593, max id 3593, acknowledged 3593; crash.db: ok, 3594 keys, height 2; pages: 18 tree, 0 overflow, 0 free
+round 20: crash.db: wal 148 frames committed by 145 commits, seq 21 (scan stopped: frame 148 has an old salt); rows 3738, max id 3738, acknowledged 3738; crash.db: ok, 3739 keys, height 2; pages: 19 tree, 0 overflow, 0 free
+firefox: 20 kills, 3738 rows at the end, every acknowledged insert present, every check ok
+== webkit 27.2, store auto, 20 kills
+round 0: opened crash.db, sync full; rows 0, max id 0, acknowledged 0; crash.db: ok, 1 key, height 1; pages: 2 tree, 0 overflow, 0 free
+killed 5 processes of webkit
+round 1: crash.db: wal 149 frames committed by 149 commits, seq 2 (scan stopped: frame 149 is empty); rows 149, max id 149, acknowledged 149; crash.db: ok, 150 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+round 2: crash.db: wal 455 frames committed by 449 commits, seq 3 (scan stopped: frame 455 is empty); rows 598, max id 598, acknowledged 598; crash.db: ok, 599 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+round 3: crash.db: wal 208 frames committed by 205 commits, seq 4 (scan stopped: frame 208 has an old salt); rows 803, max id 803, acknowledged 803; crash.db: ok, 804 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+round 4: crash.db: wal 116 frames committed by 116 commits, seq 5 (scan stopped: frame 116 has an old salt); rows 919, max id 919, acknowledged 919; crash.db: ok, 920 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+round 5: crash.db: wal 429 frames committed by 423 commits, seq 6 (scan stopped: frame 429 has an old salt); rows 1342, max id 1342, acknowledged 1342; crash.db: ok, 1343 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+round 6: crash.db: wal 215 frames committed by 212 commits, seq 7 (scan stopped: frame 215 has an old salt); rows 1554, max id 1554, acknowledged 1554; crash.db: ok, 1555 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+round 7: crash.db: wal 332 frames committed by 329 commits, seq 8 (scan stopped: frame 332 has an old salt); rows 1883, max id 1883, acknowledged 1883; crash.db: ok, 1884 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+round 8: crash.db: wal 389 frames committed by 383 commits, seq 9 (scan stopped: frame 389 has an old salt); rows 2266, max id 2266, acknowledged 2266; crash.db: ok, 2267 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+round 9: crash.db: wal 373 frames committed by 367 commits, seq 10 (scan stopped: frame 373 has an old salt); rows 2633, max id 2633, acknowledged 2633; crash.db: ok, 2634 keys, height 2; pages: 14 tree, 0 overflow, 0 free
+round 10: crash.db: wal 362 frames committed by 359 commits, seq 11 (scan stopped: frame 362 has an old salt); rows 2992, max id 2992, acknowledged 2992; crash.db: ok, 2993 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+round 11: crash.db: wal 89 frames committed by 86 commits, seq 12 (scan stopped: frame 89 has an old salt); rows 3078, max id 3078, acknowledged 3078; crash.db: ok, 3079 keys, height 2; pages: 16 tree, 0 overflow, 0 free
+round 12: crash.db: wal 359 frames committed by 356 commits, seq 13 (scan stopped: frame 359 has an old salt); rows 3434, max id 3434, acknowledged 3434; crash.db: ok, 3435 keys, height 2; pages: 17 tree, 0 overflow, 0 free
+round 13: crash.db: wal 368 frames committed by 362 commits, seq 14 (scan stopped: frame 368 has an old salt); rows 3796, max id 3796, acknowledged 3796; crash.db: ok, 3797 keys, height 2; pages: 19 tree, 0 overflow, 0 free
+round 14: crash.db: wal 232 frames committed by 229 commits, seq 15 (scan stopped: frame 232 has an old salt); rows 4025, max id 4025, acknowledged 4025; crash.db: ok, 4026 keys, height 2; pages: 20 tree, 0 overflow, 0 free
+round 15: crash.db: wal 319 frames committed by 316 commits, seq 16 (scan stopped: frame 319 has an old salt); rows 4341, max id 4341, acknowledged 4341; crash.db: ok, 4342 keys, height 2; pages: 21 tree, 0 overflow, 0 free
+round 16: crash.db: wal 309 frames committed by 303 commits, seq 17 (scan stopped: frame 309 has an old salt); rows 4644, max id 4644, acknowledged 4644; crash.db: ok, 4645 keys, height 2; pages: 23 tree, 0 overflow, 0 free
+round 17: crash.db: wal 126 frames committed by 126 commits, seq 18 (scan stopped: frame 126 has an old salt); rows 4770, max id 4770, acknowledged 4770; crash.db: ok, 4771 keys, height 2; pages: 23 tree, 0 overflow, 0 free
+round 18: crash.db: wal 336 frames committed by 330 commits, seq 19 (scan stopped: frame 336 has an old salt); rows 5100, max id 5100, acknowledged 5100; crash.db: ok, 5101 keys, height 2; pages: 25 tree, 0 overflow, 0 free
+round 19: crash.db: wal 454 frames committed by 448 commits, seq 20 (scan stopped: frame 454 has an old salt); rows 5548, max id 5548, acknowledged 5548; crash.db: ok, 5549 keys, height 2; pages: 27 tree, 0 overflow, 0 free
+round 20: crash.db: wal 276 frames committed by 273 commits, seq 21 (scan stopped: frame 276 has an old salt); rows 5821, max id 5821, acknowledged 5821; crash.db: ok, 5822 keys, height 2; pages: 28 tree, 0 overflow, 0 free
+webkit: 20 kills, 5821 rows at the end, every acknowledged insert present, every check ok
+== the same on the IndexedDB fallback
+== chromium 159.0.8154.6, store idb, 5 kills
+round 0: opened crash.db, sync full; rows 0, max id 0, acknowledged 0; crash.db: ok, 1 key, height 1; pages: 2 tree, 0 overflow, 0 free
+killed 6 processes of chromium
+round 1: crash.db: wal 55 frames committed by 55 commits, seq 2 (scan stopped: frame 55 is empty); rows 55, max id 55, acknowledged 55; crash.db: ok, 56 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+round 2: crash.db: wal 157 frames committed by 157 commits, seq 3 (scan stopped: frame 157 is empty); rows 212, max id 212, acknowledged 212; crash.db: ok, 213 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+round 3: crash.db: wal 130 frames committed by 127 commits, seq 4 (scan stopped: frame 130 has an old salt); rows 339, max id 339, acknowledged 339; crash.db: ok, 340 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+round 4: crash.db: wal 200 frames committed by 197 commits, seq 5 (scan stopped: frame 200 is empty); rows 536, max id 536, acknowledged 536; crash.db: ok, 537 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+round 5: crash.db: wal 130 frames committed by 130 commits, seq 6 (scan stopped: frame 130 has an old salt); rows 666, max id 666, acknowledged 666; crash.db: ok, 667 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+chromium: 5 kills, 666 rows at the end, every acknowledged insert present, every check ok
+== firefox 159.0, store idb, 5 kills
+round 0: opened crash.db, sync full; rows 0, max id 0, acknowledged 0; crash.db: ok, 1 key, height 1; pages: 2 tree, 0 overflow, 0 free
+killed 7 processes of firefox
+round 1: crash.db: wal 207 frames committed by 207 commits, seq 2 (scan stopped: frame 207 is empty); rows 207, max id 207, acknowledged 207; crash.db: ok, 208 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+round 2: crash.db: wal 222 frames committed by 219 commits, seq 3 (scan stopped: frame 222 is empty); rows 426, max id 426, acknowledged 426; crash.db: ok, 427 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+round 3: crash.db: wal 61 frames committed by 61 commits, seq 4 (scan stopped: frame 61 has an old salt); rows 487, max id 487, acknowledged 487; crash.db: ok, 488 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+round 4: crash.db: wal 239 frames committed by 236 commits, seq 5 (scan stopped: frame 239 is empty); rows 723, max id 723, acknowledged 723; crash.db: ok, 724 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+round 5: crash.db: wal 210 frames committed by 207 commits, seq 6 (scan stopped: frame 210 has an old salt); rows 930, max id 930, acknowledged 930; crash.db: ok, 931 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+firefox: 5 kills, 930 rows at the end, every acknowledged insert present, every check ok
+== webkit 27.2, store idb, 5 kills
+round 0: opened crash.db, sync full; rows 0, max id 0, acknowledged 0; crash.db: ok, 1 key, height 1; pages: 2 tree, 0 overflow, 0 free
+killed 5 processes of webkit
+round 1: crash.db: wal 88 frames committed by 88 commits, seq 2 (scan stopped: frame 88 is empty); rows 88, max id 88, acknowledged 88; crash.db: ok, 89 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+round 2: crash.db: wal 249 frames committed by 246 commits, seq 3 (scan stopped: frame 249 is empty); rows 334, max id 334, acknowledged 334; crash.db: ok, 335 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+round 3: crash.db: wal 216 frames committed by 213 commits, seq 4 (scan stopped: frame 216 has an old salt); rows 547, max id 547, acknowledged 547; crash.db: ok, 548 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+round 4: crash.db: wal 60 frames committed by 60 commits, seq 5 (scan stopped: frame 60 has an old salt); rows 607, max id 607, acknowledged 607; crash.db: ok, 608 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+round 5: crash.db: wal 115 frames committed by 115 commits, seq 6 (scan stopped: frame 115 has an old salt); rows 722, max id 722, acknowledged 722; crash.db: ok, 723 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+webkit: 5 kills, 722 rows at the end, every acknowledged insert present, every check ok
+== offline
+== chromium 159.0.8154.6
+service worker controls the page: true
+navigator.storage.persist(): false
+offline: a request the cache cannot answer failed (TypeError)
+offline: social.db: this tab is the leader; storage opfs; persisted false
+columns: id int, name text, bio text, last_post timestamp
+(7960, 'Noel', 'Painter who likes hiking and chess', ts:1797202800000000)
+(63, 'Ansu', 'Student who likes sql and hiking', ts:1797166800000000)
+(9870, 'Valo', 'Cyclist who likes ml and bikes', ts:1797166800000000)
+(2955, 'Orka', 'Baker who likes hiking and jazz and sql', ts:1797012000000000)
+(2205, 'Vava', 'Rower who likes chess and go and ml', ts:1796666400000000)
+5 rows, 0 changes, 842 instructions, 7 items from paths, 41 pairs sorted, 29 edges expanded
+the same answer as online: true
+== firefox 159.0
+service worker controls the page: true
+navigator.storage.persist(): not answered yet
+offline: a request the cache cannot answer failed (TypeError)
+offline: social.db: this tab is the leader; storage opfs; persisted not answered yet
+columns: id int, name text, bio text, last_post timestamp
+(7960, 'Noel', 'Painter who likes hiking and chess', ts:1797202800000000)
+(63, 'Ansu', 'Student who likes sql and hiking', ts:1797166800000000)
+(9870, 'Valo', 'Cyclist who likes ml and bikes', ts:1797166800000000)
+(2955, 'Orka', 'Baker who likes hiking and jazz and sql', ts:1797012000000000)
+(2205, 'Vava', 'Rower who likes chess and go and ml', ts:1796666400000000)
+5 rows, 0 changes, 842 instructions, 7 items from paths, 41 pairs sorted, 29 edges expanded
+the same answer as online: true
+== webkit 27.2
+service worker controls the page: true
+navigator.storage.persist(): false
+offline: a request the cache cannot answer failed (TypeError)
+offline: social.db: this tab is the leader; storage opfs; persisted false
+columns: id int, name text, bio text, last_post timestamp
+(7960, 'Noel', 'Painter who likes hiking and chess', ts:1797202800000000)
+(63, 'Ansu', 'Student who likes sql and hiking', ts:1797166800000000)
+(9870, 'Valo', 'Cyclist who likes ml and bikes', ts:1797166800000000)
+(2955, 'Orka', 'Baker who likes hiking and jazz and sql', ts:1797012000000000)
+(2205, 'Vava', 'Rower who likes chess and go and ml', ts:1796666400000000)
+5 rows, 0 changes, 842 instructions, 7 items from paths, 41 pairs sorted, 29 edges expanded
+the same answer as online: true
+== a private window
+== firefox 159.0, every window private
+navigator.storage.getDirectory(): OPFS is there
+private.db: this tab is the leader; storage opfs; persisted not answered yet
+created table notes (int) -> (text)
+0 rows, 2 changes, 13 instructions
+columns: body text
+('written in a private window')
+('gone when it closes')
+2 rows, 0 changes, 36 instructions, 2 pairs sorted
+private.db: ok, 3 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+after a restart: error 42P01: table "notes" does not exist
+[exit 0]
+== the modules: sizes, gzip -9, SHA-256 (the Mac: 39c76258...a623 and 98d60b3d...60d2)
+$ cd /home/user/code/ch20-browser && wc -c web/pkg/*.wasm; gzip -9 -c web/pkg/platodb.wasm | wc -c; gzip -9 -c web/pkg/platodb-suite.wasm | wc -c; sha256sum web/pkg/*.wasm
+1242692 web/pkg/platodb-suite.wasm
+1198356 web/pkg/platodb.wasm
+2441048 total
+436620
+452613
+98d60b3dcc721efbcbf978a4afa74cca15c423e5c0c81d106c45daa0bd3d60d2  web/pkg/platodb-suite.wasm
+39c762587697e56171a7855dedab2a4a44df28cb8e39cc10bfb031991972a623  web/pkg/platodb.wasm
+[exit 0]
+== run.sh output against results/raw/ch20-run-db20.txt (its two header lines and exit line left out)
+$ tail -n +3 ~/ch20-run-db20.txt | sed "\$d" > ~/run20-db20.txt; diff ~/run20-db20.txt ~/run20.txt; wc -l ~/run20-db20.txt ~/run20.txt
+162,182c162,182
+< round 1: crash.db: wal 59 frames committed by 59 commits, seq 2 (scan stopped: frame 59 is empty); rows 59, max id 59, acknowledged 59; crash.db: ok, 60 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 144 frames committed by 144 commits, seq 3 (scan stopped: frame 144 is empty); rows 203, max id 203, acknowledged 203; crash.db: ok, 204 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 139 frames committed by 136 commits, seq 4 (scan stopped: frame 139 has an old salt); rows 339, max id 339, acknowledged 339; crash.db: ok, 340 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 190 frames committed by 187 commits, seq 5 (scan stopped: frame 190 is empty); rows 526, max id 526, acknowledged 526; crash.db: ok, 527 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 132 frames committed by 132 commits, seq 6 (scan stopped: frame 132 has an old salt); rows 658, max id 658, acknowledged 658; crash.db: ok, 659 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 6: crash.db: wal 221 frames committed by 218 commits, seq 7 (scan stopped: frame 221 is empty); rows 876, max id 876, acknowledged 876; crash.db: ok, 877 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+< round 7: crash.db: wal 217 frames committed by 214 commits, seq 8 (scan stopped: frame 217 has an old salt); rows 1090, max id 1090, acknowledged 1090; crash.db: ok, 1091 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 8: crash.db: wal 66 frames committed by 66 commits, seq 9 (scan stopped: frame 66 has an old salt); rows 1156, max id 1156, acknowledged 1156; crash.db: ok, 1157 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 9: crash.db: wal 241 frames committed by 238 commits, seq 10 (scan stopped: frame 241 is empty); rows 1394, max id 1394, acknowledged 1394; crash.db: ok, 1395 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+< round 10: crash.db: wal 218 frames committed by 215 commits, seq 11 (scan stopped: frame 218 has an old salt); rows 1609, max id 1609, acknowledged 1609; crash.db: ok, 1610 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+< round 11: crash.db: wal 112 frames committed by 109 commits, seq 12 (scan stopped: frame 112 has an old salt); rows 1718, max id 1718, acknowledged 1718; crash.db: ok, 1719 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+< round 12: crash.db: wal 254 frames committed by 251 commits, seq 13 (scan stopped: frame 254 is empty); rows 1969, max id 1969, acknowledged 1969; crash.db: ok, 1970 keys, height 2; pages: 11 tree, 0 overflow, 0 free
+< round 13: crash.db: wal 227 frames committed by 224 commits, seq 14 (scan stopped: frame 227 has an old salt); rows 2193, max id 2193, acknowledged 2193; crash.db: ok, 2194 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+< round 14: crash.db: wal 76 frames committed by 76 commits, seq 15 (scan stopped: frame 76 has an old salt); rows 2269, max id 2269, acknowledged 2269; crash.db: ok, 2270 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+< round 15: crash.db: wal 139 frames committed by 136 commits, seq 16 (scan stopped: frame 139 has an old salt); rows 2405, max id 2405, acknowledged 2405; crash.db: ok, 2406 keys, height 2; pages: 13 tree, 0 overflow, 0 free
+< round 16: crash.db: wal 84 frames committed by 84 commits, seq 17 (scan stopped: frame 84 has an old salt); rows 2489, max id 2489, acknowledged 2489; crash.db: ok, 2490 keys, height 2; pages: 13 tree, 0 overflow, 0 free
+< round 17: crash.db: wal 213 frames committed by 210 commits, seq 18 (scan stopped: frame 213 has an old salt); rows 2699, max id 2699, acknowledged 2699; crash.db: ok, 2700 keys, height 2; pages: 14 tree, 0 overflow, 0 free
+< round 18: crash.db: wal 184 frames committed by 181 commits, seq 19 (scan stopped: frame 184 has an old salt); rows 2880, max id 2880, acknowledged 2880; crash.db: ok, 2881 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+< round 19: crash.db: wal 152 frames committed by 149 commits, seq 20 (scan stopped: frame 152 has an old salt); rows 3029, max id 3029, acknowledged 3029; crash.db: ok, 3030 keys, height 2; pages: 16 tree, 0 overflow, 0 free
+< round 20: crash.db: wal 249 frames committed by 246 commits, seq 21 (scan stopped: frame 249 has an old salt); rows 3275, max id 3275, acknowledged 3275; crash.db: ok, 3276 keys, height 2; pages: 17 tree, 0 overflow, 0 free
+< chromium: 20 kills, 3275 rows at the end, every acknowledged insert present, every check ok
+---
+> round 1: crash.db: wal 106 frames committed by 106 commits, seq 2 (scan stopped: frame 106 is empty); rows 106, max id 106, acknowledged 106; crash.db: ok, 107 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 294 frames committed by 291 commits, seq 3 (scan stopped: frame 294 is empty); rows 397, max id 397, acknowledged 397; crash.db: ok, 398 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 271 frames committed by 268 commits, seq 4 (scan stopped: frame 271 has an old salt); rows 665, max id 665, acknowledged 665; crash.db: ok, 666 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 388 frames committed by 382 commits, seq 5 (scan stopped: frame 388 is empty); rows 1047, max id 1047, acknowledged 1047; crash.db: ok, 1048 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 252 frames committed by 249 commits, seq 6 (scan stopped: frame 252 has an old salt); rows 1296, max id 1296, acknowledged 1296; crash.db: ok, 1297 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+> round 6: crash.db: wal 458 frames committed by 452 commits, seq 7 (scan stopped: frame 458 is empty); rows 1748, max id 1748, acknowledged 1748; crash.db: ok, 1749 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+> round 7: crash.db: wal 467 frames committed by 461 commits, seq 8 (scan stopped: frame 467 is empty); rows 2209, max id 2209, acknowledged 2209; crash.db: ok, 2210 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+> round 8: crash.db: wal 139 frames committed by 136 commits, seq 9 (scan stopped: frame 139 has an old salt); rows 2345, max id 2345, acknowledged 2345; crash.db: ok, 2346 keys, height 2; pages: 13 tree, 0 overflow, 0 free
+> round 9: crash.db: wal 498 frames committed by 492 commits, seq 10 (scan stopped: frame 498 is empty); rows 2837, max id 2837, acknowledged 2837; crash.db: ok, 2838 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+> round 10: crash.db: wal 446 frames committed by 440 commits, seq 11 (scan stopped: frame 446 has an old salt); rows 3277, max id 3277, acknowledged 3277; crash.db: ok, 3278 keys, height 2; pages: 17 tree, 0 overflow, 0 free
+> round 11: crash.db: wal 215 frames committed by 212 commits, seq 12 (scan stopped: frame 215 has an old salt); rows 3489, max id 3489, acknowledged 3489; crash.db: ok, 3490 keys, height 2; pages: 18 tree, 0 overflow, 0 free
+> round 12: crash.db: wal 535 frames committed by 529 commits, seq 13 (scan stopped: frame 535 is empty); rows 4018, max id 4018, acknowledged 4018; crash.db: ok, 4019 keys, height 2; pages: 20 tree, 0 overflow, 0 free
+> round 13: crash.db: wal 469 frames committed by 463 commits, seq 14 (scan stopped: frame 469 has an old salt); rows 4481, max id 4481, acknowledged 4481; crash.db: ok, 4482 keys, height 2; pages: 22 tree, 0 overflow, 0 free
+> round 14: crash.db: wal 150 frames committed by 147 commits, seq 15 (scan stopped: frame 150 has an old salt); rows 4628, max id 4628, acknowledged 4628; crash.db: ok, 4629 keys, height 2; pages: 23 tree, 0 overflow, 0 free
+> round 15: crash.db: wal 283 frames committed by 280 commits, seq 16 (scan stopped: frame 283 has an old salt); rows 4908, max id 4908, acknowledged 4908; crash.db: ok, 4909 keys, height 2; pages: 24 tree, 0 overflow, 0 free
+> round 16: crash.db: wal 177 frames committed by 174 commits, seq 17 (scan stopped: frame 177 has an old salt); rows 5082, max id 5082, acknowledged 5082; crash.db: ok, 5083 keys, height 2; pages: 25 tree, 0 overflow, 0 free
+> round 17: crash.db: wal 443 frames committed by 437 commits, seq 18 (scan stopped: frame 443 has an old salt); rows 5519, max id 5519, acknowledged 5519; crash.db: ok, 5520 keys, height 2; pages: 27 tree, 0 overflow, 0 free
+> round 18: crash.db: wal 389 frames committed by 386 commits, seq 19 (scan stopped: frame 389 has an old salt); rows 5905, max id 5905, acknowledged 5905; crash.db: ok, 5906 keys, height 2; pages: 28 tree, 0 overflow, 0 free
+> round 19: crash.db: wal 321 frames committed by 315 commits, seq 20 (scan stopped: frame 321 has an old salt); rows 6220, max id 6220, acknowledged 6220; crash.db: ok, 6221 keys, height 2; pages: 30 tree, 0 overflow, 0 free
+> round 20: crash.db: wal 495 frames committed by 489 commits, seq 21 (scan stopped: frame 495 has an old salt); rows 6709, max id 6709, acknowledged 6709; crash.db: ok, 6710 keys, height 2; pages: 32 tree, 0 overflow, 0 free
+> chromium: 20 kills, 6709 rows at the end, every acknowledged insert present, every check ok
+186,206c186,206
+< round 1: crash.db: wal 44 frames committed by 44 commits, seq 2 (scan stopped: frame 44 is empty); rows 44, max id 44, acknowledged 44; crash.db: ok, 45 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 100 frames committed by 100 commits, seq 3 (scan stopped: frame 100 is empty); rows 144, max id 144, acknowledged 144; crash.db: ok, 145 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 65 frames committed by 65 commits, seq 4 (scan stopped: frame 65 has an old salt); rows 209, max id 209, acknowledged 209; crash.db: ok, 210 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 133 frames committed by 130 commits, seq 5 (scan stopped: frame 133 is empty); rows 339, max id 339, acknowledged 339; crash.db: ok, 340 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 34 frames committed by 34 commits, seq 6 (scan stopped: frame 34 has an old salt); rows 373, max id 373, acknowledged 373; crash.db: ok, 374 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 6: crash.db: wal 92 frames committed by 92 commits, seq 7 (scan stopped: frame 92 has an old salt); rows 465, max id 465, acknowledged 465; crash.db: ok, 466 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 7: crash.db: wal 85 frames committed by 82 commits, seq 8 (scan stopped: frame 85 has an old salt); rows 547, max id 547, acknowledged 547; crash.db: ok, 548 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 8: crash.db: wal 32 frames committed by 32 commits, seq 9 (scan stopped: frame 32 has an old salt); rows 579, max id 579, acknowledged 579; crash.db: ok, 580 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 9: crash.db: wal 92 frames committed by 92 commits, seq 10 (scan stopped: frame 92 has an old salt); rows 671, max id 671, acknowledged 671; crash.db: ok, 672 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 10: crash.db: wal 40 frames committed by 40 commits, seq 11 (scan stopped: frame 40 has an old salt); rows 711, max id 711, acknowledged 711; crash.db: ok, 712 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 11: crash.db: wal 121 frames committed by 118 commits, seq 12 (scan stopped: frame 121 has an old salt); rows 829, max id 829, acknowledged 829; crash.db: ok, 830 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+< round 12: crash.db: wal 34 frames committed by 34 commits, seq 13 (scan stopped: frame 34 has an old salt); rows 863, max id 863, acknowledged 863; crash.db: ok, 864 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+< round 13: crash.db: wal 131 frames committed by 128 commits, seq 14 (scan stopped: frame 131 has an old salt); rows 991, max id 991, acknowledged 991; crash.db: ok, 992 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 14: crash.db: wal 119 frames committed by 119 commits, seq 15 (scan stopped: frame 119 has an old salt); rows 1110, max id 1110, acknowledged 1110; crash.db: ok, 1111 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 15: crash.db: wal 58 frames committed by 58 commits, seq 16 (scan stopped: frame 58 has an old salt); rows 1168, max id 1168, acknowledged 1168; crash.db: ok, 1169 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 16: crash.db: wal 122 frames committed by 119 commits, seq 17 (scan stopped: frame 122 has an old salt); rows 1287, max id 1287, acknowledged 1287; crash.db: ok, 1288 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+< round 17: crash.db: wal 53 frames committed by 53 commits, seq 18 (scan stopped: frame 53 has an old salt); rows 1340, max id 1340, acknowledged 1340; crash.db: ok, 1341 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+< round 18: crash.db: wal 131 frames committed by 128 commits, seq 19 (scan stopped: frame 131 has an old salt); rows 1468, max id 1468, acknowledged 1468; crash.db: ok, 1469 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+< round 19: crash.db: wal 130 frames committed by 130 commits, seq 20 (scan stopped: frame 130 has an old salt); rows 1598, max id 1598, acknowledged 1598; crash.db: ok, 1599 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+< round 20: crash.db: wal 60 frames committed by 60 commits, seq 21 (scan stopped: frame 60 has an old salt); rows 1658, max id 1658, acknowledged 1658; crash.db: ok, 1659 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+< firefox: 20 kills, 1658 rows at the end, every acknowledged insert present, every check ok
+---
+> round 1: crash.db: wal 88 frames committed by 88 commits, seq 2 (scan stopped: frame 88 is empty); rows 88, max id 88, acknowledged 88; crash.db: ok, 89 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 240 frames committed by 237 commits, seq 3 (scan stopped: frame 240 is empty); rows 325, max id 325, acknowledged 325; crash.db: ok, 326 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 147 frames committed by 147 commits, seq 4 (scan stopped: frame 147 has an old salt); rows 472, max id 472, acknowledged 472; crash.db: ok, 473 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 299 frames committed by 293 commits, seq 5 (scan stopped: frame 299 is empty); rows 765, max id 765, acknowledged 765; crash.db: ok, 766 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 78 frames committed by 78 commits, seq 6 (scan stopped: frame 78 has an old salt); rows 843, max id 843, acknowledged 843; crash.db: ok, 844 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> round 6: crash.db: wal 222 frames committed by 219 commits, seq 7 (scan stopped: frame 222 has an old salt); rows 1062, max id 1062, acknowledged 1062; crash.db: ok, 1063 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+> round 7: crash.db: wal 187 frames committed by 184 commits, seq 8 (scan stopped: frame 187 has an old salt); rows 1246, max id 1246, acknowledged 1246; crash.db: ok, 1247 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+> round 8: crash.db: wal 69 frames committed by 69 commits, seq 9 (scan stopped: frame 69 has an old salt); rows 1315, max id 1315, acknowledged 1315; crash.db: ok, 1316 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+> round 9: crash.db: wal 189 frames committed by 186 commits, seq 10 (scan stopped: frame 189 has an old salt); rows 1501, max id 1501, acknowledged 1501; crash.db: ok, 1502 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+> round 10: crash.db: wal 85 frames committed by 85 commits, seq 11 (scan stopped: frame 85 has an old salt); rows 1586, max id 1586, acknowledged 1586; crash.db: ok, 1587 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+> round 11: crash.db: wal 286 frames committed by 283 commits, seq 12 (scan stopped: frame 286 has an old salt); rows 1869, max id 1869, acknowledged 1869; crash.db: ok, 1870 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+> round 12: crash.db: wal 61 frames committed by 58 commits, seq 13 (scan stopped: frame 61 has an old salt); rows 1927, max id 1927, acknowledged 1927; crash.db: ok, 1928 keys, height 2; pages: 11 tree, 0 overflow, 0 free
+> round 13: crash.db: wal 303 frames committed by 300 commits, seq 14 (scan stopped: frame 303 is empty); rows 2227, max id 2227, acknowledged 2227; crash.db: ok, 2228 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+> round 14: crash.db: wal 262 frames committed by 259 commits, seq 15 (scan stopped: frame 262 has an old salt); rows 2486, max id 2486, acknowledged 2486; crash.db: ok, 2487 keys, height 2; pages: 13 tree, 0 overflow, 0 free
+> round 15: crash.db: wal 133 frames committed by 130 commits, seq 16 (scan stopped: frame 133 has an old salt); rows 2616, max id 2616, acknowledged 2616; crash.db: ok, 2617 keys, height 2; pages: 14 tree, 0 overflow, 0 free
+> round 16: crash.db: wal 279 frames committed by 276 commits, seq 17 (scan stopped: frame 279 has an old salt); rows 2892, max id 2892, acknowledged 2892; crash.db: ok, 2893 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+> round 17: crash.db: wal 117 frames committed by 117 commits, seq 18 (scan stopped: frame 117 has an old salt); rows 3009, max id 3009, acknowledged 3009; crash.db: ok, 3010 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+> round 18: crash.db: wal 301 frames committed by 295 commits, seq 19 (scan stopped: frame 301 has an old salt); rows 3304, max id 3304, acknowledged 3304; crash.db: ok, 3305 keys, height 2; pages: 17 tree, 0 overflow, 0 free
+> round 19: crash.db: wal 292 frames committed by 289 commits, seq 20 (scan stopped: frame 292 has an old salt); rows 3593, max id 3593, acknowledged 3593; crash.db: ok, 3594 keys, height 2; pages: 18 tree, 0 overflow, 0 free
+> round 20: crash.db: wal 148 frames committed by 145 commits, seq 21 (scan stopped: frame 148 has an old salt); rows 3738, max id 3738, acknowledged 3738; crash.db: ok, 3739 keys, height 2; pages: 19 tree, 0 overflow, 0 free
+> firefox: 20 kills, 3738 rows at the end, every acknowledged insert present, every check ok
+210,230c210,230
+< round 1: crash.db: wal 53 frames committed by 53 commits, seq 2 (scan stopped: frame 53 is empty); rows 53, max id 53, acknowledged 53; crash.db: ok, 54 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 169 frames committed by 169 commits, seq 3 (scan stopped: frame 169 is empty); rows 222, max id 222, acknowledged 222; crash.db: ok, 223 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 91 frames committed by 88 commits, seq 4 (scan stopped: frame 91 has an old salt); rows 310, max id 310, acknowledged 310; crash.db: ok, 311 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 49 frames committed by 49 commits, seq 5 (scan stopped: frame 49 has an old salt); rows 359, max id 359, acknowledged 359; crash.db: ok, 360 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 163 frames committed by 160 commits, seq 6 (scan stopped: frame 163 has an old salt); rows 519, max id 519, acknowledged 519; crash.db: ok, 520 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 6: crash.db: wal 81 frames committed by 81 commits, seq 7 (scan stopped: frame 81 has an old salt); rows 600, max id 600, acknowledged 600; crash.db: ok, 601 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 7: crash.db: wal 127 frames committed by 127 commits, seq 8 (scan stopped: frame 127 has an old salt); rows 727, max id 727, acknowledged 727; crash.db: ok, 728 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 8: crash.db: wal 147 frames committed by 144 commits, seq 9 (scan stopped: frame 147 has an old salt); rows 871, max id 871, acknowledged 871; crash.db: ok, 872 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+< round 9: crash.db: wal 154 frames committed by 151 commits, seq 10 (scan stopped: frame 154 has an old salt); rows 1022, max id 1022, acknowledged 1022; crash.db: ok, 1023 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 10: crash.db: wal 130 frames committed by 130 commits, seq 11 (scan stopped: frame 130 has an old salt); rows 1152, max id 1152, acknowledged 1152; crash.db: ok, 1153 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 11: crash.db: wal 37 frames committed by 37 commits, seq 12 (scan stopped: frame 37 has an old salt); rows 1189, max id 1189, acknowledged 1189; crash.db: ok, 1190 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 12: crash.db: wal 129 frames committed by 126 commits, seq 13 (scan stopped: frame 129 has an old salt); rows 1315, max id 1315, acknowledged 1315; crash.db: ok, 1316 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+< round 13: crash.db: wal 148 frames committed by 145 commits, seq 14 (scan stopped: frame 148 has an old salt); rows 1460, max id 1460, acknowledged 1460; crash.db: ok, 1461 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+< round 14: crash.db: wal 94 frames committed by 94 commits, seq 15 (scan stopped: frame 94 has an old salt); rows 1554, max id 1554, acknowledged 1554; crash.db: ok, 1555 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+< round 15: crash.db: wal 139 frames committed by 136 commits, seq 16 (scan stopped: frame 139 has an old salt); rows 1690, max id 1690, acknowledged 1690; crash.db: ok, 1691 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+< round 16: crash.db: wal 130 frames committed by 130 commits, seq 17 (scan stopped: frame 130 has an old salt); rows 1820, max id 1820, acknowledged 1820; crash.db: ok, 1821 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+< round 17: crash.db: wal 53 frames committed by 53 commits, seq 18 (scan stopped: frame 53 has an old salt); rows 1873, max id 1873, acknowledged 1873; crash.db: ok, 1874 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+< round 18: crash.db: wal 136 frames committed by 133 commits, seq 19 (scan stopped: frame 136 has an old salt); rows 2006, max id 2006, acknowledged 2006; crash.db: ok, 2007 keys, height 2; pages: 11 tree, 0 overflow, 0 free
+< round 19: crash.db: wal 184 frames committed by 181 commits, seq 20 (scan stopped: frame 184 is empty); rows 2187, max id 2187, acknowledged 2187; crash.db: ok, 2188 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+< round 20: crash.db: wal 112 frames committed by 112 commits, seq 21 (scan stopped: frame 112 has an old salt); rows 2299, max id 2299, acknowledged 2299; crash.db: ok, 2300 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+< webkit: 20 kills, 2299 rows at the end, every acknowledged insert present, every check ok
+---
+> round 1: crash.db: wal 149 frames committed by 149 commits, seq 2 (scan stopped: frame 149 is empty); rows 149, max id 149, acknowledged 149; crash.db: ok, 150 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 455 frames committed by 449 commits, seq 3 (scan stopped: frame 455 is empty); rows 598, max id 598, acknowledged 598; crash.db: ok, 599 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 208 frames committed by 205 commits, seq 4 (scan stopped: frame 208 has an old salt); rows 803, max id 803, acknowledged 803; crash.db: ok, 804 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 116 frames committed by 116 commits, seq 5 (scan stopped: frame 116 has an old salt); rows 919, max id 919, acknowledged 919; crash.db: ok, 920 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 429 frames committed by 423 commits, seq 6 (scan stopped: frame 429 has an old salt); rows 1342, max id 1342, acknowledged 1342; crash.db: ok, 1343 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+> round 6: crash.db: wal 215 frames committed by 212 commits, seq 7 (scan stopped: frame 215 has an old salt); rows 1554, max id 1554, acknowledged 1554; crash.db: ok, 1555 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+> round 7: crash.db: wal 332 frames committed by 329 commits, seq 8 (scan stopped: frame 332 has an old salt); rows 1883, max id 1883, acknowledged 1883; crash.db: ok, 1884 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+> round 8: crash.db: wal 389 frames committed by 383 commits, seq 9 (scan stopped: frame 389 has an old salt); rows 2266, max id 2266, acknowledged 2266; crash.db: ok, 2267 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+> round 9: crash.db: wal 373 frames committed by 367 commits, seq 10 (scan stopped: frame 373 has an old salt); rows 2633, max id 2633, acknowledged 2633; crash.db: ok, 2634 keys, height 2; pages: 14 tree, 0 overflow, 0 free
+> round 10: crash.db: wal 362 frames committed by 359 commits, seq 11 (scan stopped: frame 362 has an old salt); rows 2992, max id 2992, acknowledged 2992; crash.db: ok, 2993 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+> round 11: crash.db: wal 89 frames committed by 86 commits, seq 12 (scan stopped: frame 89 has an old salt); rows 3078, max id 3078, acknowledged 3078; crash.db: ok, 3079 keys, height 2; pages: 16 tree, 0 overflow, 0 free
+> round 12: crash.db: wal 359 frames committed by 356 commits, seq 13 (scan stopped: frame 359 has an old salt); rows 3434, max id 3434, acknowledged 3434; crash.db: ok, 3435 keys, height 2; pages: 17 tree, 0 overflow, 0 free
+> round 13: crash.db: wal 368 frames committed by 362 commits, seq 14 (scan stopped: frame 368 has an old salt); rows 3796, max id 3796, acknowledged 3796; crash.db: ok, 3797 keys, height 2; pages: 19 tree, 0 overflow, 0 free
+> round 14: crash.db: wal 232 frames committed by 229 commits, seq 15 (scan stopped: frame 232 has an old salt); rows 4025, max id 4025, acknowledged 4025; crash.db: ok, 4026 keys, height 2; pages: 20 tree, 0 overflow, 0 free
+> round 15: crash.db: wal 319 frames committed by 316 commits, seq 16 (scan stopped: frame 319 has an old salt); rows 4341, max id 4341, acknowledged 4341; crash.db: ok, 4342 keys, height 2; pages: 21 tree, 0 overflow, 0 free
+> round 16: crash.db: wal 309 frames committed by 303 commits, seq 17 (scan stopped: frame 309 has an old salt); rows 4644, max id 4644, acknowledged 4644; crash.db: ok, 4645 keys, height 2; pages: 23 tree, 0 overflow, 0 free
+> round 17: crash.db: wal 126 frames committed by 126 commits, seq 18 (scan stopped: frame 126 has an old salt); rows 4770, max id 4770, acknowledged 4770; crash.db: ok, 4771 keys, height 2; pages: 23 tree, 0 overflow, 0 free
+> round 18: crash.db: wal 336 frames committed by 330 commits, seq 19 (scan stopped: frame 336 has an old salt); rows 5100, max id 5100, acknowledged 5100; crash.db: ok, 5101 keys, height 2; pages: 25 tree, 0 overflow, 0 free
+> round 19: crash.db: wal 454 frames committed by 448 commits, seq 20 (scan stopped: frame 454 has an old salt); rows 5548, max id 5548, acknowledged 5548; crash.db: ok, 5549 keys, height 2; pages: 27 tree, 0 overflow, 0 free
+> round 20: crash.db: wal 276 frames committed by 273 commits, seq 21 (scan stopped: frame 276 has an old salt); rows 5821, max id 5821, acknowledged 5821; crash.db: ok, 5822 keys, height 2; pages: 28 tree, 0 overflow, 0 free
+> webkit: 20 kills, 5821 rows at the end, every acknowledged insert present, every check ok
+235,240c235,240
+< round 1: crash.db: wal 28 frames committed by 28 commits, seq 2 (scan stopped: frame 28 is empty); rows 28, max id 28, acknowledged 28; crash.db: ok, 29 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 71 frames committed by 71 commits, seq 3 (scan stopped: frame 71 is empty); rows 99, max id 99, acknowledged 99; crash.db: ok, 100 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 69 frames committed by 69 commits, seq 4 (scan stopped: frame 69 has an old salt); rows 168, max id 168, acknowledged 168; crash.db: ok, 169 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 97 frames committed by 94 commits, seq 5 (scan stopped: frame 97 is empty); rows 262, max id 262, acknowledged 262; crash.db: ok, 263 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 60 frames committed by 60 commits, seq 6 (scan stopped: frame 60 has an old salt); rows 322, max id 322, acknowledged 322; crash.db: ok, 323 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< chromium: 5 kills, 322 rows at the end, every acknowledged insert present, every check ok
+---
+> round 1: crash.db: wal 55 frames committed by 55 commits, seq 2 (scan stopped: frame 55 is empty); rows 55, max id 55, acknowledged 55; crash.db: ok, 56 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 157 frames committed by 157 commits, seq 3 (scan stopped: frame 157 is empty); rows 212, max id 212, acknowledged 212; crash.db: ok, 213 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 130 frames committed by 127 commits, seq 4 (scan stopped: frame 130 has an old salt); rows 339, max id 339, acknowledged 339; crash.db: ok, 340 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 200 frames committed by 197 commits, seq 5 (scan stopped: frame 200 is empty); rows 536, max id 536, acknowledged 536; crash.db: ok, 537 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 130 frames committed by 130 commits, seq 6 (scan stopped: frame 130 has an old salt); rows 666, max id 666, acknowledged 666; crash.db: ok, 667 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> chromium: 5 kills, 666 rows at the end, every acknowledged insert present, every check ok
+244,249c244,249
+< round 1: crash.db: wal 93 frames committed by 93 commits, seq 2 (scan stopped: frame 93 is empty); rows 93, max id 93, acknowledged 93; crash.db: ok, 94 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 92 frames committed by 92 commits, seq 3 (scan stopped: frame 92 has an old salt); rows 185, max id 185, acknowledged 185; crash.db: ok, 186 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 28 frames committed by 28 commits, seq 4 (scan stopped: frame 28 has an old salt); rows 213, max id 213, acknowledged 213; crash.db: ok, 214 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 103 frames committed by 100 commits, seq 5 (scan stopped: frame 103 is empty); rows 313, max id 313, acknowledged 313; crash.db: ok, 314 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 89 frames committed by 89 commits, seq 6 (scan stopped: frame 89 has an old salt); rows 402, max id 402, acknowledged 402; crash.db: ok, 403 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< firefox: 5 kills, 402 rows at the end, every acknowledged insert present, every check ok
+---
+> round 1: crash.db: wal 207 frames committed by 207 commits, seq 2 (scan stopped: frame 207 is empty); rows 207, max id 207, acknowledged 207; crash.db: ok, 208 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 222 frames committed by 219 commits, seq 3 (scan stopped: frame 222 is empty); rows 426, max id 426, acknowledged 426; crash.db: ok, 427 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 61 frames committed by 61 commits, seq 4 (scan stopped: frame 61 has an old salt); rows 487, max id 487, acknowledged 487; crash.db: ok, 488 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 239 frames committed by 236 commits, seq 5 (scan stopped: frame 239 is empty); rows 723, max id 723, acknowledged 723; crash.db: ok, 724 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 210 frames committed by 207 commits, seq 6 (scan stopped: frame 210 has an old salt); rows 930, max id 930, acknowledged 930; crash.db: ok, 931 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> firefox: 5 kills, 930 rows at the end, every acknowledged insert present, every check ok
+253,258c253,258
+< round 1: crash.db: wal 36 frames committed by 36 commits, seq 2 (scan stopped: frame 36 is empty); rows 36, max id 36, acknowledged 36; crash.db: ok, 37 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 99 frames committed by 99 commits, seq 3 (scan stopped: frame 99 is empty); rows 135, max id 135, acknowledged 135; crash.db: ok, 136 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 82 frames committed by 82 commits, seq 4 (scan stopped: frame 82 has an old salt); rows 217, max id 217, acknowledged 217; crash.db: ok, 218 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 26 frames committed by 26 commits, seq 5 (scan stopped: frame 26 has an old salt); rows 243, max id 243, acknowledged 243; crash.db: ok, 244 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 51 frames committed by 48 commits, seq 6 (scan stopped: frame 51 has an old salt); rows 291, max id 291, acknowledged 291; crash.db: ok, 292 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< webkit: 5 kills, 291 rows at the end, every acknowledged insert present, every check ok
+---
+> round 1: crash.db: wal 88 frames committed by 88 commits, seq 2 (scan stopped: frame 88 is empty); rows 88, max id 88, acknowledged 88; crash.db: ok, 89 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 249 frames committed by 246 commits, seq 3 (scan stopped: frame 249 is empty); rows 334, max id 334, acknowledged 334; crash.db: ok, 335 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 216 frames committed by 213 commits, seq 4 (scan stopped: frame 216 has an old salt); rows 547, max id 547, acknowledged 547; crash.db: ok, 548 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 60 frames committed by 60 commits, seq 5 (scan stopped: frame 60 has an old salt); rows 607, max id 607, acknowledged 607; crash.db: ok, 608 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 115 frames committed by 115 commits, seq 6 (scan stopped: frame 115 has an old salt); rows 722, max id 722, acknowledged 722; crash.db: ok, 723 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> webkit: 5 kills, 722 rows at the end, every acknowledged insert present, every check ok
+  310 /home/user/run20-db20.txt
+  310 /home/user/run20.txt
+  620 total
+[exit 0]
+== the browsers transcripts and the exports
+$ cd /home/user/code/ch20-browser/work && wc -l suite-*.txt && cksum suite-*.txt && ls -l native/written.db */social.db && sha256sum native/written.db */social.db
+  3315 suite-chromium.txt
+  3315 suite-firefox.txt
+  3315 suite-native.txt
+  3315 suite-webkit.txt
+ 13260 total
+1261199495 127111 suite-chromium.txt
+1261199495 127111 suite-firefox.txt
+1261199495 127111 suite-native.txt
+1261199495 127111 suite-webkit.txt
+-rw-rw-r-- 1 user user 5636096 Dec  7 12:21 chromium/social.db
+-rw-rw-r-- 1 user user 5636096 Dec  7 12:21 firefox/social.db
+-rw-rw-r-- 1 user user 5632000 Dec  7 12:21 native/social.db
+-rw-rw-r-- 1 user user 5636096 Dec  7 12:21 native/written.db
+-rw-rw-r-- 1 user user 5636096 Dec  7 12:21 webkit/social.db
+af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a  native/written.db
+af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a  chromium/social.db
+af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a  firefox/social.db
+2de42eefe0e26d6a923f5a1771d4ebf9d858def98e68c0990b1647c041d37321  native/social.db
+af9ac431223615455f24dcba28bdb88bdcb643838c72e6a294026b5d4aa99e9a  webkit/social.db
+[exit 0]
+== done
+$ cat v20.sh
+#!/bin/bash
+# Verifier's pass for chapter 20 on dbv15: fmt, clippy (native,
+# wasm32-wasip2, wasm32-unknown-unknown), build.sh (cargo build + cargo
+# test), the tests summed, the two modules (sizes, gzip -9, SHA-256),
+# the suite on the wasm32-wasip2 build, then run.sh in Chromium, Firefox
+# and WebKit, and its output against results/raw/ch20-run-db20.txt.
+# Every step prints its command and exit.
+cd ~/code/platodb
+step() { echo "== $1"; }
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+F='grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^ *Checking\|^running\|^$"'
+B=$HOME/code/ch20-browser
+step machine
+r 'nproc; free -g | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code'
+step tools
+r "rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; sqlite3 --version | cut -d' ' -f1-2; node --version; npm --version; cd $B && npx playwright --version; ls ~/.cache/ms-playwright"
+step 'cargo fmt --all --check'
+r 'cargo fmt --all --check'
+step 'cargo clippy (native)'
+r 'cargo clippy --workspace --all-targets --locked -- -D warnings'
+step 'cargo clippy (wasm32-wasip2)'
+r 'cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings'
+step 'cargo clippy (wasm32-unknown-unknown, platodb-web, as on the Mac)'
+r 'cargo clippy --locked -p platodb-web --target wasm32-unknown-unknown -- -D warnings'
+r 'cargo clippy --locked -p platodb-web --features suite --target wasm32-unknown-unknown -- -D warnings'
+step './build.sh (cargo build + cargo test + the two modules)'
+r "cd $B && ./build.sh 2>&1 | $F"
+step 'tests passed, summed'
+r 'cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"'
+step 'the suite on the wasm32-wasip2 build (wasmtime), against the native transcript'
+r 'cargo build -q --locked --release --target wasm32-wasip2 -p platodb-conformance && cargo build -q --locked --release -p platodb-conformance && mkdir -p ~/s20 && target/release/platodb-conformance conformance --transcript ~/s20/suite-native.txt | tail -2 && wasmtime run --dir conformance::conformance --dir ~/s20::work target/wasm32-wasip2/release/platodb-conformance.wasm conformance --transcript work/suite-wasm.txt | tail -2 && cmp ~/s20/suite-native.txt ~/s20/suite-wasm.txt && echo identical'
+step './run.sh (all three browsers, KILLS=20, IDB_KILLS=5)'
+r "cd $B && ./run.sh > ~/run20.txt 2>&1; s=\$?; cat ~/run20.txt; exit \$s"
+step 'the modules: sizes, gzip -9, SHA-256 (the Mac: 39c76258...a623 and 98d60b3d...60d2)'
+r "cd $B && wc -c web/pkg/*.wasm; gzip -9 -c web/pkg/platodb.wasm | wc -c; gzip -9 -c web/pkg/platodb-suite.wasm | wc -c; sha256sum web/pkg/*.wasm"
+step 'run.sh output against results/raw/ch20-run-db20.txt (its two header lines and exit line left out)'
+r 'tail -n +3 ~/ch20-run-db20.txt | sed "\$d" > ~/run20-db20.txt; diff ~/run20-db20.txt ~/run20.txt; wc -l ~/run20-db20.txt ~/run20.txt'
+step 'the browsers transcripts and the exports'
+r "cd $B/work && wc -l suite-*.txt && cksum suite-*.txt && ls -l native/written.db */social.db && sha256sum native/written.db */social.db"
+step done

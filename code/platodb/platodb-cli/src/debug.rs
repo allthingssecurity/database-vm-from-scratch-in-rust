@@ -41,6 +41,7 @@ pub fn run(tool: &str, args: &[String]) -> Result<(), String> {
         "xcrash" => crate::xcrash::crash(args),
         "hermitage" => crate::hermitage::run(args),
         "plant" => crate::vm::plant(args),
+        "version" => version(args),
         _ => Err(format!("unknown debug tool '{tool}'")),
     }
 }
@@ -146,6 +147,42 @@ fn flip(args: &[String]) -> Result<(), String> {
     f.seek(SeekFrom::Start(off)).map_err(err)?;
     f.write_all(&[flipped]).map_err(err)?;
     println!("{path}: byte {off} was 0x{:02x}, now 0x{flipped:02x}", b[0]);
+    Ok(())
+}
+
+/// Chapter 21: `debug version FILE READ WRITE` rewrites the two format
+/// versions in the header (spec 4.2, bytes 20 to 23) and the header's
+/// CRC32C, to make the file a future platodb would write: no such
+/// platodb exists yet, and the checks of spec 4.13 need one. The WAL must
+/// be empty (the file closed), or recovery would read page 0 from it.
+fn version(args: &[String]) -> Result<(), String> {
+    let [path, read, write] = args else {
+        return Err("usage: platodb debug version FILE READ WRITE".into());
+    };
+    let num =
+        |s: &str| s.parse::<u16>().map_err(|_| format!("bad version {s}"));
+    let (r, w) = (num(read)?, num(write)?);
+    let wal = platodb_store::wal_path(std::path::Path::new(path));
+    if std::fs::metadata(&wal).is_ok_and(|m| m.len() > 32) {
+        return Err(format!("{path}: the WAL has frames: checkpoint first"));
+    }
+    let err = |e: std::io::Error| format!("{path}: {e}");
+    let mut f = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .map_err(err)?;
+    let mut p = vec![0u8; platodb_format::PAGE_SIZE];
+    f.read_exact(&mut p).map_err(err)?;
+    p[20..22].copy_from_slice(&r.to_le_bytes());
+    p[22..24].copy_from_slice(&w.to_le_bytes());
+    let at = platodb_format::header::HEADER_CRC_AT;
+    let crc = platodb_format::page::page_crc(&p, at, 0);
+    p[at..at + 4].copy_from_slice(&crc.to_le_bytes());
+    f.seek(SeekFrom::Start(0)).map_err(err)?;
+    f.write_all(&p).map_err(err)?;
+    f.sync_all().map_err(err)?;
+    println!("{path}: read version {r}, write version {w}");
     Ok(())
 }
 

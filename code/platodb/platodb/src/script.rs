@@ -422,3 +422,123 @@ pub fn check(
     ));
     Ok(())
 }
+
+/// Chapter 21: a timestamp as people write one, `YYYY-MM-DD HH:MM:SS`,
+/// with `.ffffff` when it has microseconds: the text that spec 11.6's
+/// input rules read back as the same timestamp. Years outside 0 to 9999
+/// have no such text and keep their literal (`ts:N`).
+pub fn timestamp_text(t: i64) -> String {
+    const DAY: i64 = 86_400_000_000;
+    let (days, micros) = (t.div_euclid(DAY), t.rem_euclid(DAY));
+    // Days since 1970-01-01 to a civil date, after Howard Hinnant's
+    // `civil_from_days` (proleptic Gregorian calendar, 400-year eras).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    if !(0..=9999).contains(&y) {
+        return format!("ts:{t}");
+    }
+    let s = micros / 1_000_000;
+    let mut out = format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    );
+    if micros % 1_000_000 != 0 {
+        let _ = write!(out, ".{:06}", micros % 1_000_000);
+    }
+    out
+}
+
+/// Chapter 21: a value as plain text, for the shell's `list`, `csv`,
+/// `table` and `line` modes and the C ABI's `pdb_column_text`: text as
+/// it is, without quotes; a document as its JSON text; a timestamp as
+/// `timestamp_text`; bytes as `\x` and hex (PostgreSQL's output); a
+/// number or a boolean as its literal. NULL has none.
+pub fn plain(v: &Value) -> Option<String> {
+    Some(match v {
+        Value::Null => return None,
+        Value::Text(s) => s.clone(),
+        Value::Json(b) => {
+            platodb_format::json::to_text(b).unwrap_or_else(|_| v.to_string())
+        }
+        Value::Timestamp(t) => timestamp_text(*t),
+        Value::Bytes(b) => {
+            let mut s = String::from("\\x");
+            for byte in b {
+                let _ = write!(s, "{byte:02x}");
+            }
+            s
+        }
+        Value::Bool(_) | Value::Int(_) | Value::Float(_) => v.to_string(),
+    })
+}
+
+/// Chapter 21: a value as a SQL literal that an INSERT reads back as the
+/// same value, for `.dump`. Text, documents, timestamps, bytes and the
+/// floats `nan`, `inf`, `-inf` are text literals, which the SQL front
+/// end reads as the column's type when it compiles (spec 11.6).
+pub fn sql_literal(v: &Value) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+    match v {
+        Value::Null => "NULL".to_string(),
+        Value::Float(x) if !x.is_finite() => quote(&v.to_string()),
+        Value::Bool(_) | Value::Int(_) | Value::Float(_) => v.to_string(),
+        Value::Timestamp(t) => match timestamp_text(*t) {
+            s if s.starts_with("ts:") => format!("CAST({t} AS timestamp)"),
+            s => quote(&s),
+        },
+        _ => quote(&plain(v).unwrap_or_default()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use platodb_vm::input::timestamp;
+
+    #[test]
+    fn timestamp_text_reads_back() {
+        for s in [
+            "1970-01-01 00:00:00",
+            "2026-12-07 10:00:00",
+            "2000-02-29 23:59:59.000001",
+            "1969-12-31 23:59:59.5",
+            "0000-01-01 00:00:00",
+            "9999-12-31 23:59:59.999999",
+            "1600-03-01 12:30:00",
+        ] {
+            let t = timestamp(s).unwrap();
+            let back = timestamp_text(t);
+            assert_eq!(timestamp(&back), Ok(t), "{s} -> {back}");
+        }
+        assert_eq!(
+            timestamp_text(1_797_120_000_000_000),
+            "2026-12-13 00:00:00"
+        );
+        assert_eq!(timestamp_text(-1), "1969-12-31 23:59:59.999999");
+        assert_eq!(timestamp_text(i64::MAX), format!("ts:{}", i64::MAX));
+    }
+
+    #[test]
+    fn plain_and_sql_text() {
+        let v = Value::Text("it's".into());
+        assert_eq!(plain(&v).as_deref(), Some("it's"));
+        assert_eq!(sql_literal(&v), "'it''s'");
+        assert_eq!(plain(&Value::Null), None);
+        assert_eq!(sql_literal(&Value::Bytes(vec![1, 0xab])), "'\\x01ab'");
+        assert_eq!(sql_literal(&Value::Float(f64::NAN)), "'nan'");
+        assert_eq!(sql_literal(&Value::Float(0.1)), "0.1");
+        assert_eq!(
+            sql_literal(&Value::Timestamp(i64::MIN)),
+            format!("CAST({} AS timestamp)", i64::MIN)
+        );
+    }
+}

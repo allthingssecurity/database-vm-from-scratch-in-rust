@@ -1,0 +1,11 @@
+.tables
+.schema users
+SELECT id, name, city
+  FROM users WHERE id < 4;
+CREATE TABLE cities (id int, name text, country text, PRIMARY KEY (id));
+.import cities.csv cities
+.mode csv
+SELECT * FROM cities;
+.mode line
+SELECT count(*) FROM follows;
+.quit

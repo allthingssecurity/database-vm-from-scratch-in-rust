@@ -1,0 +1,325 @@
+# Chapter 20 timing (the LINUX-TIMING marker), verifier's run on lab VM dbv15: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up as in chapter 2, Node.js v26.14.0 and Playwright 1.65.2 from code/ch20-browser/install.sh (Chromium 159.0.8154.6, Firefox 159.0, WebKit 27.2, headless), tag ch20 (6b93b84) built by run.sh (web/pkg/platodb.wasm, SHA-256 39c76258...a623 as on the Mac), right after the run of results/verify/ch20-dbv15.txt, nothing else running. Workload: 1,000 transactions of 10 single-row INSERTs each (id, 100 x's) on a fresh database, timed in the page with performance.now(); 5 runs per browser and setting, each in a fresh persistent profile on the Local SSD (/mnt/ssd, ext4), one browser at a time. platodb: chapter 20's demo page (web/index.html served by test/serve.mjs), db.transaction() of 10 sql() parts, sync=full and sync=off, on OPFS (store auto) and on the IndexedDB fallback (?store=idb). sqlite-wasm 3.54.1 (npm @sqlite.org/sqlite-wasm 3.54.1-build1) on opfs-sahpool: code/probe's page unchanged (PRAGMA synchronous=FULL, journal_mode delete; 10,000 inserts in one transaction first, then the timed 1,000 x 10: thousandTxnMs). PGlite 0.6.1 (PostgreSQL 19.0) on opfs-ahp://, await db.transaction(...) of 10 INSERTs, PGlite's defaults: fsync off, synchronous_commit on (printed); its file-system layer flushes every changed OPFS handle after each query (dist/fs/opfs-ahp.js syncToFs, relaxedDurability false by default). Every run ended with 10,000 rows (sqlite-wasm 20,000) and platodb's check ok. Every range lies within 5% of its median.
+# VM dbv15, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 12:38 UTC
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         700        2763          22        4797        7233
+/dev/nvme0n1 /mnt/ssd ext4
+v26.14.0
+ch20-timing@ /home/user/t20
+├── @electric-sql/pglite@0.6.1
+├── @sqlite.org/sqlite-wasm@3.54.1-build1
+└── playwright@1.65.2
+
+$ node t20.mjs   (the script, its two PGlite files and package.json, then its log; sqlite.html and sqlite-worker.mjs are code/probe/web/sqlite.html and sqlite-worker.mjs, unchanged)
+--- t20.mjs
+// Chapter 20's LINUX-TIMING marker, verifier's run. Commit cost in the
+// browser: 1,000 transactions of 10 single-row INSERTs each, timed in the
+// page with performance.now(), on a fresh database, 5 runs per browser
+// and setting, each run in a fresh persistent profile on the VM's Local
+// SSD (/mnt/ssd), headless Playwright 1.65.2.
+//  platodb: chapter 20's demo page (web/index.html, served by the
+//    chapter's test/serve.mjs on 127.0.0.1:8020), ?sw=0&store=S&sync=Y;
+//    each transaction is db.transaction() of 10 sql() parts (the builder),
+//    INSERT INTO t VALUES (id, 100 x's), t (id int PRIMARY KEY, v text).
+//    S = auto (OPFS) or idb, Y = full or off.
+//  sqlite-wasm 3.54.1 on opfs-sahpool: code/probe's page (sqlite.html,
+//    sqlite-worker.mjs, unchanged): PRAGMA synchronous=FULL, journal
+//    delete, 10,000 inserts in one transaction, then the timed 1,000
+//    transactions of 10 (thousandTxnMs).
+//  PGlite 0.6.1 on opfs-ahp://: pglite.html/pglite-worker.mjs, the same
+//    1,000 x 10 with await db.transaction(...), PGlite's defaults.
+// Usage: node t20.mjs [browser...]
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { chromium, firefox, webkit } from "playwright";
+
+const HOME = process.env.HOME;
+const { serve } = await import(path.join(HOME, "code/ch20-browser/test/serve.mjs"));
+const B = { chromium, firefox, webkit };
+const RUNS = Number(process.env.RUNS || 5);
+const PROF = "/mnt/ssd/t20-profiles";
+const here = path.dirname(new URL(import.meta.url).pathname);
+
+// The probe pages and node_modules, served from this folder on 8081.
+const T = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript",
+  ".wasm": "application/wasm", ".json": "application/json" };
+const other = http.createServer((q, r) => {
+  const p = path.join(here, decodeURIComponent(q.url.split("?")[0]));
+  fs.readFile(p, (e, b) => {
+    if (e) { r.writeHead(404); return r.end(); }
+    r.writeHead(200, { "Content-Type": T[path.extname(p)] || "application/octet-stream" });
+    r.end(b);
+  });
+}).listen(8081, "127.0.0.1");
+const ours = await serve(8020);
+
+async function fresh(n, tag) {
+  const dir = path.join(PROF, `${n}-${tag}`);
+  fs.rmSync(dir, { recursive: true, force: true });
+  return B[n].launchPersistentContext(dir, { headless: true });
+}
+
+async function platodb(n, store, sync, k) {
+  const ctx = await fresh(n, `platodb-${store}-${sync}-${k}`);
+  const page = ctx.pages()[0] || (await ctx.newPage());
+  const name = `bench-${store}-${sync}-${k}.db`;
+  await page.goto(`http://127.0.0.1:8020/?name=${name}&sw=0&store=${store}&sync=${sync}`);
+  await page.waitForFunction(() => window.ready && db.role.role === "leader",
+    null, { timeout: 60000 });
+  const r = await page.evaluate(async () => {
+    const c = await db.sql("CREATE TABLE t (id int PRIMARY KEY, v text)");
+    if (!c.ok) return { error: c.text };
+    const { sql } = platodb;
+    const v = "x".repeat(100);
+    const t0 = performance.now();
+    for (let k = 0; k < 1000; k++) {
+      const parts = [];
+      for (let i = 0; i < 10; i++) {
+        parts.push(sql(`INSERT INTO t VALUES (${k * 10 + i + 1}, '${v}')`));
+      }
+      const a = await db.transaction(parts);
+      if (!a.ok) return { error: a.text };
+    }
+    const ms = performance.now() - t0;
+    const n = (await db.sql("SELECT count(*) FROM t")).text.split("\n")[1];
+    const chk = (await db.check()).text.trim().split("\n").pop();
+    return { ms: +ms.toFixed(1), rows: n, check: chk, store: db.role.store };
+  });
+  await ctx.close();
+  return r;
+}
+
+async function probe(n, page, tag, k) {
+  const ctx = await fresh(n, `${tag}-${k}`);
+  const p = ctx.pages()[0] || (await ctx.newPage());
+  await p.goto(`http://127.0.0.1:8081/${page}?name=bench${k}`);
+  await p.waitForFunction(() => window.result, null, { timeout: 600000 });
+  const r = await p.evaluate(() => window.result);
+  await ctx.close();
+  return r;
+}
+
+function stats(xs) {
+  const s = [...xs].sort((a, b) => a - b);
+  return { median: s[(s.length - 1) / 2], min: s[0], max: s[s.length - 1] };
+}
+
+const names = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(B);
+const summary = [];
+for (const n of names) {
+  const b = await B[n].launch({ headless: true });
+  console.log(`== ${n} ${b.version()}`);
+  await b.close();
+  const sets = [
+    ["platodb opfs sync=full", (k) => platodb(n, "auto", "full", k), "ms"],
+    ["platodb opfs sync=off", (k) => platodb(n, "auto", "off", k), "ms"],
+    ["platodb idb sync=full", (k) => platodb(n, "idb", "full", k), "ms"],
+    ["platodb idb sync=off", (k) => platodb(n, "idb", "off", k), "ms"],
+    ["sqlite-wasm opfs-sahpool", (k) => probe(n, "sqlite.html", "sqlite", k), "thousandTxnMs"],
+    ["PGlite opfs-ahp", (k) => probe(n, "pglite.html", "pglite", k), "thousandTxnMs"],
+  ];
+  for (const [label, run, key] of sets) {
+    const ms = [];
+    for (let k = 1; k <= RUNS; k++) {
+      const r = await run(k);
+      console.log(`${n} ${label} run ${k}: ${JSON.stringify(r)}`);
+      if (r && typeof r[key] === "number") ms.push(r[key]);
+    }
+    if (ms.length === RUNS) {
+      const s = stats(ms);
+      const line = `${n} | ${label} | median ${s.median} ms (${s.min} to ${s.max}) | ` +
+        `${(s.median / 1000).toFixed(3)} ms a commit`;
+      summary.push(line);
+      console.log(line);
+    } else {
+      summary.push(`${n} | ${label} | FAILED`);
+    }
+  }
+}
+console.log("== summary: 1,000 transactions of 10 inserts, median of " +
+  `${RUNS} runs (min to max), per browser`);
+for (const l of summary) console.log(l);
+ours.close();
+other.close();
+fs.rmSync(PROF, { recursive: true, force: true });
+--- pglite.html
+<!doctype html><script>
+const w = new Worker("pglite-worker.mjs" + location.search, { type: "module" });
+w.onmessage = (e) => { window.result = e.data; };
+w.onerror = (e) => { window.result = { error: "worker: " + e.message }; };
+</script>
+--- pglite-worker.mjs
+// PGlite 0.6.1 on opfs-ahp:// (a pool of OPFS access handles), in a
+// dedicated worker: 1,000 transactions of 10 single-row INSERTs each
+// (await db.transaction(...)), on a fresh database, timed with
+// performance.now(). The settings are PGlite's defaults, printed.
+import { PGlite } from "./node_modules/@electric-sql/pglite/dist/index.js";
+(async () => {
+  try {
+    const name = new URL(self.location).searchParams.get("name") || "bench";
+    const db = await PGlite.create(`opfs-ahp://${name}`);
+    const out = { version: (await db.query("SELECT version()")).rows[0].version };
+    for (const s of ["fsync", "synchronous_commit", "wal_sync_method", "full_page_writes"]) {
+      out[s] = (await db.query(`SHOW ${s}`)).rows[0][s];
+    }
+    await db.exec("CREATE TABLE t (id int PRIMARY KEY, v text)");
+    const v = "x".repeat(100);
+    const t0 = performance.now();
+    for (let k = 0; k < 1000; k++) {
+      await db.transaction(async (tx) => {
+        for (let i = 0; i < 10; i++) {
+          await tx.query("INSERT INTO t VALUES ($1, $2)", [k * 10 + i + 1, v]);
+        }
+      });
+    }
+    out.thousandTxnMs = +(performance.now() - t0).toFixed(1);
+    out.rows = (await db.query("SELECT count(*)::int AS n FROM t")).rows[0].n;
+    await db.close();
+    postMessage(out);
+  } catch (e) { postMessage({ error: String(e) }); }
+})();
+--- package.json
+{
+  "name": "ch20-timing",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "playwright": "1.65.2",
+    "@sqlite.org/sqlite-wasm": "3.54.1-build1",
+    "@electric-sql/pglite": "0.6.1"
+  }
+}
+--- the log
+== chromium 159.0.8154.6
+chromium platodb opfs sync=full run 1: {"ms":1209.2,"rows":"(10000)","check":"bench-auto-full-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium platodb opfs sync=full run 2: {"ms":1176,"rows":"(10000)","check":"bench-auto-full-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium platodb opfs sync=full run 3: {"ms":1200.6,"rows":"(10000)","check":"bench-auto-full-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium platodb opfs sync=full run 4: {"ms":1178.8,"rows":"(10000)","check":"bench-auto-full-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium platodb opfs sync=full run 5: {"ms":1184.4,"rows":"(10000)","check":"bench-auto-full-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium | platodb opfs sync=full | median 1184.4 ms (1176 to 1209.2) | 1.184 ms a commit
+chromium platodb opfs sync=off run 1: {"ms":965.6,"rows":"(10000)","check":"bench-auto-off-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium platodb opfs sync=off run 2: {"ms":956.1,"rows":"(10000)","check":"bench-auto-off-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium platodb opfs sync=off run 3: {"ms":956.1,"rows":"(10000)","check":"bench-auto-off-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium platodb opfs sync=off run 4: {"ms":950.9,"rows":"(10000)","check":"bench-auto-off-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium platodb opfs sync=off run 5: {"ms":942.8,"rows":"(10000)","check":"bench-auto-off-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+chromium | platodb opfs sync=off | median 956.1 ms (942.8 to 965.6) | 0.956 ms a commit
+chromium platodb idb sync=full run 1: {"ms":2885.9,"rows":"(10000)","check":"bench-idb-full-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium platodb idb sync=full run 2: {"ms":2895,"rows":"(10000)","check":"bench-idb-full-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium platodb idb sync=full run 3: {"ms":2884.6,"rows":"(10000)","check":"bench-idb-full-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium platodb idb sync=full run 4: {"ms":2891.5,"rows":"(10000)","check":"bench-idb-full-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium platodb idb sync=full run 5: {"ms":2887.6,"rows":"(10000)","check":"bench-idb-full-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium | platodb idb sync=full | median 2887.6 ms (2884.6 to 2895) | 2.888 ms a commit
+chromium platodb idb sync=off run 1: {"ms":2885.9,"rows":"(10000)","check":"bench-idb-off-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium platodb idb sync=off run 2: {"ms":2955.7,"rows":"(10000)","check":"bench-idb-off-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium platodb idb sync=off run 3: {"ms":2964.9,"rows":"(10000)","check":"bench-idb-off-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium platodb idb sync=off run 4: {"ms":2860.2,"rows":"(10000)","check":"bench-idb-off-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium platodb idb sync=off run 5: {"ms":3026.3,"rows":"(10000)","check":"bench-idb-off-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+chromium | platodb idb sync=off | median 2955.7 ms (2860.2 to 3026.3) | 2.956 ms a commit
+chromium sqlite-wasm opfs-sahpool run 1: {"version":"3.54.1","journal":"delete","oneTxnMs":154.6,"thousandTxnMs":2469,"rows":20000}
+chromium sqlite-wasm opfs-sahpool run 2: {"version":"3.54.1","journal":"delete","oneTxnMs":159.5,"thousandTxnMs":2450,"rows":20000}
+chromium sqlite-wasm opfs-sahpool run 3: {"version":"3.54.1","journal":"delete","oneTxnMs":158.7,"thousandTxnMs":2440.5,"rows":20000}
+chromium sqlite-wasm opfs-sahpool run 4: {"version":"3.54.1","journal":"delete","oneTxnMs":158.2,"thousandTxnMs":2444.8,"rows":20000}
+chromium sqlite-wasm opfs-sahpool run 5: {"version":"3.54.1","journal":"delete","oneTxnMs":153.8,"thousandTxnMs":2438.5,"rows":20000}
+chromium | sqlite-wasm opfs-sahpool | median 2444.8 ms (2438.5 to 2469) | 2.445 ms a commit
+chromium PGlite opfs-ahp run 1: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2362.7,"rows":10000}
+chromium PGlite opfs-ahp run 2: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2390.2,"rows":10000}
+chromium PGlite opfs-ahp run 3: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2324.3,"rows":10000}
+chromium PGlite opfs-ahp run 4: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2346.3,"rows":10000}
+chromium PGlite opfs-ahp run 5: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2432.5,"rows":10000}
+chromium | PGlite opfs-ahp | median 2362.7 ms (2324.3 to 2432.5) | 2.363 ms a commit
+== firefox 159.0
+firefox platodb opfs sync=full run 1: {"ms":3751,"rows":"(10000)","check":"bench-auto-full-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox platodb opfs sync=full run 2: {"ms":3783,"rows":"(10000)","check":"bench-auto-full-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox platodb opfs sync=full run 3: {"ms":3746,"rows":"(10000)","check":"bench-auto-full-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox platodb opfs sync=full run 4: {"ms":3735,"rows":"(10000)","check":"bench-auto-full-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox platodb opfs sync=full run 5: {"ms":3771,"rows":"(10000)","check":"bench-auto-full-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox | platodb opfs sync=full | median 3751 ms (3735 to 3783) | 3.751 ms a commit
+firefox platodb opfs sync=off run 1: {"ms":3286,"rows":"(10000)","check":"bench-auto-off-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox platodb opfs sync=off run 2: {"ms":3305,"rows":"(10000)","check":"bench-auto-off-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox platodb opfs sync=off run 3: {"ms":3303,"rows":"(10000)","check":"bench-auto-off-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox platodb opfs sync=off run 4: {"ms":3338,"rows":"(10000)","check":"bench-auto-off-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox platodb opfs sync=off run 5: {"ms":3308,"rows":"(10000)","check":"bench-auto-off-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+firefox | platodb opfs sync=off | median 3305 ms (3286 to 3338) | 3.305 ms a commit
+firefox platodb idb sync=full run 1: {"ms":2473,"rows":"(10000)","check":"bench-idb-full-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox platodb idb sync=full run 2: {"ms":2472,"rows":"(10000)","check":"bench-idb-full-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox platodb idb sync=full run 3: {"ms":2439,"rows":"(10000)","check":"bench-idb-full-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox platodb idb sync=full run 4: {"ms":2463,"rows":"(10000)","check":"bench-idb-full-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox platodb idb sync=full run 5: {"ms":2549,"rows":"(10000)","check":"bench-idb-full-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox | platodb idb sync=full | median 2472 ms (2439 to 2549) | 2.472 ms a commit
+firefox platodb idb sync=off run 1: {"ms":2535,"rows":"(10000)","check":"bench-idb-off-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox platodb idb sync=off run 2: {"ms":2545,"rows":"(10000)","check":"bench-idb-off-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox platodb idb sync=off run 3: {"ms":2501,"rows":"(10000)","check":"bench-idb-off-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox platodb idb sync=off run 4: {"ms":2453,"rows":"(10000)","check":"bench-idb-off-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox platodb idb sync=off run 5: {"ms":2652,"rows":"(10000)","check":"bench-idb-off-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+firefox | platodb idb sync=off | median 2535 ms (2453 to 2652) | 2.535 ms a commit
+firefox sqlite-wasm opfs-sahpool run 1: {"version":"3.54.1","journal":"delete","oneTxnMs":94,"thousandTxnMs":5535,"rows":20000}
+firefox sqlite-wasm opfs-sahpool run 2: {"version":"3.54.1","journal":"delete","oneTxnMs":103,"thousandTxnMs":5539,"rows":20000}
+firefox sqlite-wasm opfs-sahpool run 3: {"version":"3.54.1","journal":"delete","oneTxnMs":107,"thousandTxnMs":5520,"rows":20000}
+firefox sqlite-wasm opfs-sahpool run 4: {"version":"3.54.1","journal":"delete","oneTxnMs":98,"thousandTxnMs":5592,"rows":20000}
+firefox sqlite-wasm opfs-sahpool run 5: {"version":"3.54.1","journal":"delete","oneTxnMs":112,"thousandTxnMs":5633,"rows":20000}
+firefox | sqlite-wasm opfs-sahpool | median 5539 ms (5520 to 5633) | 5.539 ms a commit
+firefox PGlite opfs-ahp run 1: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":5127,"rows":10000}
+firefox PGlite opfs-ahp run 2: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":5298,"rows":10000}
+firefox PGlite opfs-ahp run 3: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":5263,"rows":10000}
+firefox PGlite opfs-ahp run 4: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":5319,"rows":10000}
+firefox PGlite opfs-ahp run 5: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":5240,"rows":10000}
+firefox | PGlite opfs-ahp | median 5263 ms (5127 to 5319) | 5.263 ms a commit
+== webkit 27.2
+webkit platodb opfs sync=full run 1: {"ms":1395,"rows":"(10000)","check":"bench-auto-full-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit platodb opfs sync=full run 2: {"ms":1386,"rows":"(10000)","check":"bench-auto-full-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit platodb opfs sync=full run 3: {"ms":1416,"rows":"(10000)","check":"bench-auto-full-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit platodb opfs sync=full run 4: {"ms":1423,"rows":"(10000)","check":"bench-auto-full-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit platodb opfs sync=full run 5: {"ms":1401,"rows":"(10000)","check":"bench-auto-full-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit | platodb opfs sync=full | median 1401 ms (1386 to 1423) | 1.401 ms a commit
+webkit platodb opfs sync=off run 1: {"ms":942,"rows":"(10000)","check":"bench-auto-off-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit platodb opfs sync=off run 2: {"ms":944,"rows":"(10000)","check":"bench-auto-off-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit platodb opfs sync=off run 3: {"ms":943,"rows":"(10000)","check":"bench-auto-off-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit platodb opfs sync=off run 4: {"ms":930,"rows":"(10000)","check":"bench-auto-off-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit platodb opfs sync=off run 5: {"ms":929,"rows":"(10000)","check":"bench-auto-off-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"opfs"}
+webkit | platodb opfs sync=off | median 942 ms (929 to 944) | 0.942 ms a commit
+webkit platodb idb sync=full run 1: {"ms":3269,"rows":"(10000)","check":"bench-idb-full-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit platodb idb sync=full run 2: {"ms":3449,"rows":"(10000)","check":"bench-idb-full-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit platodb idb sync=full run 3: {"ms":3286,"rows":"(10000)","check":"bench-idb-full-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit platodb idb sync=full run 4: {"ms":3323,"rows":"(10000)","check":"bench-idb-full-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit platodb idb sync=full run 5: {"ms":3337,"rows":"(10000)","check":"bench-idb-full-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit | platodb idb sync=full | median 3323 ms (3269 to 3449) | 3.323 ms a commit
+webkit platodb idb sync=off run 1: {"ms":3295,"rows":"(10000)","check":"bench-idb-off-1.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit platodb idb sync=off run 2: {"ms":3304,"rows":"(10000)","check":"bench-idb-off-2.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit platodb idb sync=off run 3: {"ms":3288,"rows":"(10000)","check":"bench-idb-off-3.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit platodb idb sync=off run 4: {"ms":3298,"rows":"(10000)","check":"bench-idb-off-4.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit platodb idb sync=off run 5: {"ms":3274,"rows":"(10000)","check":"bench-idb-off-5.db: ok, 10001 keys, height 2; pages: 273 tree, 0 overflow, 0 free","store":"idb"}
+webkit | platodb idb sync=off | median 3295 ms (3274 to 3304) | 3.295 ms a commit
+webkit sqlite-wasm opfs-sahpool run 1: {"version":"3.54.1","journal":"delete","oneTxnMs":143,"thousandTxnMs":2922,"rows":20000}
+webkit sqlite-wasm opfs-sahpool run 2: {"version":"3.54.1","journal":"delete","oneTxnMs":159,"thousandTxnMs":2833,"rows":20000}
+webkit sqlite-wasm opfs-sahpool run 3: {"version":"3.54.1","journal":"delete","oneTxnMs":128,"thousandTxnMs":2888,"rows":20000}
+webkit sqlite-wasm opfs-sahpool run 4: {"version":"3.54.1","journal":"delete","oneTxnMs":113,"thousandTxnMs":2905,"rows":20000}
+webkit sqlite-wasm opfs-sahpool run 5: {"version":"3.54.1","journal":"delete","oneTxnMs":104,"thousandTxnMs":3023,"rows":20000}
+webkit | sqlite-wasm opfs-sahpool | median 2905 ms (2833 to 3023) | 2.905 ms a commit
+webkit PGlite opfs-ahp run 1: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2605,"rows":10000}
+webkit PGlite opfs-ahp run 2: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2596,"rows":10000}
+webkit PGlite opfs-ahp run 3: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2745,"rows":10000}
+webkit PGlite opfs-ahp run 4: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2621,"rows":10000}
+webkit PGlite opfs-ahp run 5: {"version":"PostgreSQL 19.0 (PGlite 0.6.1) on wasm32-unknown-emscripten, compiled by emcc (Emscripten gcc/clang-like replacement + linker emulating GNU ld) 6.0.13 (e13ee988ce3d87a738dd8f3661d02223308c412a), 32-bit","fsync":"off","synchronous_commit":"on","wal_sync_method":"fdatasync","full_page_writes":"on","thousandTxnMs":2625,"rows":10000}
+webkit | PGlite opfs-ahp | median 2621 ms (2596 to 2745) | 2.621 ms a commit
+== summary: 1,000 transactions of 10 inserts, median of 5 runs (min to max), per browser
+chromium | platodb opfs sync=full | median 1184.4 ms (1176 to 1209.2) | 1.184 ms a commit
+chromium | platodb opfs sync=off | median 956.1 ms (942.8 to 965.6) | 0.956 ms a commit
+chromium | platodb idb sync=full | median 2887.6 ms (2884.6 to 2895) | 2.888 ms a commit
+chromium | platodb idb sync=off | median 2955.7 ms (2860.2 to 3026.3) | 2.956 ms a commit
+chromium | sqlite-wasm opfs-sahpool | median 2444.8 ms (2438.5 to 2469) | 2.445 ms a commit
+chromium | PGlite opfs-ahp | median 2362.7 ms (2324.3 to 2432.5) | 2.363 ms a commit
+firefox | platodb opfs sync=full | median 3751 ms (3735 to 3783) | 3.751 ms a commit
+firefox | platodb opfs sync=off | median 3305 ms (3286 to 3338) | 3.305 ms a commit
+firefox | platodb idb sync=full | median 2472 ms (2439 to 2549) | 2.472 ms a commit
+firefox | platodb idb sync=off | median 2535 ms (2453 to 2652) | 2.535 ms a commit
+firefox | sqlite-wasm opfs-sahpool | median 5539 ms (5520 to 5633) | 5.539 ms a commit
+firefox | PGlite opfs-ahp | median 5263 ms (5127 to 5319) | 5.263 ms a commit
+webkit | platodb opfs sync=full | median 1401 ms (1386 to 1423) | 1.401 ms a commit
+webkit | platodb opfs sync=off | median 942 ms (929 to 944) | 0.942 ms a commit
+webkit | platodb idb sync=full | median 3323 ms (3269 to 3449) | 3.323 ms a commit
+webkit | platodb idb sync=off | median 3295 ms (3274 to 3304) | 3.295 ms a commit
+webkit | sqlite-wasm opfs-sahpool | median 2905 ms (2833 to 3023) | 2.905 ms a commit
+webkit | PGlite opfs-ahp | median 2621 ms (2596 to 2745) | 2.621 ms a commit

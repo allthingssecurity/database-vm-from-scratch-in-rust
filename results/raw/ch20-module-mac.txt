@@ -1,0 +1,21 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), Node.js v22.16.0, 2026-12-07 11:57 UTC. The two modules built by run.sh (cargo build --target wasm32-unknown-unknown --profile web -p platodb-web [--features suite]), their sizes, gzip -9 sizes, imports and exports as WebAssembly.Module lists them, and SHA-256; the VM db20 (Linux) built the same two files (same SHA-256, see the end).
+$ wc -c web/pkg/*.wasm
+ 1242692 web/pkg/platodb-suite.wasm
+ 1198356 web/pkg/platodb.wasm
+ 2441048 total
+$ gzip -9 -c web/pkg/platodb.wasm | wc -c
+  436382
+$ gzip -9 -c web/pkg/platodb-suite.wasm | wc -c
+  453536
+$ node (imports and exports of web/pkg/platodb.wasm)
+imports: platodb.host_log (function) platodb.last_error (function) platodb.file_open (function) platodb.host_now (function) platodb.host_random (function) platodb.file_size (function) platodb.file_flush (function) platodb.file_read (function) platodb.file_truncate (function) platodb.file_write (function)
+exports: memory (memory) pdb_buffer (function) pdb_request (function)
+$ node (imports and exports of web/pkg/platodb-suite.wasm)
+imports: platodb.host_log (function) platodb.last_error (function) platodb.file_open (function) platodb.host_now (function) platodb.host_random (function) platodb.file_size (function) platodb.file_flush (function) platodb.file_read (function) platodb.file_truncate (function) platodb.file_write (function)
+exports: memory (memory) pdb_buffer (function) pdb_request (function) pdb_suite (function)
+$ shasum -a 256 web/pkg/*.wasm
+98d60b3dcc721efbcbf978a4afa74cca15c423e5c0c81d106c45daa0bd3d60d2  web/pkg/platodb-suite.wasm
+39c762587697e56171a7855dedab2a4a44df28cb8e39cc10bfb031991972a623  web/pkg/platodb.wasm
+$ sha256sum web/pkg/*.wasm   (on db20, after its run.sh)
+39c762587697e56171a7855dedab2a4a44df28cb8e39cc10bfb031991972a623  web/pkg/platodb.wasm
+98d60b3dcc721efbcbf978a4afa74cca15c423e5c0c81d106c45daa0bd3d60d2  web/pkg/platodb-suite.wasm

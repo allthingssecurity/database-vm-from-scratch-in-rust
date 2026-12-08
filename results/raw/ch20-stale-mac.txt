@@ -1,0 +1,17 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), Playwright 1.65.2, 2026-12-07. The WebKit part of the two-tab test (test/tabs.mjs) in a second full run of run.sh (BROWSERS="chromium webkit"), before the tests removed their files first (web/clean.html). Chromium's part of the same run started empty.
+== webkit 27.2
+tab A: leader
+error 42P07: table "t" already exists
+LINE 1: CREATE TABLE t (id int PRIMARY KEY, tab text)
+                     ^
+1 statement failed
+tab B: follower
+inserts that failed: A 100, B 100
+columns: tab text, count int, min int, max int
+('A', 100, 1, 100)
+('B', 150, 101, 250)
+2 rows, 0 changes, 7025 instructions, 250 pairs sorted
+tab A ran 101 requests for other tabs
+a third worker opening tabs.db: InvalidStateError: The object is in an invalid state.
+after it: (250) rows
+check: tabs.db: ok, 251 keys, height 1; pages: 2 tree, 0 overflow, 0 free

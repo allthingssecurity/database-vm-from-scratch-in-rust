@@ -1,0 +1,14 @@
+# VM db20, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-07 (the run's offline part, copied 11:51 UTC). The offline test (test/offline.mjs) in the first full run on the VM, when it used only Playwright's offline mode (context.setOffline) and the server kept running: in Firefox the probe request to the server still got through.
+== firefox 159.0
+service worker controls the page: true
+navigator.storage.persist(): not answered yet
+offline: a request the cache cannot answer reached
+offline: social.db: this tab is the leader; storage opfs; persisted not answered yet
+columns: id int, name text, bio text, last_post timestamp
+(7960, 'Noel', 'Painter who likes hiking and chess', ts:1797202800000000)
+(63, 'Ansu', 'Student who likes sql and hiking', ts:1797166800000000)
+(9870, 'Valo', 'Cyclist who likes ml and bikes', ts:1797166800000000)
+(2955, 'Orka', 'Baker who likes hiking and jazz and sql', ts:1797012000000000)
+(2205, 'Vava', 'Rower who likes chess and go and ml', ts:1796666400000000)
+5 rows, 0 changes, 842 instructions, 7 items from paths, 41 pairs sorted, 29 edges expanded
+the same answer as online: true

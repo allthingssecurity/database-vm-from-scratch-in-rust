@@ -1,0 +1,337 @@
+# Chapter 18 timings (the two LINUX-TIMING markers), verifier's run on lab VM dbv13: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up with setup-vm.sh as in chapter 2; files on the SSD (/mnt/ssd, ext4). Tag ch18 (2bb5d50), release build. 18.4: the signature query (signature.sql), the same rows from joins (joins.sql), SQLite 3.54.1's recursive CTE (sqlite.sql) and PostgreSQL 19.0's (pg.sql), on fresh copies of the same data (the social example's social.db; SQLite's file from its social-sqlite.sql, journal_mode wal; PostgreSQL's tables loaded from its .tsv files as pg.sql loads them); each command one process timed by hyperfine 1.18.0 -N, 5 warm-ups then 1,000 runs, warm cache; median, min and max from hyperfine's JSON; SELECT 1 for the cost of a process, pgbench for PostgreSQL inside one connection. 18.7: platodb debug xcrash kills=1000 seed=18, 5 loops with PLATODB_SYNC=full and 5 with off, a new file each loop. Transactions per second between kills = transactions / the writer's time alive, which is the sum of the 1,000 waits before the kills (99,780 ms for seed 18, computed below from splitmix64 as xcrash.rs draws them): full 176215 / 99.78 s = median 1766.0 tx/s (min 1754.9, max 1781.8); off 265842 / 99.78 s = median 2664.3 tx/s (min 2651.3, max 2676.8); 1.51 times. Every one of the 10,000 kills ended with a clean platodb check and all five writes of every reported transaction. A first attempt of this script (not kept) took the wrong lines of pg.sql for PostgreSQL's query (its header comment) and stopped at pgbench; the pattern was fixed ("-- The signature query: the walk") and the whole script rerun; the numbers below are all from the rerun.
+# VM dbv13, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 12:53 UTC
+$ bash t18.sh   (the script, then its log)
+#!/bin/bash
+# Verifier's timings for chapter 18's two LINUX-TIMING markers on dbv13
+# (n2-standard-2, files on the Local SSD at /mnt/ssd, ext4). Release
+# builds of the ch18 tag.
+# 18.4: the signature query for user 4242 (signature.sql) and the same
+# rows from joins of follows (joins.sql) in platodb, the recursive CTE
+# of sqlite.sql in SQLite 3.54.1 and that of pg.sql in PostgreSQL 19, on
+# fresh copies of the same data: social.db as the social example writes
+# it, SQLite's file from its social-sqlite.sql (journal_mode WAL),
+# PostgreSQL's tables loaded from its .tsv files as pg.sql loads them.
+# Each command is one process (platodb sql, sqlite3 or psql: start, open
+# or connect, compile, run, close), timed by hyperfine -N (no shell),
+# output to /dev/null; 5 warm-up runs, then 1,000 runs each; warm page
+# cache and shared buffers. SELECT 1, 1,000 runs per program, for the
+# cost of a process; pgbench for PostgreSQL inside one connection.
+# Median, min and max from hyperfine's JSON. The queries only read: the
+# files' checksums before and after.
+# 18.7: the kill loop, platodb debug xcrash kills=1000 seed=18, with
+# PLATODB_SYNC=full (the default: fdatasync per commit) and =off, 5
+# loops each, a new file each loop. Transactions per second between
+# kills = the loop's transactions / the writer's time alive, which is
+# the sum of the loop's 1,000 waits before each kill (1 + splitmix64 %
+# 200 ms, from seed 18, the same in every loop); wall time of the whole
+# loop (writer, kills, recovery, platodb check, counts) from /usr/bin/time.
+set -e
+C=$HOME/code/platodb
+P=$C/target/release/platodb
+APP=$C/target/release/examples/social
+H=$HOME/code/ch18-cross-model
+T=/mnt/ssd/t18
+DB=ch18t
+PSQL="psql -X -q -At -d $DB"
+echo "== machine"
+nproc; lscpu | grep 'Model name'; free -m | head -2
+mkdir -p "$T"; findmnt -no SOURCE,TARGET,FSTYPE --target "$T"
+hyperfine --version; sqlite3 --version | cut -d' ' -f1-2; psql --version
+(cd "$C" && cargo build -q --locked --release -p platodb-cli -p platodb --example social)
+rm -rf "$T"; mkdir -p "$T/d" "$T/k"; cd "$T"
+echo "== the databases"
+(cd d && $APP social.db 100000 . 2>&1 | tail -3)
+$P check d/social.db | tail -1
+sqlite3 s.sqlite < d/social-sqlite.sql > /dev/null
+sqlite3 s.sqlite "PRAGMA journal_mode" "PRAGMA synchronous" "PRAGMA page_count" \
+  "SELECT count(*) FROM users" "SELECT count(*) FROM follows" "SELECT count(*) FROM posts"
+sudo -u postgres psql -X -q -c "DO \$\$BEGIN CREATE ROLE \"$USER\" SUPERUSER LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END\$\$"
+sudo -u postgres dropdb --if-exists $DB
+sudo -u postgres createdb -O "$USER" $DB
+$PSQL -c "SELECT version()"
+$PSQL -c "SELECT name, setting FROM pg_settings WHERE name IN ('shared_buffers', 'synchronous_commit', 'fsync', 'wal_sync_method', 'jit', 'max_parallel_workers_per_gather') ORDER BY 1"
+# pg.sql's tables, copies and indexes (its first 32 lines, without the
+# version and pager lines).
+sed -n '/^CREATE TABLE users/,/^VACUUM ANALYZE/p' "$H/pg.sql" > load.sql
+(cd d && $PSQL -f ../load.sql)
+$PSQL -c "SELECT count(*) FROM users" -c "SELECT count(*) FROM follows" -c "SELECT count(*) FROM posts"
+one() { tr '\n' ' ' < "$1" | sed 's/  */ /g; s/ *$//'; }
+SIG=$(one "$H/signature.sql")
+JOINS=$(one "$H/joins.sql")
+# The CTE of sqlite.sql (its second query, after .stats vmstep) and of
+# pg.sql (the one before EXPLAIN).
+sed -n '/^\.stats vmstep/,/ORDER BY last_post DESC;/p' "$H/sqlite.sql" | sed 1d > sq.sql
+sed -n '/^-- The signature query: the walk/,/ORDER BY last_post DESC;/p' "$H/pg.sql" | sed 1d > pq.sql
+SQ=$(one sq.sql); PQ=$(one pq.sql)
+echo "-- the four queries"
+printf '%s\n' "$SIG" "$JOINS" "$SQ" "$PQ"
+echo "== the answers and counts before timing"
+PLATODB_PAGES=1 $P sql d/social.db "$SIG" 2>&1
+PLATODB_PAGES=1 $P sql d/social.db "$JOINS" 2>&1
+sqlite3 s.sqlite "$SQ"
+printf '.stats vmstep\n%s\n' "$SQ" | sqlite3 s.sqlite | tail -1
+$PSQL -c "$PQ"
+summ() {
+  python3 - "$1" <<'PY'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}, mean {statistics.mean(t):.3f},"
+          f" total {sum(t) / 1000:.3f} s")
+PY
+}
+hf() {
+  name=$1; warm=$2; runs=$3; shift 3
+  hyperfine -N --warmup "$warm" --runs "$runs" --style basic \
+    --export-json "$name.json" "$@" 2>&1
+  summ "$name.json"
+}
+echo "== the files before timing"
+cksum d/social.db* s.sqlite*
+echo "== timing 0: process start and open (SELECT 1), 1,000 runs"
+hf one 5 1000 \
+  -n "platodb SELECT 1" "$P sql $T/d/social.db \"SELECT 1\"" \
+  -n "sqlite3 SELECT 1" "sqlite3 $T/s.sqlite \"SELECT 1\"" \
+  -n "psql SELECT 1" "$PSQL -c \"SELECT 1\""
+echo "== timing 1 (18.4): the signature query, 1,000 runs each"
+hf sig 5 1000 \
+  -n "signature query, platodb GRAPH_TABLE" "$P sql $T/d/social.db \"$SIG\"" \
+  -n "signature query, platodb joins of follows" "$P sql $T/d/social.db \"$JOINS\"" \
+  -n "signature query, SQLite 3.54.1 recursive CTE" "sqlite3 $T/s.sqlite \"$SQ\"" \
+  -n "signature query, PostgreSQL 19 recursive CTE" "$PSQL -c \"$PQ\""
+echo "== PostgreSQL inside one connection (pgbench, no reconnect): average latency"
+for q in "SELECT 1" "$PQ"; do
+  printf '%s;\n' "$q" > q.sql
+  echo "\$ pgbench -n -c 1 -t 1000 -f q.sql $DB   ($q)"
+  pgbench -n -c 1 -t 1000 -f q.sql $DB 2>&1 | grep 'latency average\|tps'
+done
+echo "== the files after timing (unchanged by the SELECTs?)"
+cksum d/social.db* s.sqlite*
+echo "== timing 2 (18.7): the kill loop, kills=1000 seed=18, 5 loops each with PLATODB_SYNC=full and off"
+python3 - <<'PY'
+M = (1 << 64) - 1
+def sm(s):
+    s = (s + 0x9E3779B97F4A7C15) & M
+    z = s
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & M
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & M
+    return s, z ^ (z >> 31)
+s, tot = 18, 0
+for _ in range(1000):
+    s, z = sm(s)
+    tot += 1 + z % 200
+print(f"the writer's time alive, seed 18, 1000 kills: {tot} ms")
+PY
+for mode in full off; do
+  for i in 1 2 3 4 5; do
+    rm -f k/x.db k/x.db-wal
+    echo "\$ PLATODB_SYNC=$mode platodb debug xcrash k/x.db kills=1000 seed=18   (loop $i)"
+    PLATODB_SYNC=$mode /usr/bin/time -f "wall %e s, user %U s, sys %S s" \
+      $P debug xcrash k/x.db kills=1000 seed=18 2>&1
+    $P check k/x.db 2>&1 | tail -1
+  done
+done
+sudo -u postgres dropdb $DB
+echo "== done"
+#### log
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         787        2284         147        5316        7146
+/dev/nvme0n1 /mnt/ssd ext4
+hyperfine 1.18.0
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+== the databases
+10000 sessions, 60400 instructions in batches
+created property graph social, index follows_dst on follows (548601 entries)
+analyzed follows (548601 rows), platodb_graph (1 rows), posts (249840 rows), profiles (100000 rows), users (100000 rows)
+d/social.db: ok, 1816908 keys, height 3; pages: 14251 tree, 0 overflow, 0 free
+wal
+2
+12645
+100000
+548601
+249840
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+fsync|on
+jit|off
+max_parallel_workers_per_gather|2
+shared_buffers|16384
+synchronous_commit|on
+wal_sync_method|fdatasync
+100000
+548601
+249840
+-- the four queries
+SELECT u.id, u.name, JSON_VALUE(p.doc, '$.bio') AS bio, max(po.at) AS last_post FROM users me, GRAPH_TABLE (social MATCH (a)-[IS follows]->(f)-[IS follows]->(x) COLUMNS (a.id AS me, x.id AS who)) g, users u, posts po, profiles p WHERE me.id = 4242 AND g.me = me.id AND u.id = g.who AND u.city = me.city AND u.id <> me.id AND po.author = u.id AND po.at >= '2026-12-07 00:00:00' AND p.id = u.id GROUP BY u.id, u.name, JSON_VALUE(p.doc, '$.bio') ORDER BY last_post DESC
+SELECT u.id, u.name, JSON_VALUE(p.doc, '$.bio') AS bio, max(po.at) AS last_post FROM users me, follows f1, follows f2, users u, posts po, profiles p WHERE me.id = 4242 AND f1.src = me.id AND f2.src = f1.dst AND u.id = f2.dst AND u.city = me.city AND u.id <> me.id AND po.author = u.id AND po.at >= '2026-12-07 00:00:00' AND p.id = u.id GROUP BY u.id, u.name, JSON_VALUE(p.doc, '$.bio') ORDER BY last_post DESC
+WITH RECURSIVE walk(v, d) AS ( SELECT 4242, 0 UNION ALL SELECT f.dst, walk.d + 1 FROM walk JOIN follows f ON f.src = walk.v WHERE walk.d < 2) SELECT u.id, u.name, p.doc ->> '$.bio' AS bio, max(po.at) AS last_post FROM users me, walk, users u, posts po, profiles p WHERE me.id = 4242 AND walk.d = 2 AND u.id = walk.v AND u.city = me.city AND u.id <> me.id AND po.author = u.id AND po.at >= '2026-12-07 00:00:00' AND p.id = u.id GROUP BY u.id, u.name, bio ORDER BY last_post DESC;
+WITH RECURSIVE walk(v, d) AS ( SELECT 4242, 0 UNION ALL SELECT f.dst, walk.d + 1 FROM walk JOIN follows f ON f.src = walk.v WHERE walk.d < 2) SELECT u.id, u.name, p.doc ->> 'bio' AS bio, max(po.at) AS last_post FROM users me, walk, users u, posts po, profiles p WHERE me.id = 4242 AND walk.d = 2 AND u.id = walk.v AND u.city = me.city AND u.id <> me.id AND po.author = u.id AND po.at >= '2026-12-07 00:00:00' AND p.id = u.id GROUP BY u.id, u.name, p.doc ->> 'bio' ORDER BY last_post DESC;
+== the answers and counts before timing
+columns: id int, name text, bio text, last_post timestamp
+(23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796997600000000)
+(41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+(11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+3 rows, 0 changes, 1423 instructions, 1439 page fetches, 5 items from paths, 91 pairs sorted, 83 edges expanded
+columns: id int, name text, bio text, last_post timestamp
+(23740, 'Suis', 'Cyclist who likes hiking and sql', ts:1796997600000000)
+(41786, 'Elub', 'Teacher who likes chess', ts:1796940000000000)
+(11874, 'Zura', 'Coder who likes chess and ml and chess', ts:1796788800000000)
+3 rows, 0 changes, 1554 instructions, 1187 page fetches, 5 items from paths, 8 pairs sorted
+23740|Suis|Cyclist who likes hiking and sql|2026-12-11 14:00:00
+41786|Elub|Teacher who likes chess|2026-12-10 22:00:00
+11874|Zura|Coder who likes chess and ml and chess|2026-12-09 04:00:00
+VM-steps: 1816831
+23740|Suis|Cyclist who likes hiking and sql|2026-12-11 14:00:00
+41786|Elub|Teacher who likes chess|2026-12-10 22:00:00
+11874|Zura|Coder who likes chess and ml and chess|2026-12-09 04:00:00
+== the files before timing
+1589710593 58376192 d/social.db
+1768229013 32 d/social.db-wal
+3128989958 51793920 s.sqlite
+== timing 0: process start and open (SELECT 1), 1,000 runs
+Benchmark 1: platodb SELECT 1
+  Time (mean ± σ):       1.8 ms ±   0.1 ms    [User: 0.5 ms, System: 1.1 ms]
+  Range (min … max):     1.7 ms …   2.9 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: sqlite3 SELECT 1
+  Time (mean ± σ):       1.6 ms ±   0.1 ms    [User: 0.7 ms, System: 0.8 ms]
+  Range (min … max):     1.5 ms …   2.9 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: psql SELECT 1
+  Time (mean ± σ):      33.0 ms ±   2.3 ms    [User: 24.4 ms, System: 5.9 ms]
+  Range (min … max):    31.6 ms …  59.8 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  sqlite3 SELECT 1 ran
+    1.11 ± 0.07 times faster than platodb SELECT 1
+   20.87 ± 1.65 times faster than psql SELECT 1
+platodb SELECT 1: n=1000 median 1.735 ms, min 1.673, max 2.909, mean 1.754, total 1.754 s
+sqlite3 SELECT 1: n=1000 median 1.574 ms, min 1.524, max 2.893, mean 1.582, total 1.582 s
+psql SELECT 1: n=1000 median 32.574 ms, min 31.582, max 59.821, mean 33.015, total 33.015 s
+== timing 1 (18.4): the signature query, 1,000 runs each
+Benchmark 1: signature query, platodb GRAPH_TABLE
+  Time (mean ± σ):       4.0 ms ±   0.1 ms    [User: 2.6 ms, System: 1.3 ms]
+  Range (min … max):     3.9 ms …   4.5 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: signature query, platodb joins of follows
+  Time (mean ± σ):       3.8 ms ±   0.1 ms    [User: 2.4 ms, System: 1.3 ms]
+  Range (min … max):     3.7 ms …   5.7 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: signature query, SQLite 3.54.1 recursive CTE
+  Time (mean ± σ):      33.2 ms ±   0.4 ms    [User: 26.9 ms, System: 6.2 ms]
+  Range (min … max):    32.6 ms …  36.1 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 4: signature query, PostgreSQL 19 recursive CTE
+  Time (mean ± σ):      37.4 ms ±   1.3 ms    [User: 24.8 ms, System: 6.4 ms]
+  Range (min … max):    35.3 ms …  44.4 ms    1000 runs
+ 
+Summary
+  signature query, platodb joins of follows ran
+    1.06 ± 0.04 times faster than signature query, platodb GRAPH_TABLE
+    8.82 ± 0.30 times faster than signature query, SQLite 3.54.1 recursive CTE
+    9.96 ± 0.47 times faster than signature query, PostgreSQL 19 recursive CTE
+signature query, platodb GRAPH_TABLE: n=1000 median 3.978 ms, min 3.933, max 4.540, mean 3.992, total 3.992 s
+signature query, platodb joins of follows: n=1000 median 3.731 ms, min 3.658, max 5.727, mean 3.761, total 3.761 s
+signature query, SQLite 3.54.1 recursive CTE: n=1000 median 33.095 ms, min 32.569, max 36.104, mean 33.175, total 33.175 s
+signature query, PostgreSQL 19 recursive CTE: n=1000 median 37.202 ms, min 35.256, max 44.434, mean 37.445, total 37.445 s
+== PostgreSQL inside one connection (pgbench, no reconnect): average latency
+$ pgbench -n -c 1 -t 1000 -f q.sql ch18t   (SELECT 1)
+latency average = 0.040 ms
+tps = 24940.765682 (without initial connection time)
+$ pgbench -n -c 1 -t 1000 -f q.sql ch18t   (WITH RECURSIVE walk(v, d) AS ( SELECT 4242, 0 UNION ALL SELECT f.dst, walk.d + 1 FROM walk JOIN follows f ON f.src = walk.v WHERE walk.d < 2) SELECT u.id, u.name, p.doc ->> 'bio' AS bio, max(po.at) AS last_post FROM users me, walk, users u, posts po, profiles p WHERE me.id = 4242 AND walk.d = 2 AND u.id = walk.v AND u.city = me.city AND u.id <> me.id AND po.author = u.id AND po.at >= '2026-12-07 00:00:00' AND p.id = u.id GROUP BY u.id, u.name, p.doc ->> 'bio' ORDER BY last_post DESC;)
+latency average = 1.284 ms
+tps = 778.783447 (without initial connection time)
+== the files after timing (unchanged by the SELECTs?)
+1589710593 58376192 d/social.db
+1768229013 32 d/social.db-wal
+3128989958 51793920 s.sqlite
+== timing 2 (18.7): the kill loop, kills=1000 seed=18, 5 loops each with PLATODB_SYNC=full and off
+the writer's time alive, seed 18, 1000 kills: 99780 ms
+$ PLATODB_SYNC=full platodb debug xcrash k/x.db kills=1000 seed=18   (loop 1)
+1000 kills, 177790 transactions (25398 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 350
+most new users in the file at a kill: 152392
+wall 778.60 s, user 706.17 s, sys 49.24 s
+k/x.db: ok, 1219164 keys, height 3; pages: 10360 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=full platodb debug xcrash k/x.db kills=1000 seed=18   (loop 2)
+1000 kills, 177715 transactions (25387 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 352
+most new users in the file at a kill: 152328
+wall 774.09 s, user 702.18 s, sys 48.73 s
+k/x.db: ok, 1218652 keys, height 3; pages: 10357 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=full platodb debug xcrash k/x.db kills=1000 seed=18   (loop 3)
+1000 kills, 175099 transactions (25014 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 345
+most new users in the file at a kill: 150085
+wall 762.94 s, user 690.97 s, sys 48.01 s
+k/x.db: ok, 1200708 keys, height 3; pages: 10200 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=full platodb debug xcrash k/x.db kills=1000 seed=18   (loop 4)
+1000 kills, 175438 transactions (25062 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 348
+most new users in the file at a kill: 150376
+wall 775.42 s, user 703.10 s, sys 48.48 s
+k/x.db: ok, 1203036 keys, height 3; pages: 10219 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=full platodb debug xcrash k/x.db kills=1000 seed=18   (loop 5)
+1000 kills, 176215 transactions (25173 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 337
+most new users in the file at a kill: 151042
+wall 784.99 s, user 710.99 s, sys 50.79 s
+k/x.db: ok, 1208364 keys, height 3; pages: 10267 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=off platodb debug xcrash k/x.db kills=1000 seed=18   (loop 1)
+1000 kills, 264545 transactions (37792 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 10
+most new users in the file at a kill: 226753
+wall 1153.96 s, user 1087.97 s, sys 68.52 s
+k/x.db: ok, 1814052 keys, height 3; pages: 15551 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=off platodb debug xcrash k/x.db kills=1000 seed=18   (loop 2)
+1000 kills, 264827 transactions (37832 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 8
+most new users in the file at a kill: 226995
+wall 1179.45 s, user 1111.38 s, sys 70.54 s
+k/x.db: ok, 1815988 keys, height 3; pages: 15568 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=off platodb debug xcrash k/x.db kills=1000 seed=18   (loop 3)
+1000 kills, 266049 transactions (38007 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 13
+most new users in the file at a kill: 228042
+wall 1122.35 s, user 1059.40 s, sys 65.37 s
+k/x.db: ok, 1824364 keys, height 3; pages: 15645 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=off platodb debug xcrash k/x.db kills=1000 seed=18   (loop 4)
+1000 kills, 267092 transactions (38156 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 12
+most new users in the file at a kill: 228936
+wall 1131.01 s, user 1068.01 s, sys 65.48 s
+k/x.db: ok, 1831516 keys, height 3; pages: 15707 tree, 0 overflow, 0 free
+$ PLATODB_SYNC=off platodb debug xcrash k/x.db kills=1000 seed=18   (loop 5)
+1000 kills, 265842 transactions (37977 failed on purpose), platodb check clean after each kill
+after each kill, every reported transaction had all five writes (a user, two follows, a profile, a session both ways) and every failed one none
+transactions on disk but not yet reported: 13
+most new users in the file at a kill: 227865
+wall 1139.19 s, user 1074.74 s, sys 66.91 s
+k/x.db: ok, 1822948 keys, height 3; pages: 15628 tree, 0 overflow, 0 free
+== done
+T18EXIT 0

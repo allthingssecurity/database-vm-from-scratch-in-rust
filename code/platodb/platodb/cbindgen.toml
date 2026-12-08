@@ -1,0 +1,16 @@
+# Chapter 21: how cbindgen writes platodb.h from src/capi.rs.
+# cbindgen --config cbindgen.toml --output include/platodb.h src/capi.rs
+language = "C"
+include_guard = "PLATODB_H"
+header = """/* platodb.h: the C ABI of platodb's library (chapter 21).
+ * Written by cbindgen 0.29.4 from platodb/src/capi.rs; do not edit.
+ * Link with -lplatodb. One thread at a time per pdb_db and its
+ * statements; strings are NUL-terminated UTF-8. */"""
+sys_includes = ["stddef.h", "stdint.h"]
+no_includes = true
+usize_is_size_t = true
+documentation_style = "c99"
+
+[parse]
+parse_deps = false
+

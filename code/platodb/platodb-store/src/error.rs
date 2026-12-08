@@ -54,6 +54,9 @@ impl StoreError {
             // PostgreSQL's program_limit_exceeded (chapter 10).
             StoreError::KeyTooLong { .. } => Some("54000"),
             StoreError::Catalog { code, .. } => Some(code),
+            // Chapter 21: a file a newer platodb wrote with a higher write
+            // version (spec 4.13); PostgreSQL's read_only_sql_transaction.
+            StoreError::ReadOnly => Some("25006"),
             _ => None,
         }
     }

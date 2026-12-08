@@ -14,19 +14,23 @@
 //! against its table, and gives `sql` sort memory (PLATODB_SORT_MEM),
 //! page counts (PLATODB_PAGES) and reference intrinsics
 //! (PLATODB_REFERENCE); chapter 18 adds `txn`, requests of several front
-//! ends as one transaction, and the cross-model crash loop. Later
-//! chapters add `serve`.
+//! ends as one transaction, and the cross-model crash loop. Chapter 21
+//! adds `shell`, the interactive shell with its dot commands, and
+//! `export` and `import`, a database as one file. Later chapters add
+//! `serve`.
 #![forbid(unsafe_code)]
 
 mod columns;
 mod crash;
 mod debug;
+mod dump;
 mod front;
 mod hermitage;
 mod inspect;
 mod kv;
 mod pool;
 mod session;
+mod shell;
 mod sql;
 mod sqlcrash;
 mod tree;
@@ -39,6 +43,9 @@ use std::process::ExitCode;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str = "\
 usage: platodb [--version | --help]
+       platodb shell [--mode MODE] [FILE]  the interactive shell (.help)
+       platodb export FILE OUT         the database as one new file
+       platodb import FILE FROM        replace FILE with a platodb file
        platodb init FILE
        platodb inspect FILE
        platodb check FILE              recover, then check every page
@@ -109,7 +116,8 @@ usage: platodb [--version | --help]
                                        four models N times, check
        platodb debug hermitage DIR [sqlite=PATH only=TEST]
                                        isolation tests, two processes
-       platodb debug plant FILE NAME PROGRAM  store a program unverified";
+       platodb debug plant FILE NAME PROGRAM  store a program unverified
+       platodb debug version FILE READ WRITE  set the format versions";
 
 /// What the command line asked for. Parsing is kept apart from acting on
 /// it, so a unit test can check it without starting a process.
@@ -128,6 +136,10 @@ enum Command {
     Sql(Vec<String>),
     /// Chapter 18: `txn FILE [explain]`.
     Txn(Vec<String>),
+    /// Chapter 21: `shell [--mode MODE] [FILE]`.
+    Shell(Vec<String>),
+    /// Chapter 21: `export FILE OUT`, `import FILE FROM`.
+    Copy(String, String, String),
     /// `asm`, `disasm`, `run`: the virtual machine (chapter 9); `verify`,
     /// `store`, `call`, `programs` (chapter 11).
     Vm(String, Vec<String>),
@@ -155,6 +167,10 @@ fn parse(args: &[String]) -> Command {
         Some("session") if args.len() >= 2 => Command::Session(rest()),
         Some("sql") if args.len() >= 2 => Command::Sql(rest()),
         Some("txn") if args.len() >= 2 => Command::Txn(rest()),
+        Some("shell") => Command::Shell(rest()),
+        Some(c @ ("export" | "import")) if args.len() == 3 => {
+            Command::Copy(c.to_string(), args[1].clone(), args[2].clone())
+        }
         Some(
             c @ ("asm" | "disasm" | "run" | "verify" | "store" | "call"
             | "programs"),
@@ -168,7 +184,8 @@ fn parse(args: &[String]) -> Command {
         }
         Some(
             other @ ("init" | "inspect" | "debug" | "kv" | "check" | "wal"
-            | "checkpoint" | "session" | "sql" | "txn" | "columns"),
+            | "checkpoint" | "session" | "sql" | "txn" | "columns"
+            | "export" | "import"),
         ) => Command::Unknown(format!("{other} {}", rest().join(" "))),
         Some(other) => Command::Unknown(other.to_string()),
     }
@@ -207,6 +224,8 @@ fn main() -> ExitCode {
         Command::Session(args) => session::run(&args),
         Command::Sql(args) => sql::run(&args),
         Command::Txn(args) => sql::txn(&args),
+        Command::Shell(args) => shell::run(&args),
+        Command::Copy(cmd, file, other) => copy(&cmd, &file, &other),
         Command::Vm(cmd, args) => match cmd.as_str() {
             "asm" => vm::asm(&args),
             "disasm" => vm::disasm(&args),
@@ -235,6 +254,27 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `export FILE OUT` and `import FILE FROM` (spec 4.12).
+fn copy(cmd: &str, file: &str, other: &str) -> Result<(), String> {
+    use std::path::Path;
+    let (f, o) = (Path::new(file), Path::new(other));
+    let e = |e: platodb::Error| e.to_string();
+    if cmd == "export" {
+        let c = platodb::files::export(f, o, inspect::options()).map_err(e)?;
+        println!(
+            "exported {file}: {} pages, {} bytes to {other}",
+            c.pages, c.bytes
+        );
+    } else {
+        let c = platodb::files::import(f, o, inspect::options()).map_err(e)?;
+        println!(
+            "imported {other}: {} pages, {} bytes into {file}",
+            c.pages, c.bytes
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

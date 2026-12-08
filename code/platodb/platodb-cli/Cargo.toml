@@ -16,3 +16,6 @@ platodb-format = { path = "../platodb-format" }
 platodb-sql = { path = "../platodb-sql" }
 platodb-store = { path = "../platodb-store" }
 platodb-vm = { path = "../platodb-vm" }
+# Chapter 21: line editing and history for `platodb shell`, on a terminal.
+# No default features: the history file is all we use of them.
+rustyline = { version = "19.0.0", default-features = false, features = ["with-file-history"] }

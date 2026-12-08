@@ -1,0 +1,120 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.95.0 (59807616e 2026-04-14), 2026-12-07 UTC. The earlier chapters' run.sh on the chapter 20 build, each with WORK set to a scratch folder and PLATODB_SYNC=off; chapters 2 to 17 with wasmtime not on the PATH (their wasm parts skip) and SQLITE3 not set; chapters 18 and 19 with wasmtime, SQLITE3 (3.54.1) and DUCKDB (v2.0.1, read only by chapter 19) as results/raw/ch18-run-mac.txt and ch19-run-mac.txt were made, and their output compared with those files. The last two lines of each run follow.
+$ code/ch02-lab/run.sh   (exit 0)
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch03-format/run.sh   (exit 0)
+== the same new.db from the wasm32-wasip2 build
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch04-bufferpool/run.sh   (exit 0)
+== the same in WebAssembly (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch05-btree/run.sh   (exit 0)
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch06-wal/run.sh   (exit 0)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch07-txn/run.sh   (exit 0)
+ok
+1 = 1, 2 = 2
+$ code/ch08-durability/run.sh   (exit 0)
+per commit: median 18 us, p99 63 us, max 102 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+$ code/ch09-bytecode/run.sh   (exit 0)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch10-semantics/run.sh   (exit 0)
+2 rows, 0 changes, 8 instructions
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch11-verifier/run.sh   (exit 0)
+  their 39 steps made 129 checks unverified, 70 verified (0 of the fuel)
+verdicts: 10501 lines, crc32c fafdc464
+$ code/ch12-catalog/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch13-sql/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch14-indexes/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch15-planner/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch16-documents/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch17-graph/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ SQLITE3=.../sqlite3 DUCKDB=.../duckdb code/ch18-cross-model/run.sh   (exit 0, wasmtime on the PATH)
+Sue
+Suis
+$ diff <(tail -n +3 results/raw/ch18-run-mac.txt) ch18-cross-model.txt
+318c318
+< 100 kills, 3336 transactions (476 failed on purpose), platodb check clean after each kill
+---
+> 100 kills, 57894 transactions (8270 failed on purpose), platodb check clean after each kill
+320,324c320,324
+< transactions on disk but not yet reported: 94
+< most new users in the file at a kill: 2860
+< xcrash.db: wal 35 frames committed by 5 commits, seq 100 (scan stopped: frame 35 has an old salt)
+< xcrash.db: index follows_dst on follows: ok, 5720 entries for 5720 rows
+< xcrash.db: ok, 22908 keys, height 2; pages: 164 tree, 0 overflow, 0 free
+---
+> transactions on disk but not yet reported: 5
+> most new users in the file at a kill: 49624
+> xcrash.db: wal 645 frames committed by 90 commits, seq 405 (scan stopped: frame 645 has an old salt)
+> xcrash.db: index follows_dst on follows: ok, 99248 entries for 99248 rows
+> xcrash.db: ok, 397020 keys, height 3; pages: 3213 tree, 0 overflow, 0 free
+358,359c358,359
+< 37 files, 686 cases: all pass
+< transcript: 3147 lines, crc32c 615ab0e4
+---
+> 39 files, 727 cases: all pass
+> transcript: 3315 lines, crc32c 4a7a9d9a
+361,363c361,363
+< 37 files, 686 cases: all pass
+< transcript: 3147 lines, crc32c 615ab0e4
+< suite: native and wasm identical, 3147 lines
+---
+> 39 files, 727 cases: all pass
+> transcript: 3315 lines, crc32c 4a7a9d9a
+> suite: native and wasm identical, 3315 lines
+404d403
+< (exit 0)
+$ SQLITE3=.../sqlite3 DUCKDB=.../duckdb code/ch19-columns/run.sh   (exit 0, wasmtime on the PATH)
+revenue
+11496620.1418
+$ diff <(tail -n +3 results/raw/ch19-run-mac.txt) ch19-columns.txt
+219,220c219,220
+< 100 kills, 580 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+< statements on disk but not yet reported: 20
+---
+> 100 kills, 674 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+> statements on disk but not yet reported: 0
+222,231c222,231
+< crash.db: wal empty (seq 94, scan stopped: frame 0 has an old salt)
+< crash.db: index t_a on t: ok, 4462 entries for 4462 rows
+< crash.db: index t_b on t: ok, 4462 entries for 4462 rows
+< crash.db: column copy t_columns of t: ok, 4462 rows in 7 groups
+< crash.db: ok, 13418 keys, height 3; pages: 380 tree, 78 overflow, 0 free
+< t: 4462 rows, 329881 bytes of keys and rows, 189 pages
+< t_columns: 7 groups, 1678 bytes of headers, 309935 bytes of chunks, 83 pages
+<   id int           5162 bytes for 4462 values (0 NULL): delta 7
+<   a  int           2692 bytes for 4462 values (0 NULL): dictionary 5, frame 2
+<   b  text        302081 bytes for 4462 values (1660 NULL): plain 7
+---
+> crash.db: wal empty (seq 97, scan stopped: frame 0 fails the crc chain)
+> crash.db: index t_a on t: ok, 4365 entries for 4365 rows
+> crash.db: index t_b on t: ok, 4365 entries for 4365 rows
+> crash.db: column copy t_columns of t: ok, 4365 rows in 8 groups
+> crash.db: ok, 13131 keys, height 3; pages: 413 tree, 60 overflow, 0 free
+> t: 4365 rows, 255298 bytes of keys and rows, 218 pages
+> t_columns: 8 groups, 1917 bytes of headers, 235111 bytes of chunks, 66 pages
+>   id int           5044 bytes for 4365 values (0 NULL): delta 8
+>   a  int           2580 bytes for 4365 values (0 NULL): dictionary 6, frame 2
+>   b  text        227487 bytes for 4365 values (2241 NULL): plain 8
+313d312
+< (exit 0)
+EXIT

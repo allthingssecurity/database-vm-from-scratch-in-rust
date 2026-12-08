@@ -46,8 +46,16 @@
 //! none; a table left to `auto` gets one when this connection keeps
 //! scanning it whole, and loses it when it is mostly written (the
 //! layout policy, `observe`).
-#![forbid(unsafe_code)]
+//!
+//! Chapter 21: with the feature `capi`, the module `capi` is the C ABI,
+//! the only code in this crate allowed `unsafe` (every other module is
+//! denied it); `files` exports and imports a database as one file.
+#![deny(unsafe_code)]
 
+#[cfg(feature = "capi")]
+#[allow(unsafe_code)]
+pub mod capi;
+pub mod files;
 pub mod kv;
 pub mod script;
 

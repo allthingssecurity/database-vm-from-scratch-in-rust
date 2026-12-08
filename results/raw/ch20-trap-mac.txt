@@ -1,0 +1,6 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), Playwright 1.65.2, 2026-12-07 11:28 UTC. The conformance suite (platodb-suite.wasm, wasm32-unknown-unknown, before the fix to platodb-store/src/lock.rs) in Chromium, headless.
+$ BROWSERS=chromium node test/suite.mjs
+== chromium 159.0.8154.6
+console: platodb: panicked at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/time/unsupported.rs:13:9:
+time not implemented on this platform
+error: RuntimeError: unreachable
