@@ -55,6 +55,76 @@ pub enum Stmt {
     /// Chapter 16. `CREATE COLLECTION name`: a table of documents,
     /// `(id int PRIMARY KEY, doc json NOT NULL)`.
     CreateCollection(Ident),
+    /// Chapter 17. `CREATE PROPERTY GRAPH`, or its short form `CREATE
+    /// GRAPH g EDGE e FROM v TO w`.
+    CreateGraph(CreateGraph),
+    /// `DROP PROPERTY GRAPH name` (or `DROP GRAPH name`).
+    DropGraph(Ident),
+}
+
+/// Chapter 17. `CREATE PROPERTY GRAPH name VERTEX TABLES (t [KEY (c)],
+/// ...) EDGE TABLES (e [KEY (c, ...)] SOURCE KEY (c) REFERENCES t (c)
+/// DESTINATION KEY (c) REFERENCES t (c), ...)`, SQL/PGQ's syntax as
+/// PostgreSQL's (reverted) implementation wrote it; or `CREATE GRAPH name
+/// EDGE e FROM v TO w, ...`, platodb's short form, which takes each key
+/// from the tables' primary keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CreateGraph {
+    pub name: Ident,
+    pub form: GraphForm,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GraphForm {
+    Full {
+        vertices: Vec<VertexTable>,
+        edges: Vec<EdgeTable>,
+    },
+    /// Each edge table with its source and destination vertex tables.
+    Short(Vec<(Ident, Ident, Ident)>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VertexTable {
+    pub table: Ident,
+    pub key: Option<Vec<Ident>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EdgeTable {
+    pub table: Ident,
+    pub key: Option<Vec<Ident>>,
+    /// The edge's columns, the vertex table, and its columns.
+    pub source: (Vec<Ident>, Ident, Vec<Ident>),
+    pub destination: (Vec<Ident>, Ident, Vec<Ident>),
+}
+
+/// Chapter 17. `GRAPH_TABLE (g MATCH path [WHERE e] COLUMNS (e [AS n],
+/// ...))`: a table whose rows are the matches of one path pattern.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GraphTable {
+    pub graph: Ident,
+    /// Vertex, edge, vertex, ..., edge, vertex: one path pattern.
+    pub path: Vec<Element>,
+    pub filter: Option<Expr>,
+    pub columns: Vec<(Expr, Option<Ident>)>,
+}
+
+/// One element of a path pattern: `(v IS users WHERE ...)` or
+/// `-[e IS follows WHERE ...]->`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pattern {
+    pub var: Option<Ident>,
+    pub label: Option<Ident>,
+    pub filter: Option<Expr>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Element {
+    Vertex(Pattern),
+    /// An edge: true for `->` (left to right), false for `<-`; and its
+    /// quantifier `{lo,hi}`, None for exactly one edge.
+    Edge(Pattern, bool, Option<(u32, u32)>),
 }
 
 /// `CREATE [UNIQUE] INDEX name ON table (term [ASC|DESC], ...)`
@@ -161,6 +231,9 @@ pub struct TableRef {
     /// Chapter 16: `JSON_TABLE(...)`, whose rows are the items of a
     /// path in a document; `name` is then `json_table`.
     pub json: Option<Box<JsonTable>>,
+    /// Chapter 17: `GRAPH_TABLE(...)`, whose rows are the matches of a
+    /// path pattern in a property graph; `name` is then `graph_table`.
+    pub graph: Option<Box<GraphTable>>,
 }
 
 /// Chapter 16. `JSON_TABLE(doc, 'path' COLUMNS (col ..., ...))`.
@@ -642,6 +715,119 @@ impl fmt::Display for JsonTable {
     }
 }
 
+fn idents(v: &[Ident]) -> String {
+    v.iter()
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl fmt::Display for CreateGraph {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.form {
+            GraphForm::Short(es) => {
+                let e: Vec<String> = es
+                    .iter()
+                    .map(|(e, v, w)| format!("EDGE {e} FROM {v} TO {w}"))
+                    .collect();
+                write!(f, "CREATE GRAPH {} {}", self.name, e.join(", "))
+            }
+            GraphForm::Full { vertices, edges } => {
+                let key = |k: &Option<Vec<Ident>>| match k {
+                    Some(k) => format!(" KEY ({})", idents(k)),
+                    None => String::new(),
+                };
+                let vs: Vec<String> = vertices
+                    .iter()
+                    .map(|v| format!("{}{}", v.table, key(&v.key)))
+                    .collect();
+                let end = |(c, t, k): &(Vec<Ident>, Ident, Vec<Ident>)| {
+                    format!(
+                        "KEY ({}) REFERENCES {t} ({})",
+                        idents(c),
+                        idents(k)
+                    )
+                };
+                let es: Vec<String> = edges
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "{}{} SOURCE {} DESTINATION {}",
+                            e.table,
+                            key(&e.key),
+                            end(&e.source),
+                            end(&e.destination)
+                        )
+                    })
+                    .collect();
+                write!(
+                    f,
+                    "CREATE PROPERTY GRAPH {} VERTEX TABLES ({}) EDGE TABLES \
+                     ({})",
+                    self.name,
+                    vs.join(", "),
+                    es.join(", ")
+                )
+            }
+        }
+    }
+}
+
+impl fmt::Display for Pattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut parts = Vec::new();
+        if let Some(v) = &self.var {
+            parts.push(v.to_string());
+        }
+        if let Some(l) = &self.label {
+            parts.push(format!("IS {l}"));
+        }
+        if let Some(w) = &self.filter {
+            parts.push(format!("WHERE {w}"));
+        }
+        write!(f, "{}", parts.join(" "))
+    }
+}
+
+impl fmt::Display for GraphTable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "GRAPH_TABLE ({} MATCH ", self.graph)?;
+        for e in &self.path {
+            match e {
+                Element::Vertex(p) => write!(f, "({p})")?,
+                Element::Edge(p, right, q) => {
+                    let plain = p.var.is_none()
+                        && p.label.is_none()
+                        && p.filter.is_none();
+                    match (plain, right) {
+                        (true, true) => write!(f, "->")?,
+                        (true, false) => write!(f, "<-")?,
+                        (false, true) => write!(f, "-[{p}]->")?,
+                        (false, false) => write!(f, "<-[{p}]-")?,
+                    }
+                    match q {
+                        Some((lo, hi)) if lo == hi => write!(f, "{{{lo}}}")?,
+                        Some((lo, hi)) => write!(f, "{{{lo},{hi}}}")?,
+                        None => {}
+                    }
+                }
+            }
+        }
+        if let Some(w) = &self.filter {
+            write!(f, " WHERE {w}")?;
+        }
+        let cols: Vec<String> = self
+            .columns
+            .iter()
+            .map(|(e, a)| match a {
+                Some(a) => format!("{e} AS {a}"),
+                None => e.to_string(),
+            })
+            .collect();
+        write!(f, " COLUMNS ({}))", cols.join(", "))
+    }
+}
+
 impl fmt::Display for Stmt {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -651,6 +837,8 @@ impl fmt::Display for Stmt {
             Stmt::Analyze(None) => write!(f, "ANALYZE"),
             Stmt::Analyze(Some(t)) => write!(f, "ANALYZE {t}"),
             Stmt::CreateCollection(n) => write!(f, "CREATE COLLECTION {n}"),
+            Stmt::CreateGraph(c) => write!(f, "{c}"),
+            Stmt::DropGraph(n) => write!(f, "DROP PROPERTY GRAPH {n}"),
             Stmt::CreateTable(c) => {
                 let mut parts: Vec<String> = c
                     .columns
@@ -748,9 +936,10 @@ impl fmt::Display for Stmt {
                         Join::Cross => write!(f, " CROSS JOIN ")?,
                         Join::On(_) => write!(f, " JOIN ")?,
                     }
-                    match &it.table.json {
-                        Some(j) => write!(f, "{j}")?,
-                        None => write!(f, "{}", it.table.name)?,
+                    match (&it.table.json, &it.table.graph) {
+                        (Some(j), _) => write!(f, "{j}")?,
+                        (None, Some(g)) => write!(f, "{g}")?,
+                        (None, None) => write!(f, "{}", it.table.name)?,
                     }
                     if let Some(a) = &it.table.alias {
                         write!(f, " AS {a}")?;

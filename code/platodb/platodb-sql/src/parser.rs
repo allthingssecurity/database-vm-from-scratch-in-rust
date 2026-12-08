@@ -191,6 +191,10 @@ impl Parser {
                         self.next();
                         Ok(Stmt::CreateCollection(self.ident()?))
                     }
+                    // Chapter 17: a property graph over tables.
+                    Some(Tok::Word(w)) if w == "property" || w == "graph" => {
+                        self.create_graph().map(Stmt::CreateGraph)
+                    }
                     _ => self.create_table().map(Stmt::CreateTable),
                 }
             }
@@ -198,6 +202,14 @@ impl Parser {
             Tok::Word(w) if w == "delete" => self.delete().map(Stmt::Delete),
             Tok::Word(w) if w == "drop" => {
                 self.next();
+                if self.is_word("property") || self.is_word("graph") {
+                    if self.eat_word("property") {
+                        self.word("graph")?;
+                    } else {
+                        self.next();
+                    }
+                    return Ok(Stmt::DropGraph(self.ident()?));
+                }
                 let index = self.eat_word("index");
                 if !index {
                     self.word("table")?;
@@ -498,6 +510,21 @@ impl Parser {
             self.toks.get(self.i + 1).map(|t| &t.tok),
             Some(Tok::Sym("("))
         );
+        if self.is_word("graph_table") && at_call {
+            let pos = self.pos();
+            self.next();
+            let g = self.graph_table()?;
+            let alias = self.alias()?;
+            return Ok(TableRef {
+                name: Ident {
+                    name: "graph_table".into(),
+                    pos,
+                },
+                alias,
+                json: None,
+                graph: Some(Box::new(g)),
+            });
+        }
         if self.is_word("json_table") && at_call {
             let pos = self.pos();
             self.next();
@@ -510,6 +537,7 @@ impl Parser {
                 },
                 alias,
                 json: Some(Box::new(j)),
+                graph: None,
             });
         }
         let name = self.ident()?;
@@ -518,7 +546,230 @@ impl Parser {
             name,
             alias,
             json: None,
+            graph: None,
         })
+    }
+
+    /// Chapter 17. `CREATE PROPERTY GRAPH ...` or `CREATE GRAPH ...`.
+    fn create_graph(&mut self) -> Result<CreateGraph, SqlError> {
+        self.word("create")?;
+        if !self.eat_word("property") {
+            self.word("graph")?;
+            let name = self.ident()?;
+            let edges = self.list(|p| {
+                p.word("edge")?;
+                let e = p.ident()?;
+                p.word("from")?;
+                let v = p.ident()?;
+                p.word("to")?;
+                Ok((e, v, p.ident()?))
+            })?;
+            return Ok(CreateGraph {
+                name,
+                form: GraphForm::Short(edges),
+            });
+        }
+        self.word("graph")?;
+        let name = self.ident()?;
+        let key = |p: &mut Self| -> Result<Option<Vec<Ident>>, SqlError> {
+            if !p.eat_word("key") {
+                return Ok(None);
+            }
+            p.sym("(")?;
+            let k = p.list(Self::ident)?;
+            p.sym(")")?;
+            Ok(Some(k))
+        };
+        self.word("vertex")?;
+        self.word("tables")?;
+        self.sym("(")?;
+        let vertices = self.list(|p| {
+            let table = p.ident()?;
+            Ok(VertexTable {
+                table,
+                key: key(p)?,
+            })
+        })?;
+        self.sym(")")?;
+        let end = |p: &mut Self, w: &str| {
+            p.word(w)?;
+            p.word("key")?;
+            p.sym("(")?;
+            let c = p.list(Self::ident)?;
+            p.sym(")")?;
+            p.word("references")?;
+            let t = p.ident()?;
+            p.sym("(")?;
+            let k = p.list(Self::ident)?;
+            p.sym(")")?;
+            Ok((c, t, k))
+        };
+        self.word("edge")?;
+        self.word("tables")?;
+        self.sym("(")?;
+        let edges = self.list(|p| {
+            let table = p.ident()?;
+            let key = key(p)?;
+            let source = end(p, "source")?;
+            let destination = end(p, "destination")?;
+            Ok(EdgeTable {
+                table,
+                key,
+                source,
+                destination,
+            })
+        })?;
+        self.sym(")")?;
+        Ok(CreateGraph {
+            name,
+            form: GraphForm::Full { vertices, edges },
+        })
+    }
+
+    /// Chapter 17. `(g MATCH path [WHERE e] COLUMNS (e [AS n], ...))`,
+    /// after GRAPH_TABLE.
+    fn graph_table(&mut self) -> Result<GraphTable, SqlError> {
+        self.sym("(")?;
+        let graph = self.ident()?;
+        self.word("match")?;
+        let mut path = vec![self.vertex()?];
+        while let Some(e) = self.edge()? {
+            path.push(e);
+            path.push(self.vertex()?);
+        }
+        if matches!(self.peek(), Tok::Sym(",")) {
+            return Err(self.not_supported("more than one path pattern"));
+        }
+        let filter = self.filter()?;
+        self.word("columns")?;
+        self.sym("(")?;
+        let columns = self.list(|p| {
+            let e = p.expr(0)?;
+            let a = if p.eat_word("as") {
+                Some(p.ident()?)
+            } else {
+                None
+            };
+            Ok((e, a))
+        })?;
+        self.sym(")")?;
+        self.sym(")")?;
+        Ok(GraphTable {
+            graph,
+            path,
+            filter,
+            columns,
+        })
+    }
+
+    /// What is inside `( )` or `[ ]`: `[var] [IS label] [WHERE e]`.
+    fn pattern(&mut self) -> Result<Pattern, SqlError> {
+        let var = match self.peek() {
+            Tok::Word(w) if w == "is" || w == "where" => None,
+            Tok::Word(_) | Tok::Quoted(_) => Some(self.ident()?),
+            _ => None,
+        };
+        let label = if self.eat_word("is") {
+            Some(self.ident()?)
+        } else {
+            None
+        };
+        Ok(Pattern {
+            var,
+            label,
+            filter: self.filter()?,
+        })
+    }
+
+    /// `( pattern )`.
+    fn vertex(&mut self) -> Result<Element, SqlError> {
+        self.sym("(")?;
+        if matches!(self.peek(), Tok::Sym("(")) {
+            return Err(self.not_supported("a parenthesized path pattern"));
+        }
+        let p = self.pattern()?;
+        self.sym(")")?;
+        Ok(Element::Vertex(p))
+    }
+
+    /// An edge, if one comes next: `-[ p ]->`, `<-[ p ]-`, `->`, `<-`,
+    /// then an optional quantifier `{n}`, `{n,m}` or `{,m}`. An edge in
+    /// either direction (`-[ ]-`, `-`) is not supported.
+    fn edge(&mut self) -> Result<Option<Element>, SqlError> {
+        let right = match self.peek() {
+            Tok::Sym("-") => true,
+            Tok::Sym("<") => {
+                self.next();
+                false
+            }
+            _ => return Ok(None),
+        };
+        self.sym("-")?;
+        let p = if self.eat_sym("[") {
+            let p = self.pattern()?;
+            self.sym("]")?;
+            self.sym("-")?;
+            p
+        } else {
+            Pattern {
+                var: None,
+                label: None,
+                filter: None,
+            }
+        };
+        if right && !self.eat_sym(">") {
+            return Err(
+                self.not_supported("an edge pattern of either direction")
+            );
+        }
+        let q = if self.eat_sym("{") {
+            let lo = if matches!(self.peek(), Tok::Sym(",")) {
+                0
+            } else {
+                self.count()?
+            };
+            let hi = if self.eat_sym(",") {
+                if matches!(self.peek(), Tok::Sym("}")) {
+                    return Err(
+                        self.not_supported("a quantifier with no upper bound")
+                    );
+                }
+                self.count()?
+            } else {
+                lo
+            };
+            if lo > hi {
+                return Err(SqlError::new(
+                    "42601",
+                    format!(
+                        "a quantifier's lower bound {lo} is above its upper \
+                         bound {hi}"
+                    ),
+                    self.pos().0,
+                ));
+            }
+            self.sym("}")?;
+            Some((lo, hi))
+        } else if matches!(self.peek(), Tok::Sym("*") | Tok::Sym("+")) {
+            return Err(self.not_supported("a quantifier with no upper bound"));
+        } else {
+            None
+        };
+        Ok(Some(Element::Edge(p, right, q)))
+    }
+
+    /// A small whole number, for a quantifier.
+    fn count(&mut self) -> Result<u32, SqlError> {
+        match self.peek().clone() {
+            Tok::Number(n) => match n.parse::<u32>() {
+                Ok(v) => {
+                    self.next();
+                    Ok(v)
+                }
+                Err(_) => Err(self.unexpected()),
+            },
+            _ => Err(self.unexpected()),
+        }
     }
 
     /// A string literal, where SQL/JSON wants a path.

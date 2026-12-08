@@ -1,6 +1,6 @@
 //! The whole suite as a test, so `cargo test` checks the spec natively;
 //! `run.sh` runs the same suite as wasm32-wasip2 under wasmtime.
-use platodb_conformance::{run_sql_with, run_suite};
+use platodb_conformance::{run_programs_with, run_sql_with, run_suite};
 use std::path::Path;
 
 #[test]
@@ -61,4 +61,56 @@ fn intrinsics_agree_with_their_reference_programs() {
         statements += n;
     }
     println!("{} files, {statements} statements: the same", files.len());
+}
+
+/// Chapter 17 (spec 9.1): every program of the `vm/` cases, its
+/// intrinsics replaced by their reference programs, emits the same rows
+/// and changes, or fails with the same error; one the verifier rejects
+/// with intrinsics it rejects expanded too. Only the edges `expand`
+/// counts, and where an error was raised, may differ.
+#[test]
+fn vm_programs_agree_with_their_reference_programs() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../conformance/vm");
+    let mut files: Vec<_> = std::fs::read_dir(&root)
+        .expect("vm cases")
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "pasm"))
+        .collect();
+    files.sort();
+    let blocks = |out: &str| -> Vec<String> {
+        out.split("== ")
+            .skip(1)
+            .map(|b| {
+                let b = without_places(b);
+                match b.find(", ").zip(b.find(" expanded")) {
+                    Some((_, e)) => {
+                        let s = b[..e].rfind(", ").expect("a count");
+                        format!("{}{}", &b[..s], &b[e + 9..])
+                    }
+                    None => b,
+                }
+            })
+            .collect()
+    };
+    let mut programs = 0;
+    for f in &files {
+        let src = std::fs::read_to_string(f).expect("a case file");
+        let (a, _) = run_programs_with(&src, false).expect("intrinsics");
+        let (b, _) = run_programs_with(&src, true).expect("reference");
+        let (a, b) = (blocks(&a), blocks(&b));
+        assert_eq!(a.len(), b.len(), "{}", f.display());
+        for (x, y) in a.iter().zip(&b) {
+            let rejected = |s: &str| {
+                s.lines().nth(1).is_some_and(|l| l.starts_with("rejected"))
+            };
+            if rejected(x) {
+                assert!(rejected(y), "{}: {x} but {y}", f.display());
+            } else {
+                assert_eq!(x, y, "{}", f.display());
+            }
+            programs += 1;
+        }
+    }
+    println!("{} files, {programs} programs: the same", files.len());
 }

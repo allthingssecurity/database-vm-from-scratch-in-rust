@@ -453,6 +453,15 @@ pub fn programs(src: &str) -> Vec<String> {
 /// Runs the programs of one file in order on one new database in memory.
 /// Returns what they printed, and a line about each file they left.
 pub fn run_programs(src: &str) -> Result<(String, String), String> {
+    run_programs_with(src, false)
+}
+
+/// `run_programs`, with every intrinsic replaced by its reference
+/// program when `reference` is set (spec 9.1, chapter 17).
+pub fn run_programs_with(
+    src: &str,
+    reference: bool,
+) -> Result<(String, String), String> {
     let vfs = MemVfs::new();
     let path = Path::new("case.db");
     let e = |e: platodb_store::StoreError| e.to_string();
@@ -461,7 +470,10 @@ pub fn run_programs(src: &str) -> Result<(String, String), String> {
         .map_err(e)?;
     let mut out = String::new();
     for text in programs(src) {
-        let p = assemble(&text).map_err(|e| format!("{e}\n{text}"))?;
+        let mut p = assemble(&text).map_err(|e| format!("{e}\n{text}"))?;
+        if reference {
+            p = platodb_vm::intrinsic::expand(&p);
+        }
         out.push_str(&format!("== {}\n", p.name));
         let mut pager =
             Pager::open(&vfs, path, Options::default()).map_err(e)?;
@@ -488,6 +500,13 @@ pub fn run_programs(src: &str) -> Result<(String, String), String> {
                                 ", {} sorted in {}",
                                 count(s.sorted, "pair"),
                                 count(s.sort_runs, "run")
+                            ));
+                        }
+                        // Chapter 17: the edges `expand` copied.
+                        if s.edges > 0 {
+                            out.push_str(&format!(
+                                ", {} expanded",
+                                count(s.edges, "edge")
                             ));
                         }
                         // Chapter 15: so does a hash table that split.

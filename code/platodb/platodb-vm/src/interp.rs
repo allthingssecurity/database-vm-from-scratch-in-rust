@@ -32,6 +32,10 @@
 //! of a hash join, with `next_batch` for one that spilled; and a run can
 //! count how often each instruction ran (a profile), which is how
 //! EXPLAIN ANALYZE learns the rows each step of a plan really made.
+//!
+//! Chapter 17: the second intrinsic, `expand`, which copies all the
+//! edges of one vertex into a sorter in one dispatch, and pays fuel for
+//! each edge it copies.
 
 use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
@@ -82,6 +86,8 @@ pub struct Stats {
     pub hash_pages_read: u64,
     /// Chapter 16: the items JSON paths selected from documents.
     pub json_items: u64,
+    /// Chapter 17: the edges `expand` copied into sorters.
+    pub edges: u64,
 }
 
 /// An error a program can see: a SQLSTATE where one fits, the message,
@@ -1051,6 +1057,54 @@ impl<'p, 'h> Machine<'p, 'h> {
                     self.pc = c;
                 }
             }
+            // Spec 9.3 (chapter 17): the second intrinsic. Its reference
+            // program opens the sorter and walks the keys under the
+            // vertex's prefix, putting each pair (`intrinsic.rs`); this
+            // is the same loop in Rust. Fuel pays for every edge, so a
+            // walk over a dense graph cannot hide its work in one step.
+            Op::Expand => {
+                if self.rule() && self.txn.is_none() {
+                    return Err(no_txn());
+                }
+                self.cursor(open(cur, b))?;
+                self.retire(a);
+                let budget = self.host.sort_memory();
+                let mut sorter = Sorter::new(budget);
+                let prefix = key::encode(&self.regs[c..c + 1]);
+                if prefix.len() > MAX_KEY_LEN {
+                    return Err(too_long("key", prefix.len(), MAX_KEY_LEN));
+                }
+                let mut n = 0u64;
+                if let (Cur::Open(cs), Some(t)) = (&mut cur[b], tree(b)) {
+                    cs.seek(&prefix, Seek::Ge)?;
+                    if !cs.valid() {
+                        *cs = Cursor::new(t);
+                    }
+                    while cs.valid() && cs.key().starts_with(&prefix) {
+                        let k = cs.key().to_vec();
+                        let v = cs.value()?;
+                        sorter.put(&k, &v, self.host)?;
+                        n += 1;
+                        cs.next()?;
+                    }
+                }
+                self.temps[a] = Some(Temp::Sort(sorter));
+                cur[a] = Cur::Temp;
+                self.stats.edges += n;
+                if let Some(fuel) = &mut self.fuel {
+                    if *fuel < n {
+                        return Err(fault(
+                            "54000",
+                            format!(
+                                "the run used up its fuel of {} \
+                                 instructions",
+                                self.budget
+                            ),
+                        ));
+                    }
+                    *fuel -= n;
+                }
+            }
             Op::Fail => {
                 let (Value::Text(code), Value::Text(msg)) =
                     (&self.p.consts[a], &self.p.consts[b])
@@ -1422,6 +1476,9 @@ pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
         Op::NextBatch if mode(a) != Some(Mode::Hash) => Some(a as usize),
         Op::IndexSeek if temp(a) => Some(a as usize),
         Op::IndexSeek if temp(b) => Some(b as usize),
+        // Chapter 17: `expand` fills a sorter from a keyspace.
+        Op::Expand if mode(a) != Some(Mode::Sort) => Some(a as usize),
+        Op::Expand if temp(b) => Some(b as usize),
         // Chapter 16: `json_path` fills an item cursor; `first`, `next`
         // and `value` read it; nothing else touches it.
         Op::Open | Op::Put | Op::SeekEq if items(a) => Some(a as usize),
@@ -1434,6 +1491,12 @@ pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
 
 pub(crate) fn not_for_temp(p: &Program, ins: &Instr, c: usize) -> Fault {
     let what = match p.cursors.get(c).map(|d| d.mode) {
+        _ if ins.op == Op::Expand && c == ins.a[0] as usize => {
+            return fault(
+                "42809",
+                format!("c{c} is not a sorter, and expand fills a sorter"),
+            );
+        }
         Some(Mode::Items) => "an item cursor",
         _ if matches!(ins.op, Op::JsonPath | Op::JsonOne | Op::JsonWrap) => {
             return fault(

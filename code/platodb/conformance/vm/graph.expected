@@ -1,0 +1,27 @@
+== edges
+0 rows, 8 changes
+== out_of_1
+(2, 2020)
+(3, 2020)
+2 rows, 0 changes, 2 edges expanded
+== out_of_a
+('b')
+1 row, 0 changes, 1 edge expanded
+== none
+(9)
+1 row, 0 changes
+== two_hops
+(2, 3)
+(3, 1)
+(3, 4)
+3 rows, 0 changes, 5 edges expanded
+== not_a_sorter
+rejected 42809: instruction 3 (expand c1, c0, r0): c1 is not a sorter, and expand fills a sorter
+== from_a_sorter
+rejected 42809: instruction 2 (expand c1, c0, r0): c0 is a sorter, and expand is not a sorter's
+== closed
+rejected 24000: instruction 1 (expand c1, c0, r0): cursor c0 is not open
+== no_txn
+rejected 25P01: instruction 0 (expand c1, c0, r0): there is no transaction in progress
+== edge_cursor_after
+rejected 24000: instruction 4 (key r1, c0): cursor c0 may not be positioned on a key

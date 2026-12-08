@@ -39,6 +39,10 @@ pub struct Gen {
     fails: Vec<(usize, &'static str, String)>,
     /// Chapter 15: what the planner may use.
     pub opts: crate::plan::Options,
+    /// Chapter 17: each constant of the pool by its encoding, so that
+    /// `konst` finds one in one lookup; `pooled` constants are in it.
+    pool: std::collections::HashMap<Vec<u8>, u32>,
+    pooled: usize,
 }
 
 impl Gen {
@@ -60,6 +64,8 @@ impl Gen {
             groups: Vec::new(),
             fails: Vec::new(),
             opts: crate::plan::Options::default(),
+            pool: std::collections::HashMap::new(),
+            pooled: 0,
         }
     }
 
@@ -143,21 +149,29 @@ impl Gen {
         });
     }
 
-    /// The pool index of a constant: one entry per distinct encoding.
+    /// The pool index of a constant: one entry per distinct encoding,
+    /// the first with it. Chapter 17: found in a map of the encodings,
+    /// not by encoding the whole pool again for every constant, which
+    /// made a statement of N constants cost N * N encodings (an INSERT
+    /// of a thousand rows, a million). The pool and its order are the
+    /// same as before, so every program is too.
     pub fn konst(&mut self, v: Value) -> u32 {
-        let enc = row::encode(std::slice::from_ref(&v));
-        let found = self
-            .p
-            .consts
-            .iter()
-            .position(|c| row::encode(std::slice::from_ref(c)) == enc);
-        match found {
-            Some(i) => i as u32,
-            None => {
-                self.p.consts.push(v);
-                self.p.consts.len() as u32 - 1
-            }
+        // Constants put in the pool some other way join the map first.
+        while self.pooled < self.p.consts.len() {
+            let c = &self.p.consts[self.pooled];
+            let e = row::encode(std::slice::from_ref(c));
+            self.pool.entry(e).or_insert(self.pooled as u32);
+            self.pooled += 1;
         }
+        let enc = row::encode(std::slice::from_ref(&v));
+        if let Some(&i) = self.pool.get(&enc) {
+            return i;
+        }
+        self.p.consts.push(v);
+        let i = self.p.consts.len() as u32 - 1;
+        self.pool.insert(enc, i);
+        self.pooled += 1;
+        i
     }
 
     pub fn op(&mut self, op: Op, a: [u32; 3]) -> usize {
@@ -294,5 +308,40 @@ impl Gen {
             }
             TExpr::Json(j) => crate::json::compute(self, j, dst),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Chapter 17: the pool keeps one entry per distinct encoding, in
+    /// the order constants first came, as the linear search did; and a
+    /// statement of many constants costs one encoding per constant.
+    #[test]
+    fn konst_pools_each_encoding_once_in_first_order() {
+        let mut g = Gen::new("t".into());
+        let vals = [
+            Value::Int(7),
+            Value::Text("a".into()),
+            Value::Int(7),
+            Value::Null,
+            Value::Text("a".into()),
+            Value::Int(8),
+            Value::Null,
+        ];
+        let got: Vec<u32> = vals.iter().map(|v| g.konst(v.clone())).collect();
+        assert_eq!(got, [0, 1, 0, 2, 1, 3, 2]);
+        assert_eq!(g.p.consts.len(), 4);
+        // A constant put in the pool directly is found, at its place.
+        g.p.consts.push(Value::Int(9));
+        assert_eq!(g.konst(Value::Int(9)), 4);
+        assert_eq!(g.konst(Value::Int(10)), 5);
+        // Many: the same indexes the old search gave, quickly.
+        let mut g = Gen::new("t".into());
+        for i in 0..100_000 {
+            assert_eq!(g.konst(Value::Int(i % 50_000)), (i % 50_000) as u32);
+        }
+        assert_eq!(g.p.consts.len(), 50_000);
     }
 }

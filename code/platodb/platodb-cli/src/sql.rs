@@ -15,6 +15,9 @@
 //!
 //! Chapter 15: a run that hashed adds the pairs it put in hash tables,
 //! and, if they spilled, the batches and their pages.
+//!
+//! Chapter 17: a run that walked a graph adds the edges `expand` copied
+//! (each went through a sorter, so it is a pair sorted too).
 //! `PLATODB_DISABLE=hash,nested,index` keeps the planner from choosing
 //! those join methods (hash joins, nested loops that scan, nested loops
 //! that seek), unless nothing else can do the join: to compare plans.
@@ -116,6 +119,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             kv::count(s.sort_runs, "run"),
                             kv::count(s.sort_pages_written, "page"),
                             kv::count(s.sort_pages_read, "page")
+                        ));
+                    }
+                    if s.edges > 0 {
+                        line.push_str(&format!(
+                            ", {} expanded",
+                            kv::count(s.edges, "edge")
                         ));
                     }
                     if s.hashed > 0 {

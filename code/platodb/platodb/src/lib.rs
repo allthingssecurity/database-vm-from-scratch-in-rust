@@ -28,6 +28,11 @@
 //! prints the plan with its estimates, and EXPLAIN ANALYZE runs the
 //! program, counting how often each instruction ran, and prints the
 //! estimates beside the real counts.
+//!
+//! Chapter 17: CREATE PROPERTY GRAPH and DROP PROPERTY GRAPH are host
+//! operations too. A graph's definition is a row of the table
+//! `platodb_graph`, made with the first graph; the indexes its edge
+//! tables need are made and filled in the same transaction.
 #![forbid(unsafe_code)]
 
 pub mod kv;
@@ -41,6 +46,7 @@ pub use platodb_store::{Options, SyncMode};
 pub use platodb_vm::program::{Program, ResultCol, Type};
 pub use platodb_vm::{Fixed, Host, Stats};
 
+use platodb_sql::graph::{GRAPH_DEF, GRAPH_TABLE, NewGraph};
 use platodb_sql::plan::Options as PlanOptions;
 use platodb_sql::{
     Compiled, Index, Lookup, NewIndex, NewTable, PlanLine, Table,
@@ -511,50 +517,65 @@ impl Database {
     /// UNIQUE index over rows that are not unique is an error (23505),
     /// and nothing stays. Returns the number of entries.
     pub fn create_index(&self, ni: &NewIndex) -> Result<u64> {
+        let n = self.txn(true, |p| fill_index(p, ni))?;
+        self.schema.set(self.schema.get() + 1);
+        Ok(n)
+    }
+
+    /// Makes a property graph (chapter 17): its row of `platodb_graph`
+    /// (the table made first, if this is the first graph) and the indexes
+    /// its edge tables need, filled, all in one transaction. Returns the
+    /// entries of each index.
+    pub fn create_graph(&self, ng: &NewGraph) -> Result<Vec<u64>> {
+        let gt = Table::parse(GRAPH_DEF).map_err(Error::Sql)?;
         let n = self.txn(true, |p| {
-            let tks = catalog::require(p, &ni.table)?;
-            let def = tks.table.clone().unwrap_or_default();
-            let corrupt = |what: String| StoreError::Corrupt {
-                page: tks.root,
-                what,
+            let ks = match catalog::lookup(p, GRAPH_TABLE)? {
+                Some(k) => k,
+                None => catalog::create_table(
+                    p,
+                    GRAPH_TABLE,
+                    &gt.key_types(),
+                    &gt.value_types(),
+                    &gt.definition(),
+                )?,
             };
-            let mut t = Table::parse(&def).map_err(|e| corrupt(e.msg))?;
-            let ix = Index::parse(&ni.definition, &mut t)
-                .map_err(|e| corrupt(e.msg))?;
-            let ks = catalog::create_table(
-                p,
-                &ni.name,
-                &ni.key_types,
-                "bytes",
-                &ni.definition,
-            )?;
-            let (table, index) =
-                (BTree::open(p, tks.root), BTree::open(p, ks.root));
-            let mut c = Cursor::new(&table);
-            c.first()?;
-            let mut n = 0;
-            while c.valid() {
-                let (k, v) = (c.key().to_vec(), c.value()?);
-                let (ik, iv) = ix.entry(&t, &k, &v).map_err(corrupt)?;
-                if index.get(&ik)?.is_some() {
-                    return Err(StoreError::Catalog {
-                        code: "23505",
-                        msg: format!(
-                            "could not create unique index \"{}\": key {} \
-                             is duplicated",
-                            ni.name,
-                            show_key(&ik)
-                        ),
-                    });
-                }
-                index.put(&ik, &iv)?;
-                n += 1;
-                c.next()?;
+            let (k, v) = gt.encode(&platodb_sql::graph::row(ng));
+            let tree = BTree::open(p, ks.root);
+            if tree.get(&k)?.is_some() {
+                return Err(StoreError::Catalog {
+                    code: "42P07",
+                    msg: format!("relation \"{}\" already exists", ng.name),
+                });
+            }
+            tree.put(&k, &v)?;
+            let mut n = Vec::new();
+            for ni in &ng.indexes {
+                n.push(fill_index(p, ni)?);
             }
             Ok(n)
         })?;
         self.schema.set(self.schema.get() + 1);
         Ok(n)
+    }
+
+    /// Drops a property graph: its row of `platodb_graph`. Its tables and
+    /// their indexes stay.
+    pub fn drop_graph(&self, name: &str) -> Result<()> {
+        self.txn(true, |p| {
+            let gone = || StoreError::Catalog {
+                code: "42P01",
+                msg: format!("property graph \"{name}\" does not exist"),
+            };
+            let ks = catalog::lookup(p, GRAPH_TABLE)?.ok_or_else(gone)?;
+            let k = platodb_format::key::encode(&[Value::Text(name.into())]);
+            let tree = BTree::open(p, ks.root);
+            if !tree.delete(&k)? {
+                return Err(gone());
+            }
+            Ok(())
+        })?;
+        self.schema.set(self.schema.get() + 1);
+        Ok(())
     }
 
     /// Drops keyspaces in one transaction: a table and its indexes.
@@ -685,11 +706,17 @@ impl Database {
                 Some(root) => stat_rows(p, root, name)?,
                 None => Vec::new(),
             };
-            Ok((ks, ixs, rows))
+            // Chapter 17: a name no keyspace has may be a graph's.
+            let graph = match &ks {
+                Some(_) => None,
+                None => graph_def(p, name)?,
+            };
+            Ok((ks, ixs, rows, graph))
         });
         match found {
+            Ok((None, _, _, Some(def))) => Ok(Lookup::Graph(def)),
             Ok((None, ..)) => Ok(Lookup::Missing),
-            Ok((Some(ks), ixs, rows)) => Ok(match ks.table {
+            Ok((Some(ks), ixs, rows, _)) => Ok(match ks.table {
                 Some(def) => match Index::table_of(&def) {
                     Some(t) => Lookup::Index(t),
                     None => Lookup::Table(def, ixs, rows),
@@ -915,6 +942,77 @@ impl Database {
     }
 }
 
+/// Makes an index's keyspace and writes the entry of every row of its
+/// table (chapter 14), inside the caller's transaction.
+fn fill_index(
+    p: &Pager,
+    ni: &NewIndex,
+) -> std::result::Result<u64, StoreError> {
+    let tks = catalog::require(p, &ni.table)?;
+    let def = tks.table.clone().unwrap_or_default();
+    let corrupt = |what: String| StoreError::Corrupt {
+        page: tks.root,
+        what,
+    };
+    let mut t = Table::parse(&def).map_err(|e| corrupt(e.msg))?;
+    let ix =
+        Index::parse(&ni.definition, &mut t).map_err(|e| corrupt(e.msg))?;
+    let ks = catalog::create_table(
+        p,
+        &ni.name,
+        &ni.key_types,
+        "bytes",
+        &ni.definition,
+    )?;
+    let (table, index) = (BTree::open(p, tks.root), BTree::open(p, ks.root));
+    let mut c = Cursor::new(&table);
+    c.first()?;
+    let mut n = 0;
+    while c.valid() {
+        let (k, v) = (c.key().to_vec(), c.value()?);
+        let (ik, iv) = ix.entry(&t, &k, &v).map_err(corrupt)?;
+        if index.get(&ik)?.is_some() {
+            return Err(StoreError::Catalog {
+                code: "23505",
+                msg: format!(
+                    "could not create unique index \"{}\": key {} is \
+                     duplicated",
+                    ni.name,
+                    show_key(&ik)
+                ),
+            });
+        }
+        index.put(&ik, &iv)?;
+        n += 1;
+        c.next()?;
+    }
+    Ok(n)
+}
+
+/// A graph's definition, from its row of `platodb_graph` (chapter 17).
+fn graph_def(
+    p: &Pager,
+    name: &str,
+) -> std::result::Result<Option<String>, StoreError> {
+    let Some(ks) = catalog::lookup(p, GRAPH_TABLE)? else {
+        return Ok(None);
+    };
+    let k = platodb_format::key::encode(&[Value::Text(name.into())]);
+    let Some(v) = BTree::open(p, ks.root).get(&k)? else {
+        return Ok(None);
+    };
+    match platodb_format::row::decode(&v) {
+        Ok(cols) => match cols.into_iter().next() {
+            Some(Value::Text(def)) => Ok(Some(def)),
+            _ => Ok(None),
+        },
+        Err(e) => Err(StoreError::Corrupt {
+            page: ks.root,
+            what: format!("a row of {GRAPH_TABLE}: {e}"),
+        }),
+    }
+}
+
 /// The keys of a table's rows in `platodb_stat`: those whose first key
 /// part is the table's name.
 fn stat_keys(
@@ -1027,6 +1125,9 @@ pub enum HostOp {
     Drop(Vec<String>, String),
     /// Chapter 15: ANALYZE these tables (none: all of them).
     Analyze(Vec<String>),
+    /// Chapter 17: a property graph made or dropped.
+    CreateGraph(NewGraph),
+    DropGraph(String),
 }
 
 impl HostOp {
@@ -1047,6 +1148,29 @@ impl HostOp {
                 "; DROP is a host operation, not a program:\n\
                  ; drop keyspace {}\n",
                 names.join(", ")
+            ),
+            HostOp::CreateGraph(g) => {
+                let mut t = format!(
+                    "; CREATE PROPERTY GRAPH is a host operation, not a \
+                     program:\n\
+                     ; put ('{}', definition) in {GRAPH_TABLE}\n",
+                    g.name
+                );
+                for i in &g.indexes {
+                    t.push_str(&format!(
+                        "; create keyspace {} ({}) -> (bytes), one entry per \
+                         row of {}\n",
+                        i.name,
+                        i.key_types.replace(' ', ", "),
+                        i.table
+                    ));
+                }
+                t.push_str(&format!("; definition: {}\n", g.definition));
+                t
+            }
+            HostOp::DropGraph(n) => format!(
+                "; DROP PROPERTY GRAPH is a host operation, not a program:\n\
+                 ; delete ('{n}') from {GRAPH_TABLE}\n"
             ),
             HostOp::Analyze(names) => format!(
                 "; ANALYZE is a host operation, not a program:\n\
@@ -1084,6 +1208,8 @@ impl Body {
             Compiled::CreateIndex(i) => Body::Host(HostOp::CreateIndex(i)),
             Compiled::Drop(n, m) => Body::Host(HostOp::Drop(n, m)),
             Compiled::Analyze(n) => Body::Host(HostOp::Analyze(n)),
+            Compiled::CreateGraph(g) => Body::Host(HostOp::CreateGraph(g)),
+            Compiled::DropGraph(n) => Body::Host(HostOp::DropGraph(n)),
             Compiled::Plan(p, lines, false) => {
                 let p = verified(expand(p))?;
                 Body::Lines(plan_text(&lines, None), Some(Box::new(p)))
@@ -1268,6 +1394,24 @@ impl Statement<'_> {
                             m.clone()
                         }
                         HostOp::Analyze(names) => self.db.analyze(names)?,
+                        HostOp::CreateGraph(g) => {
+                            let n = self.db.create_graph(g)?;
+                            let mut m =
+                                format!("created property graph {}", g.name);
+                            for (i, n) in g.indexes.iter().zip(n) {
+                                m.push_str(&format!(
+                                    ", index {} on {} ({n} {})",
+                                    i.name,
+                                    i.table,
+                                    if n == 1 { "entry" } else { "entries" }
+                                ));
+                            }
+                            m
+                        }
+                        HostOp::DropGraph(n) => {
+                            self.db.drop_graph(n)?;
+                            format!("dropped property graph {n}")
+                        }
                     };
                     self.message = Some(msg);
                     State::Done(Stats::default())
@@ -1391,6 +1535,9 @@ impl Statement<'_> {
         );
         if s.json_items > 0 {
             last.push_str(&format!(", {}", n(s.json_items, "path item")));
+        }
+        if s.edges > 0 {
+            last.push_str(&format!(", {} expanded", n(s.edges, "edge")));
         }
         if s.hashed > 0 {
             last.push_str(&format!(

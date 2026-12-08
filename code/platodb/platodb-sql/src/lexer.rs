@@ -42,9 +42,12 @@ pub struct Token {
 }
 
 /// Longest first, so `<=` is one token and not `<` then `=`.
-const SYMBOLS: [&str; 19] = [
+// Chapter 17: brackets and braces, for SQL/PGQ's edge patterns
+// `-[e IS follows]->` and quantifiers `{1,3}`. `->` and `<-` stay two
+// tokens each, so that `id<-1` still compares with minus one.
+const SYMBOLS: [&str; 23] = [
     "::", "<=", ">=", "<>", "!=", "||", "(", ")", ",", ";", ".", "*", "+", "-",
-    "/", "%", "=", "<", ">",
+    "/", "%", "=", "<", ">", "[", "]", "{", "}",
 ];
 
 /// PostgreSQL's error for a token that never ends: the code is 42601

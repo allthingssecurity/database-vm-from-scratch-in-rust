@@ -507,6 +507,9 @@ pub struct Bound {
     /// Chapter 16: the JSON_TABLEs of FROM, whose tables come after
     /// every stored table's in `tables`.
     pub jts: Vec<JtBound>,
+    /// Chapter 17: the GRAPH_TABLE of FROM, if any: its table is the
+    /// last in `tables`.
+    pub graph: Option<crate::graph::GraphBound>,
 }
 
 /// A JSON_TABLE, bound (chapter 16): its rows are the items of `path`
@@ -541,14 +544,32 @@ pub fn bind(
     // Chapter 16: the JSON_TABLEs go after the stored tables, so that
     // the planner's tables are the first ones; `from_order` keeps
     // FROM's order for `*`.
+    // Chapter 17: so does a GRAPH_TABLE, after them all.
+    let pseudo =
+        |f: &&ast::FromItem| f.table.json.is_some() || f.table.graph.is_some();
     let stored: Vec<&ast::FromItem> =
-        s.from.iter().filter(|f| f.table.json.is_none()).collect();
+        s.from.iter().filter(|f| !pseudo(f)).collect();
     let jt_items: Vec<&ast::FromItem> =
         s.from.iter().filter(|f| f.table.json.is_some()).collect();
+    let graph_items: Vec<&ast::FromItem> =
+        s.from.iter().filter(|f| f.table.graph.is_some()).collect();
+    if let Some(f) = graph_items.get(1).or(if jt_items.is_empty() {
+        None
+    } else {
+        graph_items.first()
+    }) {
+        return Err(err(
+            "0A000",
+            "one GRAPH_TABLE per query, and not with JSON_TABLE, in platodb",
+            f.table.name.pos,
+        ));
+    }
     let mut from_order = Vec::new();
     let (mut ns, mut nj) = (0, stored.len());
     for f in &s.from {
-        if f.table.json.is_some() {
+        if f.table.graph.is_some() {
+            from_order.push(stored.len() + jt_items.len());
+        } else if f.table.json.is_some() {
             from_order.push(nj);
             nj += 1;
         } else {
@@ -556,10 +577,24 @@ pub fn bind(
             ns += 1;
         }
     }
-    for f in stored.iter().chain(&jt_items) {
-        let sch = match &f.table.json {
-            Some(j) => jt_schema(j, f.table.alias.as_ref())?,
-            None => schema(&f.table.name, cat)?,
+    let mut params = params;
+    let mut graph = None;
+    for f in stored.iter().chain(&jt_items).chain(&graph_items) {
+        let sch = match (&f.table.json, &f.table.graph) {
+            (Some(j), _) => jt_schema(j, f.table.alias.as_ref())?,
+            (None, Some(gt)) => {
+                let (sch, gb) = crate::graph::bind(
+                    gt,
+                    f.table.alias.as_ref(),
+                    base,
+                    tables.len(),
+                    cat,
+                    &mut params,
+                )?;
+                graph = Some(gb);
+                sch
+            }
+            (None, None) => schema(&f.table.name, cat)?,
         };
         let called = f.table.alias.as_ref().unwrap_or(&f.table.name);
         if tables.iter().any(|t| t.1 == called.name) {
@@ -838,6 +873,7 @@ pub fn bind(
         offset,
         params: b.params,
         jts,
+        graph,
     })
 }
 
@@ -914,15 +950,21 @@ pub fn generate(
     // Chapter 16: the planner plans the stored tables; each JSON_TABLE
     // is a loop inside theirs, and a condition that reads its columns
     // is tested in it (in the last such loop, if it reads several).
-    let n_stored = q.tables.len() - q.jts.len();
+    // Chapter 17: a GRAPH_TABLE is a nest of loops inside theirs too,
+    // and tests the conditions that read its columns in the innermost.
+    let n_stored = q.tables.len() - q.jts.len() - q.graph.is_some() as usize;
     let jt_base = q.tables.get(n_stored).map_or(usize::MAX, |t| t.2);
     let mut jts = q.jts.clone();
+    let mut graph = q.graph.clone();
     let mut filter = Vec::new();
     for e in &q.filter {
         let mut cols = Vec::new();
         e.columns(&mut cols);
         match cols.iter().filter(|&&c| c >= jt_base).max() {
             None => filter.push(e.clone()),
+            Some(_) if graph.is_some() => {
+                graph.as_mut().expect("a graph").tests.push(e.clone())
+            }
             Some(&c) => {
                 let k = jts
                     .iter()
@@ -960,7 +1002,9 @@ pub fn generate(
             base: *base,
         })
         .collect();
-    let width: usize = q.tables.iter().map(|t| t.0.table.width()).sum();
+    let width: usize =
+        q.tables.iter().map(|t| t.0.table.width()).sum::<usize>()
+            + graph.as_ref().map_or(0, |gb| gb.width);
     let col_ty = |c: usize| {
         let (s, _, base) =
             q.tables.iter().rev().find(|t| c >= t.2).expect("a table");
@@ -1022,6 +1066,9 @@ pub fn generate(
         for e in &j.tests {
             e.columns(&mut used);
         }
+    }
+    for e in graph.iter().flat_map(|gb| &gb.tests) {
+        e.columns(&mut used);
     }
     let mut per_row: Vec<&TExpr> = Vec::new();
     if q.grouped {
@@ -1113,6 +1160,7 @@ pub fn generate(
     for e in q.limit.iter().chain(&q.offset) {
         g.hoist(e);
     }
+    let gplan = graph.as_ref().map(|gb| crate::graph::prepare(g, gb));
     // Read cursors, also in the write transaction of an INSERT ...
     // SELECT: the query only reads. A hash join's step has a hash
     // table too.
@@ -1135,6 +1183,9 @@ pub fn generate(
         for c in [Some(tc), ic, h].into_iter().flatten() {
             g.op(Op::Open, [c, 0, 0]);
         }
+    }
+    for c in gplan.iter().flat_map(|gp| gp.open.iter()) {
+        g.op(Op::Open, [*c, 0, 0]);
     }
     setup(g);
     let cg = (q.grouped && !q.groups.is_empty()).then(|| g.sorter());
@@ -1302,6 +1353,25 @@ pub fn generate(
         marks.push(g.here());
         scans.push(sc);
     }
+    // Chapter 17: the walk of the GRAPH_TABLE's pattern.
+    let mut graph_lines = Vec::new();
+    if let (Some(gb), Some(gp)) = (&graph, &gplan) {
+        let tables: Vec<(&Schema, &str, usize)> =
+            q.tables.iter().map(|t| (&t.0, t.1.as_str(), t.2)).collect();
+        let mut names = column_names(&tables);
+        crate::graph::names(gb, &mut names);
+        let out_base = q.tables[gb.table].2;
+        graph_lines = crate::graph::emit(
+            g,
+            gb,
+            gp,
+            out_base,
+            &names,
+            pl.steps.len() + 1,
+            &mut scans,
+            &mut marks,
+        );
+    }
     if direct {
         for (i, (_, e)) in q.items.iter().enumerate() {
             let dst = out + i as u32;
@@ -1355,7 +1425,15 @@ pub fn generate(
             g.op(Op::NextBatch, [h, pass_top, 0]);
         }
     }
-    set_plan(plan_lines(q, &pl, &marks, &puts, &jts));
+    let mut lines = plan_lines(q, &pl, &marks, &puts, &jts);
+    let after = pl.steps.len()
+        + pl.steps
+            .iter()
+            .filter(|s| matches!(s.how, How::Hash { .. }))
+            .count()
+        + jts.len();
+    lines.splice(after..after, graph_lines);
+    set_plan(lines);
     if q.grouped {
         let finish_group =
             |g: &mut Gen, agg: &Aggs, lim: &mut Limit, sink: &mut Sink<'_>| {

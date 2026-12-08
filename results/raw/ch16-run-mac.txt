@@ -1,0 +1,198 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), 2026-12-07 07:11 UTC. Builds niced (-j4). Counts, no timings.
+$ SQLITE3=sqlite3 code/ch16-documents/run.sh   (sqlite3 3.54.1, Homebrew)
+== native build
+-- 100,000 profiles
+100000 profiles in 100 INSERT statements, 500300 instructions
+JSON text 21537131 bytes, platodb's encoding 22007063 bytes
+profile 1: json'{"age": 32, "city": "Pune", "handle": "vaka1", "links": [{"kind": "site", "url": "https://site.example/vaka1"}, {"kind": "github", "url": "https://github.example/vaka1"}, {"kind": "site", "url": "https://site.example/vaka1"}], "name": "Vaka", "tags": []}'
+profiles.db: ok, 100001 keys, height 3; pages: 5891 tree, 0 overflow, 0 free
+-- by path, no index
+1 scan profiles, filter JSON_VALUE(doc, '$.handle') = 'raan4242' (est 5 rows, cost 3000)
+columns: json_value text
+('Raan')
+1 row, 0 changes, 900010 instructions, 317661 page fetches, 100001 items from paths
+.program select.profiles
+.const k0 'raan4242'
+.cursor c0 profiles read
+.items c1 '$.handle'
+.items c2 '$.name'
+.result json_value text
+
+        load r2, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        first c0, L20                ; 3
+L4:     value r3, c0                 ; 4
+        column r1, r3, 0             ; 5
+        json_path c1, r1, L7         ; 6
+L7:     json_one r6, c1, L10         ; 7
+        json_scalar r5, r6, L10      ; 8
+        jump L11                     ; 9
+L10:    move r5, r7                  ; 10
+L11:    eq r4, r5, r2                ; 11
+        jump_if_not r4, L19          ; 12
+        json_path c2, r1, L14        ; 13
+L14:    json_one r8, c2, L17         ; 14
+        json_scalar r0, r8, L17      ; 15
+        jump L18                     ; 16
+L17:    move r0, r9                  ; 17
+L18:    emit r0..r0                  ; 18
+L19:    next c0, L4                  ; 19
+L20:    halt                         ; 20
+columns: count int
+(1002)
+1 row, 0 changes, 901012 instructions, 317661 page fetches, 93743 items from paths
+-- arrays: JSON_TABLE and JSON_EXISTS
+1 scan profiles AS p (est 1000 rows, cost 3000)
+2 nested loop, items of '$.links[*]' in p.doc: JSON_TABLE jt
+then group by, in a sorter
+columns: kind text, count int
+('blog', 37469)
+('github', 37703)
+('mastodon', 37462)
+('site', 37437)
+4 rows, 0 changes, 2901173 instructions, 317661 page fetches, 300142 items from paths, 150071 pairs sorted in 2 runs (698 pages written, 698 pages read)
+columns: count int
+(31574)
+1 row, 0 changes, 1000010 instructions, 317661 page fetches, 37462 items from paths
+-- a path index on each path
+created index profiles_handle on profiles, 100000 entries
+created index profiles_city on profiles, 100000 entries
+profiles.db: index profiles_city on profiles: ok, 100000 entries for 100000 rows
+profiles.db: index profiles_handle on profiles: ok, 100000 entries for 100000 rows
+profiles.db: ok, 300003 keys, height 3; pages: 8020 tree, 0 overflow, 0 free
+1 search profiles by index profiles_handle (JSON_VALUE(doc, '$.handle') = 'raan4242') (est 5 rows, cost 39)
+columns: json_value text
+('Raan')
+1 row, 0 changes, 22 instructions, 31 page fetches, 1 item from paths
+.program select.profiles
+.const k0 'raan4242'
+.cursor c0 profiles read
+.cursor c1 profiles_handle read
+.items c2 '$.name'
+.result json_value text
+
+        load r2, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        make_key r3, r2..r2          ; 4
+        seek_ge c1, r3, L19          ; 5
+L6:     key r4, c1                   ; 6
+        starts_with r5, r4, r3       ; 7
+        jump_if_not r5, L19          ; 8
+        index_seek c0, c1, L18       ; 9
+        value r6, c0                 ; 10
+        column r1, r6, 0             ; 11
+        json_path c2, r1, L13        ; 12
+L13:    json_one r7, c2, L16         ; 13
+        json_scalar r0, r7, L16      ; 14
+        jump L17                     ; 15
+L16:    move r0, r8                  ; 16
+L17:    emit r0..r0                  ; 17
+L18:    next c1, L6                  ; 18
+L19:    halt                         ; 19
+1 search profiles by covering index profiles_city (JSON_VALUE(doc, '$.city') = 'Tartu') (est 5 rows, cost 14)
+then aggregate
+columns: count int
+(1002)
+1 row, 0 changes, 5022 instructions, 2045 page fetches
+-- ANALYZE: the statistics of an indexed path
+analyzed profiles (100000 rows)
+columns: col text, nulls int, distinct_values int, common_values text, common_counts text
+('JSON_VALUE(doc, ''$.city'')', 6257, 8, '''Pune'', ''Lisbon''', '28136, 18758')
+('JSON_VALUE(doc, ''$.handle'')', 0, 100000, '', '')
+('doc', 0, 100000, '', '')
+3 rows, 0 changes, 43 instructions
+1 search profiles by covering index profiles_city (JSON_VALUE(doc, '$.city') = 'Tartu') (est 7808 rows, cost 15621; actual 1002 rows)
+then aggregate
+run: 1 row, 5022 instructions, 2032 page fetches
+-- a write keeps the path indexes in step
+0 rows, 5 changes, 51 instructions, 4 items from paths
+columns: count int
+(1003)
+1 row, 0 changes, 5027 instructions
+profiles.db: index profiles_city on profiles: ok, 100000 entries for 100000 rows
+profiles.db: index profiles_handle on profiles: ok, 100000 entries for 100000 rows
+-- a document and a table, in one statement
+created table cities (text) -> (text)
+0 rows, 8 changes, 43 instructions
+1 scan profiles AS p (est 100000 rows, cost 300000)
+2 build a hash table (1 batch) from scan cities AS c (est 1000 rows)
+2 hash join cities AS c on c.name = JSON_VALUE(p.doc, '$.city') (est 100000 rows, cost 504000)
+then group by, in a sorter
+columns: country text, count int
+('India', 28136)
+('Portugal', 18758)
+('USA', 14093)
+('Kenya', 11141)
+('Japan', 9333)
+('Brazil', 7468)
+('Ireland', 3811)
+('Estonia', 1003)
+8 rows, 0 changes, 2300135 instructions, 317740 page fetches, 93743 items from paths, 93751 pairs sorted in 2 runs (435 pages written, 435 pages read), 8 pairs hashed
+profiles.db: ok, 300017 keys, height 3; pages: 8023 tree, 0 overflow, 0 free
+-- shredded: the same profiles as rows of two tables
+created table people (int) -> (text, text, text, int)
+0 rows, 100000 changes, 3000005 instructions, 393743 items from paths
+profiles.db: ok, 400018 keys, height 3; pages: 8872 tree, 0 overflow, 0 free
+created table links (int, int) -> (text, text)
+0 rows, 150069 changes, 3801386 instructions, 450207 items from paths
+profiles.db: ok, 550088 keys, height 3; pages: 10775 tree, 0 overflow, 0 free
+columns: count int
+(1003)
+1 row, 0 changes, 501013 instructions, 302571 page fetches
+columns: kind text, count int
+('blog', 37468)
+('github', 37702)
+('mastodon', 37462)
+('site', 37437)
+4 rows, 0 changes, 1950934 instructions, 455937 page fetches, 150069 pairs sorted in 2 runs (698 pages written, 698 pages read)
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 147 lines
+and wrote the same documents
+== the conformance suite
+33 files, 568 cases: all pass
+transcript: 2590 lines, crc32c 19380d60
+== the same, wasm32-wasip2 build
+33 files, 568 cases: all pass
+transcript: 2590 lines, crc32c 19380d60
+suite: native and wasm identical, 2590 lines
+== the same documents in SQLite, as its JSONB
+3.54.1 2026-10-16 14
+100000|19600939|15931981
+4096
+4265
+{"handle":"vaka1","name":"Vaka","city":"Pune","age":32,"tags":[],"links":[{"kind":"site","url":"https://site.example/vaka1"},{"kind":"github","url":"https://github.example/vaka1"},{"kind":"site","url":"https://site.example/vaka1"}]}
+-- by path, no index
+QUERY PLAN
+`--SCAN profiles
+Raan
+VM-steps: 400012
+QUERY PLAN
+`--SCAN profiles
+1002
+VM-steps: 401014
+QUERY PLAN
+|--SCAN p
+|--SCAN l VIRTUAL TABLE INDEX 3:
+`--USE TEMP B-TREE FOR GROUP BY
+blog|37469
+github|37703
+mastodon|37462
+site|37437
+VM-steps: 2701072
+-- an index on each path
+5035
+QUERY PLAN
+`--SEARCH profiles USING INDEX profiles_handle (<expr>=?)
+VM-steps: 15
+QUERY PLAN
+`--SEARCH profiles USING COVERING INDEX profiles_city (<expr>=?)
+VM-steps: 4019
+-- the same path, written with json_extract
+QUERY PLAN
+`--SCAN profiles
+-- what SQLite keeps of a document
+{"b":1,"a":[true,null,1e2],"b":2}
+(exit 0)

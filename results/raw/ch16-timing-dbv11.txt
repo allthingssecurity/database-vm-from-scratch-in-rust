@@ -1,0 +1,521 @@
+# Chapter 16 timings (the two LINUX-TIMING markers), verifier's run on lab VM dbv11: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up with setup-vm.sh as in chapter 2 (the markers named a c3 VM; this run uses the book's measurement VM of chapters 8, 14 and 15); databases on the SSD (/mnt/ssd, ext4). Tag ch16 (5051e6c), release build. Each timed command is one process (platodb sql, sqlite3 or psql: start, open or connect, compile, run, close), timed by hyperfine 1.18.0 with -N (no shell), 5 warm-up runs, then 100 runs per query without an index (16.9), 10,000 runs of the handle lookup and 1,000 of the Tartu count with the path indexes (16.10), 1,000 runs of SELECT 1 per program; warm page cache and warm PostgreSQL shared buffers (nothing dropped; the warm-ups read the files), output to /dev/null; median, min and max computed from hyperfine's JSON. The load: 10 runs each, a fresh file every run; platodb's profiles example (generates the 100,000 documents and sends them as 100 INSERTs of 1,000, each its own transaction, sync mode full = fdatasync per commit) against sqlite3 .read of profiles-sqlite.sql (100,000 INSERTs in one transaction, journal_mode delete, synchronous 2 = full, the CLI's defaults). PostgreSQL 19.0 with its defaults (fsync on, synchronous_commit on, wal_sync_method fdatasync, shared_buffers 128 MB, jit off); its table loaded as pg.sql loads it (# VM dbv11, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 07:47 UTC
+$ bash t16.sh   (the script, then its log)
+#!/bin/bash
+# Verifier's timings for chapter 16's two LINUX-TIMING markers on dbv11
+# (n2-standard-2, databases on the Local SSD at /mnt/ssd, ext4). Release
+# build of the ch16 tag. Each command is one process (`platodb sql`,
+# `sqlite3` or `psql`: start, connect or open, compile, run, close), timed
+# by hyperfine -N (no shell) after 5 warm-up runs, warm page cache
+# (nothing dropped; the warm-ups read the files) and, for PostgreSQL,
+# warm shared buffers. Output goes to /dev/null. Median, min and max from
+# hyperfine's JSON. Runs as the markers ask: 100 per query without an
+# index (16.9); 10,000 for the handle lookup and 1,000 for the Tartu
+# count with the path indexes (16.10); SELECT 1 1,000 runs per program.
+# The load (16.9): the profiles example (100,000 profiles, 100 INSERTs of
+# 1,000, platodb's default sync mode, full: fdatasync per commit) against
+# sqlite3 reading profiles-sqlite.sql (one transaction, journal_mode
+# delete, synchronous full, the CLI's defaults), 10 runs each, a fresh
+# file every run.
+set -e
+P=$HOME/code/platodb/target/release/platodb
+APP=$HOME/code/platodb/target/release/examples/profiles
+T=/mnt/ssd/t16
+rm -rf "$T"; mkdir -p "$T"; cd "$T"
+H="SELECT JSON_VALUE(doc, '\$.name') FROM profiles WHERE JSON_VALUE(doc, '\$.handle') = 'raan4242'"
+C="SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '\$.city') = 'Tartu'"
+SH="SELECT doc ->> '\$.name' FROM profiles WHERE doc ->> '\$.handle' = 'raan4242'"
+SC="SELECT count(*) FROM profiles WHERE doc ->> '\$.city' = 'Tartu'"
+DB=ch16t
+PSQL="psql -X -q -At -d $DB"
+echo "== machine"
+nproc; lscpu | grep 'Model name'; free -m | head -2
+findmnt -no SOURCE,TARGET,FSTYPE --target "$T"
+hyperfine --version; sqlite3 --version | cut -d' ' -f1-2; psql --version
+echo "== the databases"
+# d0: platodb, no index; d1: the same with profiles_handle and
+# profiles_city (as run.sh, before its ANALYZE).
+mkdir -p d0 d1
+(cd d0 && $APP profiles.db 100000 profiles-sqlite.sql profiles-pg.tsv > load.txt; head -2 load.txt)
+(cd d1 && $APP profiles.db 100000 > load.txt; head -2 load.txt)
+$P sql d1/profiles.db "CREATE INDEX profiles_handle ON profiles (JSON_VALUE(doc, '\$.handle'))"
+$P sql d1/profiles.db "CREATE INDEX profiles_city ON profiles (JSON_VALUE(doc, '\$.city'))"
+$P check d1/profiles.db | tail -3
+# SQLite: s0 no index, s1 the two expression indexes of run.sh.
+sqlite3 s0.sqlite < d0/profiles-sqlite.sql
+sqlite3 s1.sqlite < d0/profiles-sqlite.sql
+sqlite3 s1.sqlite "CREATE INDEX profiles_handle ON profiles (doc ->> '\$.handle')"
+sqlite3 s1.sqlite "CREATE INDEX profiles_city ON profiles (doc ->> '\$.city')"
+sqlite3 s0.sqlite "PRAGMA journal_mode" "PRAGMA synchronous" "PRAGMA page_count"
+sqlite3 s1.sqlite "PRAGMA page_count"
+# PostgreSQL: the table of pg.sql, loaded the same way (\copy, VACUUM).
+sudo -u postgres psql -X -q -c "DO \$\$BEGIN CREATE ROLE \"$USER\" SUPERUSER LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END\$\$"
+sudo -u postgres dropdb --if-exists $DB
+sudo -u postgres createdb -O "$USER" $DB
+$PSQL -c "SELECT version()"
+$PSQL -c "SELECT name, setting FROM pg_settings WHERE name IN ('shared_buffers', 'synchronous_commit', 'fsync', 'wal_sync_method', 'jit', 'max_parallel_workers_per_gather') ORDER BY 1"
+$PSQL -c "CREATE TABLE profiles (id int PRIMARY KEY, doc jsonb NOT NULL) WITH (autovacuum_enabled = off)"
+(cd d0 && $PSQL -c "\\copy profiles FROM 'profiles-pg.tsv'")
+$PSQL -c "VACUUM profiles"
+$PSQL -c "SELECT count(*), pg_relation_size('profiles') / 8192 FROM profiles"
+ls -l d0 d1 s0.sqlite s1.sqlite
+c() { echo "\$ $*"; env "$@" 2>&1; }
+ct() { echo "\$ $*"; env "$@" 2>&1 | tail -1; }
+explain_pg() { $PSQL -c "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF) $1"; }
+echo "== plans and counts, no index"
+c $P sql d0/profiles.db "SELECT 1"
+c $P sql d0/profiles.db "EXPLAIN ANALYZE $H"
+c $P sql d0/profiles.db "EXPLAIN ANALYZE $C"
+ct PLATODB_PAGES=1 $P sql d0/profiles.db "$H"
+ct PLATODB_PAGES=1 $P sql d0/profiles.db "$C"
+for q in "$SH" "$SC"; do
+  echo "\$ sqlite3 s0.sqlite (EXPLAIN QUERY PLAN, answer, VM steps) $q"
+  sqlite3 s0.sqlite "EXPLAIN QUERY PLAN $q" "$q"
+  printf '.stats vmstep\n%s;\n' "$q" | sqlite3 s0.sqlite | tail -1
+done
+for q in "$H" "$C"; do echo "\$ psql: $q"; $PSQL -c "$q"; explain_pg "$q"; done
+summ() {
+  python3 - "$1" <<'EOF'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}, mean {statistics.mean(t):.3f},"
+          f" total {sum(t) / 1000:.3f} s")
+EOF
+}
+hf() {
+  name=$1; runs=$2; shift 2
+  hyperfine -N --warmup 5 --runs "$runs" --style basic \
+    --export-json "$name.json" "$@" 2>&1
+  summ "$name.json"
+}
+echo "== the files before timing"
+cksum d0/profiles.db* d1/profiles.db* s0.sqlite s1.sqlite
+echo "== timing 0: process start and open (SELECT 1), 1,000 runs"
+hf start 1000 -n "platodb SELECT 1" "$P sql d0/profiles.db 'SELECT 1'" \
+  -n "sqlite3 SELECT 1" "sqlite3 s0.sqlite 'SELECT 1'" \
+  -n "psql SELECT 1" "$PSQL -c 'SELECT 1'"
+echo "== timing 1 (16.9): no index, 100 runs each"
+hf noidx 100 \
+  -n "handle, platodb, no index" "$P sql d0/profiles.db \"$H\"" \
+  -n "handle, SQLite 3.54.1, no index" "sqlite3 s0.sqlite \"$SH\"" \
+  -n "handle, PostgreSQL 19, no index" "$PSQL -c \"$H\"" \
+  -n "Tartu, platodb, no index" "$P sql d0/profiles.db \"$C\"" \
+  -n "Tartu, SQLite 3.54.1, no index" "sqlite3 s0.sqlite \"$SC\"" \
+  -n "Tartu, PostgreSQL 19, no index" "$PSQL -c \"$C\""
+echo "== timing 2 (16.9): the load of 100,000 profiles, 10 runs each, a new file every run"
+mkdir -p L
+hf load 10 \
+  --prepare "rm -rf $T/L/p.db $T/L/p.db-wal $T/L/s.sqlite $T/L/s.sqlite-journal" \
+  -n "load, platodb (profiles example, 100 INSERTs of 1,000)" "$APP $T/L/p.db 100000" \
+  -n "load, SQLite 3.54.1 (profiles-sqlite.sql, one transaction)" "sqlite3 $T/L/s.sqlite '.read $T/d0/profiles-sqlite.sql'"
+c $P check $T/L/p.db | tail -1
+sqlite3 $T/L/s.sqlite "SELECT count(*), sum(length(doc)) FROM profiles"
+echo "== PostgreSQL inside one connection (pgbench, no reconnect), no index: average latency"
+for q in "$H" "$C"; do
+  echo "$q;" > q.sql
+  echo "\$ pgbench -n -c 1 -t 100 -f q.sql $DB   ($q, no index)"
+  pgbench -n -c 1 -t 100 -f q.sql $DB 2>&1 | grep -E "latency average|^tps"
+done
+echo "== PostgreSQL: the two path indexes of pg.sql, then ANALYZE"
+$PSQL -c "CREATE INDEX profiles_handle ON profiles (JSON_VALUE(doc, '\$.handle'))"
+$PSQL -c "CREATE INDEX profiles_city ON profiles ((JSON_VALUE(doc, '\$.city')))"
+$PSQL -c "ANALYZE profiles"
+echo "== plans and counts, with the path indexes"
+c $P sql d1/profiles.db "EXPLAIN ANALYZE $H"
+c $P sql d1/profiles.db "EXPLAIN ANALYZE $C"
+ct PLATODB_PAGES=1 $P sql d1/profiles.db "$H"
+ct PLATODB_PAGES=1 $P sql d1/profiles.db "$C"
+for q in "$SH" "$SC"; do
+  echo "\$ sqlite3 s1.sqlite (EXPLAIN QUERY PLAN, answer, VM steps) $q"
+  sqlite3 s1.sqlite "EXPLAIN QUERY PLAN $q" "$q"
+  printf '.stats vmstep\n%s;\n' "$q" | sqlite3 s1.sqlite | tail -1
+done
+for q in "$H" "$C"; do echo "\$ psql: $q"; $PSQL -c "$q"; explain_pg "$q"; done
+echo "== timing 3 (16.10): the handle lookup with the path index, 10,000 runs each"
+hf hidx 10000 \
+  -n "handle, platodb, profiles_handle" "$P sql d1/profiles.db \"$H\"" \
+  -n "handle, SQLite 3.54.1, profiles_handle" "sqlite3 s1.sqlite \"$SH\"" \
+  -n "handle, PostgreSQL 19, profiles_handle" "$PSQL -c \"$H\""
+echo "== timing 4 (16.10): the Tartu count with the path index, 1,000 runs each"
+hf cidx 1000 \
+  -n "Tartu, platodb, profiles_city" "$P sql d1/profiles.db \"$C\"" \
+  -n "Tartu, SQLite 3.54.1, profiles_city" "sqlite3 s1.sqlite \"$SC\"" \
+  -n "Tartu, PostgreSQL 19, profiles_city" "$PSQL -c \"$C\""
+echo "== PostgreSQL inside one connection (pgbench, no reconnect), for comparison: average latency of each query"
+for q in "$H" "$C"; do
+  echo "$q;" > q.sql
+  echo "\$ pgbench -n -c 1 -t 1000 -f q.sql $DB   ($q, with the indexes)"
+  pgbench -n -c 1 -t 1000 -f q.sql $DB 2>&1 | grep -E "latency average|^tps"
+done
+echo "== the files after timing (unchanged by the SELECTs?)"
+cksum d0/profiles.db* d1/profiles.db* s0.sqlite s1.sqlite
+sudo -u postgres dropdb $DB
+echo "== done"
+#### log
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         758        3250         105        4335        7176
+/dev/nvme0n1 /mnt/ssd ext4
+hyperfine 1.18.0
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+== the databases
+100000 profiles in 100 INSERT statements, 500300 instructions
+JSON text 21537131 bytes, platodb's encoding 22007063 bytes
+100000 profiles in 100 INSERT statements, 500300 instructions
+JSON text 21537131 bytes, platodb's encoding 22007063 bytes
+created index profiles_handle on profiles, 100000 entries
+created index profiles_city on profiles, 100000 entries
+d1/profiles.db: index profiles_city on profiles: ok, 100000 entries for 100000 rows
+d1/profiles.db: index profiles_handle on profiles: ok, 100000 entries for 100000 rows
+d1/profiles.db: ok, 300003 keys, height 3; pages: 8020 tree, 0 overflow, 0 free
+delete
+2
+4265
+5035
+NOTICE:  database "ch16t" does not exist, skipping
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+fsync|on
+jit|off
+max_parallel_workers_per_gather|2
+shared_buffers|16384
+synchronous_commit|on
+wal_sync_method|fdatasync
+100000|3744
+-rw-r--r-- 1 user user 17469440 Dec  7 07:28 s0.sqlite
+-rw-r--r-- 1 user user 20623360 Dec  7 07:28 s1.sqlite
+
+d0:
+total 70996
+-rw-rw-r-- 1 user user      394 Dec  7 07:27 load.txt
+-rw-rw-r-- 1 user user 22226026 Dec  7 07:27 profiles-pg.tsv
+-rw-rw-r-- 1 user user 26326108 Dec  7 07:27 profiles-sqlite.sql
+-rw-rw-r-- 1 user user 24133632 Dec  7 07:27 profiles.db
+-rw-rw-r-- 1 user user       32 Dec  7 07:27 profiles.db-wal
+
+d1:
+total 32092
+-rw-rw-r-- 1 user user      394 Dec  7 07:28 load.txt
+-rw-rw-r-- 1 user user 32854016 Dec  7 07:28 profiles.db
+-rw-rw-r-- 1 user user       32 Dec  7 07:28 profiles.db-wal
+== plans and counts, no index
+$ /home/user/code/platodb/target/release/platodb sql d0/profiles.db SELECT 1
+columns: ?column? int
+(1)
+1 row, 0 changes, 3 instructions
+$ /home/user/code/platodb/target/release/platodb sql d0/profiles.db EXPLAIN ANALYZE SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE JSON_VALUE(doc, '$.handle') = 'raan4242'
+1 scan profiles, filter JSON_VALUE(doc, '$.handle') = 'raan4242' (est 5 rows, cost 3000; actual 1 row)
+run: 1 row, 900010 instructions, 317654 page fetches, 100001 path items
+$ /home/user/code/platodb/target/release/platodb sql d0/profiles.db EXPLAIN ANALYZE SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu'
+1 scan profiles, filter JSON_VALUE(doc, '$.city') = 'Tartu' (est 5 rows, cost 3000; actual 1002 rows)
+then aggregate
+run: 1 row, 901012 instructions, 317654 page fetches, 93743 path items
+$ PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql d0/profiles.db SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE JSON_VALUE(doc, '$.handle') = 'raan4242'
+1 row, 0 changes, 900010 instructions, 317661 page fetches, 100001 items from paths
+$ PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql d0/profiles.db SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu'
+1 row, 0 changes, 901012 instructions, 317661 page fetches, 93743 items from paths
+$ sqlite3 s0.sqlite (EXPLAIN QUERY PLAN, answer, VM steps) SELECT doc ->> '$.name' FROM profiles WHERE doc ->> '$.handle' = 'raan4242'
+QUERY PLAN
+`--SCAN profiles
+Raan
+VM-steps: 400012
+$ sqlite3 s0.sqlite (EXPLAIN QUERY PLAN, answer, VM steps) SELECT count(*) FROM profiles WHERE doc ->> '$.city' = 'Tartu'
+QUERY PLAN
+`--SCAN profiles
+1002
+VM-steps: 401014
+$ psql: SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE JSON_VALUE(doc, '$.handle') = 'raan4242'
+Raan
+Seq Scan on profiles  (cost=0.00..5245.25 rows=500 width=32) (actual rows=1.00 loops=1)
+  Filter: (JSON_VALUE(doc, '$."handle"' RETURNING text) = 'raan4242'::text)
+  Rows Removed by Filter: 99999
+  Buffers: shared hit=3744
+Planning:
+  Buffers: shared hit=59
+$ psql: SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu'
+1002
+Aggregate  (cost=5245.25..5245.26 rows=1 width=8) (actual rows=1.00 loops=1)
+  Buffers: shared hit=3744
+  ->  Seq Scan on profiles  (cost=0.00..5244.00 rows=500 width=0) (actual rows=1002.00 loops=1)
+        Filter: (JSON_VALUE(doc, '$."city"' RETURNING text) = 'Tartu'::text)
+        Rows Removed by Filter: 98998
+        Buffers: shared hit=3744
+Planning:
+  Buffers: shared hit=62
+== the files before timing
+529225757 24133632 d0/profiles.db
+984147134 32 d0/profiles.db-wal
+3170306581 32854016 d1/profiles.db
+1236569471 32 d1/profiles.db-wal
+3226870415 17469440 s0.sqlite
+4164519604 20623360 s1.sqlite
+== timing 0: process start and open (SELECT 1), 1,000 runs
+Benchmark 1: platodb SELECT 1
+  Time (mean ± σ):       1.8 ms ±   0.1 ms    [User: 0.5 ms, System: 1.1 ms]
+  Range (min … max):     1.7 ms …   2.2 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: sqlite3 SELECT 1
+  Time (mean ± σ):       1.3 ms ±   0.0 ms    [User: 0.6 ms, System: 0.6 ms]
+  Range (min … max):     1.2 ms …   1.7 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: psql SELECT 1
+  Time (mean ± σ):      33.4 ms ±   2.3 ms    [User: 24.5 ms, System: 6.0 ms]
+  Range (min … max):    31.7 ms …  55.7 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  sqlite3 SELECT 1 ran
+    1.40 ± 0.08 times faster than platodb SELECT 1
+   26.63 ± 2.03 times faster than psql SELECT 1
+platodb SELECT 1: n=1000 median 1.738 ms, min 1.662, max 2.210, mean 1.757, total 1.757 s
+sqlite3 SELECT 1: n=1000 median 1.248 ms, min 1.201, max 1.746, mean 1.254, total 1.254 s
+psql SELECT 1: n=1000 median 32.973 ms, min 31.749, max 55.726, mean 33.401, total 33.401 s
+== timing 1 (16.9): no index, 100 runs each
+Benchmark 1: handle, platodb, no index
+  Time (mean ± σ):     146.5 ms ±   3.1 ms    [User: 139.0 ms, System: 7.4 ms]
+  Range (min … max):   145.0 ms … 174.6 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: handle, SQLite 3.54.1, no index
+  Time (mean ± σ):      23.3 ms ±   0.4 ms    [User: 18.4 ms, System: 4.8 ms]
+  Range (min … max):    22.8 ms …  26.1 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: handle, PostgreSQL 19, no index
+  Time (mean ± σ):      58.8 ms ±   0.8 ms    [User: 24.8 ms, System: 6.5 ms]
+  Range (min … max):    57.0 ms …  63.1 ms    100 runs
+ 
+Benchmark 4: Tartu, platodb, no index
+  Time (mean ± σ):     143.2 ms ±   1.3 ms    [User: 135.4 ms, System: 7.7 ms]
+  Range (min … max):   141.7 ms … 152.5 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 5: Tartu, SQLite 3.54.1, no index
+  Time (mean ± σ):      23.9 ms ±   0.2 ms    [User: 19.3 ms, System: 4.5 ms]
+  Range (min … max):    23.6 ms …  25.1 ms    100 runs
+ 
+Benchmark 6: Tartu, PostgreSQL 19, no index
+  Time (mean ± σ):      61.1 ms ±   8.8 ms    [User: 25.9 ms, System: 6.2 ms]
+  Range (min … max):    57.7 ms … 104.4 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  handle, SQLite 3.54.1, no index ran
+    1.03 ± 0.02 times faster than Tartu, SQLite 3.54.1, no index
+    2.52 ± 0.06 times faster than handle, PostgreSQL 19, no index
+    2.62 ± 0.38 times faster than Tartu, PostgreSQL 19, no index
+    6.14 ± 0.12 times faster than Tartu, platodb, no index
+    6.28 ± 0.17 times faster than handle, platodb, no index
+handle, platodb, no index: n=100 median 145.905 ms, min 144.979, max 174.621, mean 146.548, total 14.655 s
+handle, SQLite 3.54.1, no index: n=100 median 23.283 ms, min 22.777, max 26.137, mean 23.333, total 2.333 s
+handle, PostgreSQL 19, no index: n=100 median 58.745 ms, min 56.995, max 63.144, mean 58.753, total 5.875 s
+Tartu, platodb, no index: n=100 median 142.891 ms, min 141.672, max 152.456, mean 143.224, total 14.322 s
+Tartu, SQLite 3.54.1, no index: n=100 median 23.908 ms, min 23.587, max 25.111, mean 23.928, total 2.393 s
+Tartu, PostgreSQL 19, no index: n=100 median 58.962 ms, min 57.704, max 104.427, mean 61.083, total 6.108 s
+== timing 2 (16.9): the load of 100,000 profiles, 10 runs each, a new file every run
+Benchmark 1: load, platodb (profiles example, 100 INSERTs of 1,000)
+  Time (mean ± σ):     16.303 s ±  0.129 s    [User: 16.175 s, System: 0.072 s]
+  Range (min … max):   16.177 s … 16.580 s    10 runs
+ 
+Benchmark 2: load, SQLite 3.54.1 (profiles-sqlite.sql, one transaction)
+  Time (mean ± σ):     480.0 ms ±   3.3 ms    [User: 445.0 ms, System: 24.4 ms]
+  Range (min … max):   473.8 ms … 484.9 ms    10 runs
+ 
+Summary
+  load, SQLite 3.54.1 (profiles-sqlite.sql, one transaction) ran
+   33.97 ± 0.36 times faster than load, platodb (profiles example, 100 INSERTs of 1,000)
+load, platodb (profiles example, 100 INSERTs of 1,000): n=10 median 16265.965 ms, min 16177.225, max 16580.085, mean 16303.487, total 163.035 s
+load, SQLite 3.54.1 (profiles-sqlite.sql, one transaction): n=10 median 479.752 ms, min 473.809, max 484.876, mean 479.965, total 4.800 s
+platodb: /mnt/ssd/t16/L/p.db: No such file or directory (os error 2)
+100000|15931981
+== PostgreSQL inside one connection (pgbench, no reconnect), no index: average latency
+$ pgbench -n -c 1 -t 100 -f q.sql ch16t   (SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE JSON_VALUE(doc, '$.handle') = 'raan4242', no index)
+latency average = 22.173 ms
+tps = 45.098920 (without initial connection time)
+$ pgbench -n -c 1 -t 100 -f q.sql ch16t   (SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu', no index)
+latency average = 22.069 ms
+tps = 45.311670 (without initial connection time)
+== PostgreSQL: the two path indexes of pg.sql, then ANALYZE
+== plans and counts, with the path indexes
+$ /home/user/code/platodb/target/release/platodb sql d1/profiles.db EXPLAIN ANALYZE SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE JSON_VALUE(doc, '$.handle') = 'raan4242'
+1 search profiles by index profiles_handle (JSON_VALUE(doc, '$.handle') = 'raan4242') (est 5 rows, cost 39; actual 1 row)
+run: 1 row, 22 instructions, 18 page fetches, 1 path item
+$ /home/user/code/platodb/target/release/platodb sql d1/profiles.db EXPLAIN ANALYZE SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu'
+1 search profiles by covering index profiles_city (JSON_VALUE(doc, '$.city') = 'Tartu') (est 5 rows, cost 14; actual 1002 rows)
+then aggregate
+run: 1 row, 5022 instructions, 2032 page fetches
+$ PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql d1/profiles.db SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE JSON_VALUE(doc, '$.handle') = 'raan4242'
+1 row, 0 changes, 22 instructions, 31 page fetches, 1 item from paths
+$ PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql d1/profiles.db SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu'
+1 row, 0 changes, 5022 instructions, 2045 page fetches
+$ sqlite3 s1.sqlite (EXPLAIN QUERY PLAN, answer, VM steps) SELECT doc ->> '$.name' FROM profiles WHERE doc ->> '$.handle' = 'raan4242'
+QUERY PLAN
+`--SEARCH profiles USING INDEX profiles_handle (<expr>=?)
+Raan
+VM-steps: 15
+$ sqlite3 s1.sqlite (EXPLAIN QUERY PLAN, answer, VM steps) SELECT count(*) FROM profiles WHERE doc ->> '$.city' = 'Tartu'
+QUERY PLAN
+`--SEARCH profiles USING COVERING INDEX profiles_city (<expr>=?)
+1002
+VM-steps: 4019
+$ psql: SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE JSON_VALUE(doc, '$.handle') = 'raan4242'
+Raan
+Index Scan using profiles_handle on profiles  (cost=0.42..8.44 rows=1 width=32) (actual rows=1.00 loops=1)
+  Index Cond: (JSON_VALUE(doc, '$."handle"' RETURNING text) = 'raan4242'::text)
+  Index Searches: 1
+  Buffers: shared hit=4
+Planning:
+  Buffers: shared hit=124
+$ psql: SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu'
+1002
+Aggregate  (cost=2236.03..2236.04 rows=1 width=8) (actual rows=1.00 loops=1)
+  Buffers: shared hit=883
+  ->  Bitmap Heap Scan on profiles  (cost=11.83..2233.59 rows=973 width=0) (actual rows=1002.00 loops=1)
+        Recheck Cond: (JSON_VALUE(doc, '$."city"' RETURNING text) = 'Tartu'::text)
+        Heap Blocks: exact=880
+        Buffers: shared hit=883
+        ->  Bitmap Index Scan on profiles_city  (cost=0.00..11.59 rows=973 width=0) (actual rows=1002.00 loops=1)
+              Index Cond: (JSON_VALUE(doc, '$."city"' RETURNING text) = 'Tartu'::text)
+              Index Searches: 1
+              Buffers: shared hit=3
+Planning:
+  Buffers: shared hit=101
+== timing 3 (16.10): the handle lookup with the path index, 10,000 runs each
+Benchmark 1: handle, platodb, profiles_handle
+  Time (mean ± σ):       2.0 ms ±   0.2 ms    [User: 0.7 ms, System: 1.2 ms]
+  Range (min … max):     1.9 ms …  11.2 ms    10000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: handle, SQLite 3.54.1, profiles_handle
+  Time (mean ± σ):       1.3 ms ±   0.0 ms    [User: 0.6 ms, System: 0.7 ms]
+  Range (min … max):     1.2 ms …   2.0 ms    10000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: handle, PostgreSQL 19, profiles_handle
+  Time (mean ± σ):      34.0 ms ±   1.3 ms    [User: 24.5 ms, System: 6.2 ms]
+  Range (min … max):    32.5 ms …  56.8 ms    10000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  handle, SQLite 3.54.1, profiles_handle ran
+    1.52 ± 0.15 times faster than handle, platodb, profiles_handle
+   26.17 ± 1.24 times faster than handle, PostgreSQL 19, profiles_handle
+handle, platodb, profiles_handle: n=10000 median 1.944 ms, min 1.852, max 11.206, mean 1.979, total 19.785 s
+handle, SQLite 3.54.1, profiles_handle: n=10000 median 1.294 ms, min 1.177, max 1.988, mean 1.300, total 12.996 s
+handle, PostgreSQL 19, profiles_handle: n=10000 median 33.824 ms, min 32.450, max 56.802, mean 34.017, total 340.174 s
+== timing 4 (16.10): the Tartu count with the path index, 1,000 runs each
+Benchmark 1: Tartu, platodb, profiles_city
+  Time (mean ± σ):       2.2 ms ±   0.1 ms    [User: 0.9 ms, System: 1.2 ms]
+  Range (min … max):     2.1 ms …   2.7 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: Tartu, SQLite 3.54.1, profiles_city
+  Time (mean ± σ):       1.3 ms ±   0.1 ms    [User: 0.6 ms, System: 0.7 ms]
+  Range (min … max):     1.3 ms …   2.7 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: Tartu, PostgreSQL 19, profiles_city
+  Time (mean ± σ):      36.8 ms ±   2.2 ms    [User: 25.1 ms, System: 6.3 ms]
+  Range (min … max):    34.3 ms …  60.1 ms    1000 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  Tartu, SQLite 3.54.1, profiles_city ran
+    1.62 ± 0.09 times faster than Tartu, platodb, profiles_city
+   27.29 ± 2.01 times faster than Tartu, PostgreSQL 19, profiles_city
+Tartu, platodb, profiles_city: n=1000 median 2.161 ms, min 2.093, max 2.738, mean 2.182, total 2.182 s
+Tartu, SQLite 3.54.1, profiles_city: n=1000 median 1.344 ms, min 1.289, max 2.719, mean 1.348, total 1.348 s
+Tartu, PostgreSQL 19, profiles_city: n=1000 median 36.439 ms, min 34.292, max 60.088, mean 36.774, total 36.774 s
+== PostgreSQL inside one connection (pgbench, no reconnect), for comparison: average latency of each query
+$ pgbench -n -c 1 -t 1000 -f q.sql ch16t   (SELECT JSON_VALUE(doc, '$.name') FROM profiles WHERE JSON_VALUE(doc, '$.handle') = 'raan4242', with the indexes)
+latency average = 0.114 ms
+tps = 8784.104285 (without initial connection time)
+$ pgbench -n -c 1 -t 1000 -f q.sql ch16t   (SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu', with the indexes)
+latency average = 0.672 ms
+tps = 1487.718881 (without initial connection time)
+== the files after timing (unchanged by the SELECTs?)
+529225757 24133632 d0/profiles.db
+984147134 32 d0/profiles.db-wal
+3170306581 32854016 d1/profiles.db
+1236569471 32 d1/profiles.db-wal
+3226870415 17469440 s0.sqlite
+4164519604 20623360 s1.sqlite
+== done
+#### the load's cause: Gen::konst (platodb-sql/src/codegen.rs) finds a constant's pool slot by re-encoding every earlier constant; a scratch copy with a hash map of encodings (the diff below, not committed) writes the same documents and file 10 times faster
+# VM dbv11, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 07:45 UTC
+$ diff -u ~/code/platodb/platodb-sql/src/codegen.rs platodb-sql/src/codegen.rs
+--- /home/user/code/platodb/platodb-sql/src/codegen.rs	2026-12-07 07:20:59.605901824 +0000
++++ platodb-sql/src/codegen.rs	2026-12-07 07:44:13.155374587 +0000
+@@ -20,6 +20,7 @@
+ 
+ pub struct Gen {
+     pub p: Program,
++    kmap: std::collections::HashMap<Vec<u8>, u32>,
+     /// Load constants once, before the loop, into registers of their
+     /// own (SQLite's prologue does the same); otherwise load each where
+     /// it is used.
+@@ -53,6 +54,7 @@
+                 results: Vec::new(),
+             },
+             hoist: false,
++            kmap: Default::default(),
+             consts: Vec::new(),
+             home: Vec::new(),
+             params: 0,
+@@ -146,18 +148,15 @@
+     /// The pool index of a constant: one entry per distinct encoding.
+     pub fn konst(&mut self, v: Value) -> u32 {
+         let enc = row::encode(std::slice::from_ref(&v));
+-        let found = self
+-            .p
+-            .consts
+-            .iter()
+-            .position(|c| row::encode(std::slice::from_ref(c)) == enc);
+-        match found {
+-            Some(i) => i as u32,
+-            None => {
+-                self.p.consts.push(v);
+-                self.p.consts.len() as u32 - 1
+-            }
++        if self.kmap.len() != self.p.consts.len() {
++            self.kmap = self.p.consts.iter().enumerate()
++                .map(|(i, c)| (row::encode(std::slice::from_ref(c)), i as u32)).collect();
+         }
++        if let Some(&i) = self.kmap.get(&enc) { return i; }
++        self.p.consts.push(v);
++        let i = self.p.consts.len() as u32 - 1;
++        self.kmap.insert(enc, i);
++        i
+     }
+ 
+     pub fn op(&mut self, op: Op, a: [u32; 3]) -> usize {
+$ for i in 1 2 3: profiles h.db 100000 (hashed konst), profiles o.db 100000 (the ch16 tag), each a fresh file; /usr/bin/time
+hashed konst: 1.61 s
+ch16 konst:   16.22 s
+hashed konst: 1.58 s
+ch16 konst:   16.19 s
+hashed konst: 1.59 s
+ch16 konst:   16.19 s
+the same three lines printed
+100000 profiles in 100 INSERT statements, 500300 instructions
+JSON text 21537131 bytes, platodb's encoding 22007063 bytes
+h.db: ok, 100001 keys, height 3; pages: 5891 tree, 0 overflow, 0 free
+o.db: ok, 100001 keys, height 3; pages: 5891 tree, 0 overflow, 0 free

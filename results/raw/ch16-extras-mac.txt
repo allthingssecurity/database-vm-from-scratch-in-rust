@@ -1,0 +1,35 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 07:03 UTC. Commands of code/ch16-documents/README.md ("By hand"), from a scratch folder, P=target/release/platodb. Counts, no timings.
+$ $P sql t.db SELECT CAST(JSON '{"name": "Ada", "age": 36, "tags": ["go"]}' AS bytes), length('{"name": "Ada", "age": 36, "tags": ["go"]}')
+columns: json bytes, length int
+(x'070306000000100000001f000000036167650348046e616d65050341646104746167730601040000000502676f', 42)
+1 row, 0 changes, 5 instructions
+$ $P sql t.db SELECT JSON '{"b": 1, "a": [true, null, 1e2, "x"], "b": 2}'
+columns: json json
+(json'{"a": [true, null, 100.0, "x"], "b": 2}')
+1 row, 0 changes, 3 instructions
+$ $P debug key json'{"a":1}'
+json'{"a": 1}'   json       40 07 01 04 00 ff 00 ff 00 ff 01 61 03 02 00 01
+key 4007010400ff00ff00ff016103020001 (16 bytes)
+$ $P sql t.db CREATE COLLECTION profiles
+created table profiles (int) -> (json)
+$ $P keyspaces t.db
+profiles (int) -> (json), root page 2
+1 keyspace
+$ $P catalog t.db
+('keyspace', 'profiles') => (2, 'int', 'json', 'CREATE TABLE profiles (id int, doc json NOT NULL, PRIMARY KEY (id))')
+1 key
+# Which spellings of a path use a path index (section 16.10), same build and machine, 2026-12-07 07:08 UTC.
+$ $P sql t.db CREATE COLLECTION profiles
+created table profiles (int) -> (json)
+$ $P sql t.db INSERT INTO profiles VALUES (1, '{"city": "Pune"}'), (2, '{}')
+0 rows, 2 changes, 13 instructions
+$ $P sql t.db CREATE INDEX pc ON profiles (JSON_VALUE(doc, '$.city'))
+created index pc on profiles, 2 entries
+$ $P sql t.db EXPLAIN QUERY PLAN SELECT id FROM profiles WHERE JSON_VALUE(doc, 'lax $."city"') = 'Pune'
+1 search profiles by covering index pc (JSON_VALUE(doc, '$.city') = 'Pune') (est 5 rows, cost 14)
+$ $P sql t.db EXPLAIN QUERY PLAN SELECT id FROM profiles WHERE JSON_VALUE(doc, '$.city' RETURNING text) = 'Pune'
+1 search profiles by covering index pc (JSON_VALUE(doc, '$.city') = 'Pune') (est 5 rows, cost 14)
+$ $P sql t.db EXPLAIN QUERY PLAN SELECT id FROM profiles WHERE JSON_VALUE(doc, '$.city' DEFAULT 'x' ON EMPTY) = 'Pune'
+1 scan profiles, filter JSON_VALUE(doc, '$.city' DEFAULT 'x' ON EMPTY) = 'Pune' (est 5 rows, cost 3000)
+$ $P sql t.db EXPLAIN QUERY PLAN SELECT id FROM profiles WHERE JSON_VALUE(doc, '$.city' RETURNING int) = 3
+1 scan profiles, filter JSON_VALUE(doc, '$.city' RETURNING int) = 3 (est 5 rows, cost 3000)

@@ -442,6 +442,11 @@ impl<'p> Verifier<'p> {
     /// most 1 + max passes per time it is entered. None if a loop steps
     /// a cursor: the data decides how often.
     fn bound(&self, loops: &[Loop]) -> Option<u64> {
+        // Chapter 17: `expand` copies as many edges as the vertex has,
+        // a loop inside one instruction, which only fuel can bound.
+        if self.p.code.iter().any(|i| i.op == Op::Expand) {
+            return None;
+        }
         let mut passes = vec![1u64; self.p.code.len()];
         let mut heads: Vec<usize> = loops.iter().map(|l| l.to).collect();
         heads.sort();
@@ -589,6 +594,13 @@ impl<'p> Verifier<'p> {
                 s.cur.fill(CLOSED);
             }
             Op::Open => s.cur[a] = NO_KEY,
+            // Chapter 17: the sorter is filled and stands before its
+            // first pair; the keyspace cursor is wherever the walk over
+            // the vertex's keys stopped: on a key, or on none.
+            Op::Expand => {
+                s.cur[a] = NO_KEY;
+                s.cur[b] = ON_KEY | NO_KEY;
+            }
             Op::Close => s.cur[a] = CLOSED,
             // Any cursor may stand on the key a delete removes; but not
             // a sorter, whose pairs no delete touches.
@@ -661,6 +673,13 @@ impl<'p> Verifier<'p> {
                 ));
             }
             Op::Commit | Op::Rollback => no_txn(s)?,
+            // Its reference program opens the sorter, then seeks the
+            // keyspace cursor (spec 9.3).
+            Op::Expand => {
+                no_txn(s)?;
+                let c = ins.a[1] as usize;
+                open(c, s.cur[c])?;
+            }
             Op::Open => {
                 no_txn(s)?;
                 if self.p.cursors[a].mode == Mode::Write && s.txn & READ != 0 {

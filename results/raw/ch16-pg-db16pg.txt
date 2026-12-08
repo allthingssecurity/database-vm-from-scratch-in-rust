@@ -1,0 +1,412 @@
+# VM db16pg, e2-small, kernel 7.0.0-1021-gcp, 2026-12-07 06:48 UTC
+# PostgreSQL 19.0 from apt.postgresql.org, a new database. profiles-pg.tsv is written by the profiles example (code/ch16-documents/README.md).
+$ psql -X -a -d ch16 -f pg.sql   (in the folder of profiles-pg.tsv)
+-- Chapter 16's documents in PostgreSQL 19: the same 100,000 profiles
+-- as jsonb, queried by path without an index, with an expression index
+-- on the path, and with a GIN index; JSON_TABLE; the profiles shredded
+-- into two tables; and the SQL/JSON answers platodb follows, one by one.
+-- Write the profiles first, from code/platodb (README.md):
+--   cargo run --release --example profiles -- p.db 100000 p.sql profiles-pg.tsv
+--   psql -X -a -f pg.sql      (in the folder that holds profiles-pg.tsv)
+-- EXPLAIN runs with ANALYZE and BUFFERS and without timings, so its
+-- output is estimates ("rows=") and counts ("actual ... rows=").
+\set VERBOSITY verbose
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+DROP TABLE IF EXISTS profiles, cities, people, links;
+psql:pg.sql:12: NOTICE:  00000: table "profiles" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:pg.sql:12: NOTICE:  00000: table "cities" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:pg.sql:12: NOTICE:  00000: table "people" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+psql:pg.sql:12: NOTICE:  00000: table "links" does not exist, skipping
+LOCATION:  DropErrorMsgNonExistent, tablecmds.c:1541
+DROP TABLE
+CREATE TABLE profiles (id int PRIMARY KEY, doc jsonb NOT NULL)
+  WITH (autovacuum_enabled = off);
+CREATE TABLE
+\copy profiles FROM 'profiles-pg.tsv'
+COPY 100000
+VACUUM profiles;
+VACUUM
+-- The documents: as text, as jsonb, and the table's pages (8 KiB each).
+SELECT count(*), sum(octet_length(doc::text)) AS text_bytes,
+  sum(pg_column_size(doc)) AS jsonb_bytes FROM profiles;
+ count  | text_bytes | jsonb_bytes 
+--------+------------+-------------
+ 100000 |   21537131 |    26150511
+(1 row)
+
+SELECT pg_relation_size('profiles') / 8192 AS heap_pages,
+  pg_relation_size('profiles_pkey') / 8192 AS pkey_pages;
+ heap_pages | pkey_pages 
+------------+------------
+       3744 |        276
+(1 row)
+
+SELECT doc FROM profiles WHERE id = 1;
+                                                                                                                              doc                                                                                                                               
+----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ {"age": 32, "city": "Pune", "name": "Vaka", "tags": [], "links": [{"url": "https://site.example/vaka1", "kind": "site"}, {"url": "https://github.example/vaka1", "kind": "github"}, {"url": "https://site.example/vaka1", "kind": "site"}], "handle": "vaka1"}
+(1 row)
+
+-- By path, no index.
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT JSON_VALUE(doc, '$.name') FROM profiles
+  WHERE JSON_VALUE(doc, '$.handle') = 'raan4242';
+                                       QUERY PLAN                                        
+-----------------------------------------------------------------------------------------
+ Seq Scan on profiles  (cost=0.00..5245.25 rows=500 width=32) (actual rows=1.00 loops=1)
+   Filter: (JSON_VALUE(doc, '$."handle"' RETURNING text) = 'raan4242'::text)
+   Rows Removed by Filter: 99999
+   Buffers: shared hit=3744
+ Planning:
+   Buffers: shared hit=8
+(6 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu';
+                                           QUERY PLAN                                            
+-------------------------------------------------------------------------------------------------
+ Aggregate  (cost=5245.25..5245.26 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=3744
+   ->  Seq Scan on profiles  (cost=0.00..5244.00 rows=500 width=0) (actual rows=1002.00 loops=1)
+         Filter: (JSON_VALUE(doc, '$."city"' RETURNING text) = 'Tartu'::text)
+         Rows Removed by Filter: 98998
+         Buffers: shared hit=3744
+(6 rows)
+
+-- An expression index on each path, then ANALYZE.
+CREATE INDEX profiles_handle ON profiles (JSON_VALUE(doc, '$.handle'));
+CREATE INDEX
+CREATE INDEX profiles_city ON profiles ((JSON_VALUE(doc, '$.city')));
+CREATE INDEX
+ANALYZE profiles;
+ANALYZE
+SELECT relname, relpages, reltuples FROM pg_class
+  WHERE relname LIKE 'profiles%' ORDER BY 1;
+     relname     | relpages | reltuples 
+-----------------+----------+-----------
+ profiles        |     3744 |    100000
+ profiles_city   |       87 |    100000
+ profiles_handle |      386 |    100000
+ profiles_pkey   |      276 |    100000
+(4 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT JSON_VALUE(doc, '$.name') FROM profiles
+  WHERE JSON_VALUE(doc, '$.handle') = 'raan4242';
+                                                 QUERY PLAN                                                 
+------------------------------------------------------------------------------------------------------------
+ Index Scan using profiles_handle on profiles  (cost=0.42..8.44 rows=1 width=32) (actual rows=1.00 loops=1)
+   Index Cond: (JSON_VALUE(doc, '$."handle"' RETURNING text) = 'raan4242'::text)
+   Index Searches: 1
+   Buffers: shared hit=1 read=3
+ Planning:
+   Buffers: shared hit=19 read=2
+(6 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM profiles WHERE JSON_VALUE(doc, '$.city') = 'Tartu';
+                                                     QUERY PLAN                                                     
+--------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=2320.90..2320.91 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=880 read=3
+   ->  Bitmap Heap Scan on profiles  (cost=12.30..2318.32 rows=1033 width=0) (actual rows=1002.00 loops=1)
+         Recheck Cond: (JSON_VALUE(doc, '$."city"' RETURNING text) = 'Tartu'::text)
+         Heap Blocks: exact=880
+         Buffers: shared hit=880 read=3
+         ->  Bitmap Index Scan on profiles_city  (cost=0.00..12.04 rows=1033 width=0) (actual rows=1002.00 loops=1)
+               Index Cond: (JSON_VALUE(doc, '$."city"' RETURNING text) = 'Tartu'::text)
+               Index Searches: 1
+               Buffers: shared read=3
+ Planning:
+   Buffers: shared hit=3
+(12 rows)
+
+-- The same path written with the ->> operator is another expression.
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM profiles WHERE doc ->> 'city' = 'Tartu';
+                                           QUERY PLAN                                            
+-------------------------------------------------------------------------------------------------
+ Aggregate  (cost=5245.25..5245.26 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=3744
+   ->  Seq Scan on profiles  (cost=0.00..5244.00 rows=500 width=0) (actual rows=1002.00 loops=1)
+         Filter: ((doc ->> 'city'::text) = 'Tartu'::text)
+         Rows Removed by Filter: 98998
+         Buffers: shared hit=3744
+(6 rows)
+
+-- ANALYZE keeps statistics for an index's expression, under the index.
+SELECT tablename, attname, null_frac, n_distinct, most_common_vals
+  FROM pg_stats WHERE tablename = 'profiles_city';
+   tablename   |  attname   |  null_frac  | n_distinct |                   most_common_vals                   
+---------------+------------+-------------+------------+------------------------------------------------------
+ profiles_city | json_value | 0.063933335 |          8 | {Pune,Lisbon,Austin,Nairobi,Osaka,Recife,Cork,Tartu}
+(1 row)
+
+-- A GIN index: every key and value of every document.
+CREATE INDEX profiles_gin ON profiles USING gin (doc jsonb_path_ops);
+CREATE INDEX
+SELECT pg_relation_size('profiles_gin') / 8192 AS gin_pages;
+ gin_pages 
+-----------
+      1758
+(1 row)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM profiles WHERE doc @> '{"city": "Tartu"}';
+                                                    QUERY PLAN                                                     
+-------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=2295.76..2295.77 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=884
+   ->  Bitmap Heap Scan on profiles  (cost=22.40..2293.24 rows=1010 width=0) (actual rows=1002.00 loops=1)
+         Recheck Cond: (doc @> '{"city": "Tartu"}'::jsonb)
+         Heap Blocks: exact=880
+         Buffers: shared hit=884
+         ->  Bitmap Index Scan on profiles_gin  (cost=0.00..22.14 rows=1010 width=0) (actual rows=1002.00 loops=1)
+               Index Cond: (doc @> '{"city": "Tartu"}'::jsonb)
+               Index Searches: 1
+               Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=13
+(12 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM profiles WHERE doc @> '{"links": [{"kind": "mastodon"}]}';
+                                                      QUERY PLAN                                                      
+----------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=4506.04..4506.05 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=3707
+   ->  Bitmap Heap Scan on profiles  (cost=246.90..4420.18 rows=34343 width=0) (actual rows=31574.00 loops=1)
+         Recheck Cond: (doc @> '{"links": [{"kind": "mastodon"}]}'::jsonb)
+         Heap Blocks: exact=3697
+         Buffers: shared hit=3707
+         ->  Bitmap Index Scan on profiles_gin  (cost=0.00..238.31 rows=34343 width=0) (actual rows=31574.00 loops=1)
+               Index Cond: (doc @> '{"links": [{"kind": "mastodon"}]}'::jsonb)
+               Index Searches: 1
+               Buffers: shared hit=10
+ Planning:
+   Buffers: shared hit=1
+(12 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM profiles WHERE doc @? '$.links[*] ? (@.kind == "mastodon")';
+                                                      QUERY PLAN                                                      
+----------------------------------------------------------------------------------------------------------------------
+ Aggregate  (cost=4506.04..4506.05 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=3707
+   ->  Bitmap Heap Scan on profiles  (cost=246.90..4420.18 rows=34343 width=0) (actual rows=31574.00 loops=1)
+         Recheck Cond: (doc @? '$."links"[*]?(@."kind" == "mastodon")'::jsonpath)
+         Heap Blocks: exact=3697
+         Buffers: shared hit=3707
+         ->  Bitmap Index Scan on profiles_gin  (cost=0.00..238.31 rows=34343 width=0) (actual rows=31574.00 loops=1)
+               Index Cond: (doc @? '$."links"[*]?(@."kind" == "mastodon")'::jsonpath)
+               Index Searches: 1
+               Buffers: shared hit=10
+ Planning:
+   Buffers: shared hit=4
+(12 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, SUMMARY OFF)
+  SELECT count(*) FROM profiles
+  WHERE JSON_EXISTS(doc, '$.links ? (@.kind == "mastodon")');
+                                             QUERY PLAN                                             
+----------------------------------------------------------------------------------------------------
+ Aggregate  (cost=5119.00..5119.01 rows=1 width=8) (actual rows=1.00 loops=1)
+   Buffers: shared hit=3744
+   ->  Seq Scan on profiles  (cost=0.00..4994.00 rows=50000 width=0) (actual rows=31574.00 loops=1)
+         Filter: JSON_EXISTS(doc, '$."links"?(@."kind" == "mastodon")')
+         Rows Removed by Filter: 68426
+         Buffers: shared hit=3744
+(6 rows)
+
+-- JSON_TABLE: the links as rows.
+EXPLAIN (COSTS OFF)
+  SELECT jt.kind, count(*) FROM profiles p,
+  JSON_TABLE(p.doc, '$.links[*]' COLUMNS (kind text PATH '$.kind')) jt
+  GROUP BY jt.kind;
+                     QUERY PLAN                     
+----------------------------------------------------
+ HashAggregate
+   Group Key: jt.kind
+   ->  Nested Loop
+         ->  Seq Scan on profiles p
+         ->  Table Function Scan on "json_table" jt
+(5 rows)
+
+SELECT jt.kind, count(*) FROM profiles p,
+  JSON_TABLE(p.doc, '$.links[*]' COLUMNS (kind text PATH '$.kind')) jt
+  GROUP BY jt.kind ORDER BY 1;
+   kind   | count 
+----------+-------
+ blog     | 37469
+ github   | 37703
+ mastodon | 37462
+ site     | 37437
+(4 rows)
+
+-- A document and a table in one query.
+CREATE TABLE cities (name text PRIMARY KEY, country text);
+CREATE TABLE
+INSERT INTO cities VALUES ('Pune', 'India'), ('Lisbon', 'Portugal'),
+  ('Austin', 'USA'), ('Nairobi', 'Kenya'), ('Osaka', 'Japan'),
+  ('Recife', 'Brazil'), ('Cork', 'Ireland'), ('Tartu', 'Estonia');
+INSERT 0 8
+SELECT c.country, count(*) FROM profiles p
+  JOIN cities c ON c.name = JSON_VALUE(p.doc, '$.city')
+  GROUP BY c.country ORDER BY 2 DESC;
+ country  | count 
+----------+-------
+ India    | 28136
+ Portugal | 18758
+ USA      | 14093
+ Kenya    | 11142
+ Japan    |  9333
+ Brazil   |  7468
+ Ireland  |  3811
+ Estonia  |  1002
+(8 rows)
+
+-- Shredded: the same profiles as rows of two tables.
+CREATE TABLE people (id int PRIMARY KEY, handle text, name text,
+  city text, age int) WITH (autovacuum_enabled = off);
+CREATE TABLE
+INSERT INTO people SELECT id, JSON_VALUE(doc, '$.handle'),
+  JSON_VALUE(doc, '$.name'), JSON_VALUE(doc, '$.city'),
+  JSON_VALUE(doc, '$.age' RETURNING int) FROM profiles;
+INSERT 0 100000
+CREATE TABLE links (id int, n int, kind text, url text,
+  PRIMARY KEY (id, n)) WITH (autovacuum_enabled = off);
+CREATE TABLE
+INSERT INTO links SELECT p.id, jt.n, jt.kind, jt.url FROM profiles p,
+  JSON_TABLE(p.doc, '$.links[*]' COLUMNS (n FOR ORDINALITY,
+  kind text PATH '$.kind', url text PATH '$.url')) jt;
+INSERT 0 150071
+VACUUM people, links;
+VACUUM
+SELECT relname, pg_relation_size(oid) / 8192 AS pages FROM pg_class
+  WHERE relname IN ('profiles', 'people', 'links', 'people_pkey',
+  'links_pkey') ORDER BY 1;
+   relname   | pages 
+-------------+-------
+ links       |  1440
+ links_pkey  |   507
+ people      |   731
+ people_pkey |   442
+ profiles    |  3744
+(5 rows)
+
+SELECT count(*) FILTER (WHERE age IS NULL) AS no_age,
+  count(*) FILTER (WHERE city IS NULL) AS no_city FROM people;
+ no_age | no_city 
+--------+---------
+      0 |    6257
+(1 row)
+
+-- SQL/JSON, answer by answer.
+SELECT JSON_VALUE(jsonb '{"a": 2.5}', '$.a' RETURNING int) AS v25,
+  JSON_VALUE(jsonb '{"a": "40"}', '$.a' RETURNING int) AS s40,
+  JSON_VALUE(jsonb '{"a": 1.0}', '$.a' RETURNING int) AS v10,
+  JSON_VALUE(jsonb '{"a": 31}', '$.a' RETURNING float) AS f31;
+ v25 | s40 | v10 | f31 
+-----+-----+-----+-----
+     |  40 |     |  31
+(1 row)
+
+SELECT JSON_VALUE(jsonb '{"a": 2.5}', '$.a' RETURNING int ERROR ON ERROR);
+psql:pg.sql:96: ERROR:  22P02: invalid input syntax for type integer: "2.5"
+LOCATION:  pg_strtoint32_safe, numutils.c:614
+SELECT JSON_VALUE(jsonb '{"a": [1]}', '$.a' ERROR ON ERROR);
+psql:pg.sql:97: ERROR:  2203F: JSON path expression in JSON_VALUE must return single scalar item
+LOCATION:  JsonPathValue, jsonpath_exec.c:4429
+SELECT JSON_VALUE(jsonb '{"a": 1}', 'strict $.b' ERROR ON ERROR);
+psql:pg.sql:98: ERROR:  2203A: JSON object does not contain key "b"
+LOCATION:  executeItemOptUnwrapTarget, jsonpath_exec.c:1074
+SELECT JSON_VALUE(jsonb '{"a": 1}', 'lax $.b' ERROR ON ERROR);
+ json_value 
+------------
+ 
+(1 row)
+
+SELECT JSON_VALUE(jsonb '{"a": 1}', '$.b' ERROR ON EMPTY);
+psql:pg.sql:100: ERROR:  22035: no SQL/JSON item found for specified path
+LOCATION:  ExecEvalJsonExprPath, execExprInterp.c:5106
+SELECT JSON_VALUE(jsonb '{"a": [1, 2]}', '$.a[*]' ERROR ON ERROR);
+psql:pg.sql:101: ERROR:  22034: JSON path expression in JSON_VALUE must return single scalar item
+LOCATION:  JsonPathValue, jsonpath_exec.c:4405
+SELECT JSON_QUERY(jsonb '{"t": ["a", "b"]}', '$.t[*]') AS no_wrapper,
+  JSON_QUERY(jsonb '{"t": ["a", "b"]}', '$.t[*]' WITH WRAPPER) AS wrapped,
+  JSON_QUERY(jsonb '{"t": [7]}', '$.t[*]' WITH CONDITIONAL WRAPPER) AS cond1,
+  JSON_QUERY(jsonb '{"t": [7]}', '$.t[*]' WITH UNCONDITIONAL WRAPPER) AS uncond1,
+  JSON_QUERY(jsonb '{"t": []}', '$.t[*]' WITH CONDITIONAL WRAPPER) AS cond0,
+  JSON_QUERY(jsonb '{"t": []}', '$.t[*]' WITH UNCONDITIONAL WRAPPER) AS uncond0;
+ no_wrapper |  wrapped   | cond1 | uncond1 | cond0 | uncond0 
+------------+------------+-------+---------+-------+---------
+            | ["a", "b"] | 7     | [7]     |       | 
+(1 row)
+
+SELECT JSON_QUERY(jsonb '{"t": ["a", "b"]}', '$.t[*]' ERROR ON ERROR);
+psql:pg.sql:108: ERROR:  22034: JSON path expression in JSON_QUERY must return single item when no wrapper is requested
+HINT:  Use the WITH WRAPPER clause to wrap SQL/JSON items into an array.
+LOCATION:  JsonPathQuery, jsonpath_exec.c:4343
+SELECT JSON_QUERY(jsonb '{"t": 1}', '$.s' RETURNING text EMPTY OBJECT ON EMPTY);
+ json_query 
+------------
+ {}
+(1 row)
+
+SELECT JSON_EXISTS(jsonb '{"l": []}', 'strict $.l[5]') AS strict5,
+  JSON_EXISTS(jsonb '{"l": []}', 'lax $.l[5]') AS lax5;
+ strict5 | lax5 
+---------+------
+ f       | f
+(1 row)
+
+SELECT JSON_EXISTS(jsonb '{"l": []}', 'strict $.l[5]' ERROR ON ERROR);
+psql:pg.sql:112: ERROR:  22033: jsonpath array subscript is out of bounds
+LOCATION:  executeItemOptUnwrapTarget, jsonpath_exec.c:961
+SELECT JSON_QUERY(jsonb '{"name": "Cy", "city": "Pune", "links": []}', '$.*' WITH WRAPPER);
+     json_query     
+--------------------
+ ["Pune", "Cy", []]
+(1 row)
+
+SELECT jsonb '{"b": 1, "a": [true, null, 1e2, "x"], "b": 2}' AS dup,
+  json '{"b": 1, "b": 2}' AS json_keeps;
+                  dup                  |    json_keeps    
+---------------------------------------+------------------
+ {"a": [true, null, 100, "x"], "b": 2} | {"b": 1, "b": 2}
+(1 row)
+
+SELECT JSON_QUERY(jsonb '{"l": [{"k": "g", "u": 1}, {"k": "b"}]}',
+  '$.l ? (@.k != "b" && exists (@.u)).u' WITH WRAPPER) AS filt,
+  JSON_QUERY(jsonb '{"l": [{"k": "g"}, {"k": "b"}]}', '$.l.k' WITH WRAPPER) AS lax,
+  JSON_QUERY(jsonb '{"l": [{"k": "g"}, {"k": "b"}]}', 'strict $.l.k' WITH WRAPPER) AS strict;
+ filt |    lax     | strict 
+------+------------+--------
+ [1]  | ["g", "b"] | 
+(1 row)
+
+SELECT * FROM JSON_TABLE(jsonb '[1, "2", 3.5, {"a": 1}, null]', '$[*]'
+  COLUMNS (i FOR ORDINALITY, v int PATH '$', t text PATH '$',
+  j jsonb PATH '$', a bool EXISTS PATH '$.a'));
+ i | v |  t  |    j     | a 
+---+---+-----+----------+---
+ 1 | 1 | 1   | 1        | f
+ 2 | 2 | 2   | "2"      | f
+ 3 |   | 3.5 | 3.5      | f
+ 4 |   |     | {"a": 1} | t
+ 5 |   |     | null     | f
+(5 rows)
+
+SELECT JSON_VALUE(jsonb '{"a": 1}', '$.a[');
+psql:pg.sql:123: ERROR:  42601: syntax error at end of jsonpath input
+LINE 1: SELECT JSON_VALUE(jsonb '{"a": 1}', '$.a[');
+                                            ^
+LOCATION:  jsonpath_yyerror, jsonpath_scan.l:375

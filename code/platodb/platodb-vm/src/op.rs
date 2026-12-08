@@ -84,6 +84,7 @@ pub enum Op {
     Now,
     Random,
     IndexSeek,
+    Expand,
     JsonPath,
     JsonOne,
     JsonScalar,
@@ -178,6 +179,8 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     // intrinsics (spec 9, chapter 14): one instruction with a reference
     // program in the instructions above (`intrinsic.rs`)
     (Op::IndexSeek,  0x70, "index_seek",   &[Cur, Cur, Label]),
+    // chapter 17: a vertex's edges, all of them, into a sorter
+    (Op::Expand,     0x71, "expand",       &[Cur, Cur, Reg]),
 ];
 
 /// One instruction: an opcode and up to three operand slots, as a Lua 5

@@ -1,0 +1,278 @@
+> CREATE TABLE users (id int PRIMARY KEY, name text, city text)
+created table users (int) -> (text, text)
+> CREATE TABLE follows (src int, dst int, since int, PRIMARY KEY (src, dst))
+created table follows (int, int) -> (int)
+> INSERT INTO users VALUES (1, 'Ana', 'Pune'), (2, 'Ben', 'Cork'), (3, 'Chi', 'Pune'), (4, 'Dev', 'Osaka'), (5, 'Eve', 'Tartu'), (6, 'Fay', 'Cork')
+0 rows, 6 changes
+> INSERT INTO follows VALUES (1, 2, 2020), (1, 3, 2021), (2, 3, 2022), (3, 1, 2023), (3, 4, 2024), (4, 5, 2025), (6, 6, 2026)
+0 rows, 7 changes
+> EXPLAIN CREATE GRAPH social EDGE follows FROM users TO users
+; CREATE PROPERTY GRAPH is a host operation, not a program:
+; put ('social', definition) in platodb_graph
+; create keyspace follows_dst (int, int, int) -> (bytes), one entry per row of follows
+; definition: CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))
+> CREATE GRAPH social EDGE follows FROM users TO users
+created property graph social, index follows_dst on follows (7 entries)
+> SELECT * FROM platodb_graph
+columns: name text, definition text
+('social', 'CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))')
+1 row, 0 changes
+> CREATE GRAPH social EDGE follows FROM users TO users
+error 42P07: relation "social" already exists
+LINE 1: CREATE GRAPH social EDGE follows FROM users TO users
+                     ^
+> CREATE TABLE social (id int PRIMARY KEY)
+error 42P07: table "social" already exists
+LINE 1: CREATE TABLE social (id int PRIMARY KEY)
+                     ^
+> SELECT * FROM social
+error 42809: "social" is a property graph, not a table: read it with GRAPH_TABLE
+LINE 1: SELECT * FROM social
+                      ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a IS users WHERE a.id = 1)-[e IS follows]->(b IS users) COLUMNS (a.name AS who, e.since, b.name AS whom))
+columns: who text, since int, whom text
+('Ana', 2020, 'Ben')
+('Ana', 2021, 'Chi')
+2 rows, 0 changes
+> SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 3)<-[e]-(b) COLUMNS (b.name, e.since))
+columns: name text, since int
+('Ana', 2021)
+('Ben', 2022)
+2 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 3)<-[e]-(b) COLUMNS (b.name, e.since))
+1 graph social: seek users AS a by its key (a.id = 3)
+2 expand a <-[e IS follows]- b by index follows_dst, then seek users AS b by its key
+> EXPLAIN SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 3)<-[e]-(b) COLUMNS (b.name, e.since))
+.program select.graph_table
+.reg r0 text
+.reg r1 int
+.reg r2 int
+.reg r3 int
+.reg r4 text
+.reg r5 int
+.reg r6 int
+.reg r7 bytes
+.reg r8 bytes
+.reg r9 bytes
+.reg r10 bytes
+.reg r11 bytes
+.reg r12 bytes
+.reg r13 bytes
+.reg r14 bytes
+.const k0 3
+.cursor c0 users read
+.cursor c1 follows_dst read
+.cursor c2 follows read
+.sorter c3
+.cursor c4 users read
+.result name text
+.result since int
+
+        load r6, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        open c1                      ; 3
+        open c2                      ; 4
+        open c4                      ; 5
+        make_key r7, r6..r6          ; 6
+        seek_eq c0, r7, L28          ; 7
+        key r8, c0                   ; 8
+        key_column r2, r8, 0         ; 9
+        expand c3, c1, r2            ; 10
+        first c3, L28                ; 11
+L12:    key r9, c3                   ; 12
+        key_column r5, r9, 1         ; 13
+        value r10, c3                ; 14
+        column r11, r10, 0           ; 15
+        jump_if_null r11, L27        ; 16
+        seek_eq c2, r11, L27         ; 17
+        value r12, c2                ; 18
+        column r3, r12, 0            ; 19
+        make_key r13, r5..r5         ; 20
+        seek_eq c4, r13, L27         ; 21
+        value r14, c4                ; 22
+        column r4, r14, 0            ; 23
+        move r0, r4                  ; 24
+        move r1, r3                  ; 25
+        emit r0..r1                  ; 26
+L27:    next c3, L12                 ; 27
+L28:    halt                         ; 28
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)-[e]->(b WHERE b.id = 3) COLUMNS (a.name, e.since)) ORDER BY 1
+columns: name text, since int
+('Ana', 2021)
+('Ben', 2022)
+2 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT * FROM GRAPH_TABLE (social MATCH (a)-[e]->(b WHERE b.id = 3) COLUMNS (a.name, e.since))
+1 graph social: seek users AS b by its key (b.id = 3)
+2 expand b <-[e IS follows]- a by index follows_dst, then seek users AS a by its key
+> SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 1)->(b)->(c) WHERE c.id <> a.id COLUMNS (b.id AS b, c.id AS c))
+columns: b int, c int
+(2, 3)
+(3, 4)
+2 rows, 0 changes
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)->(b)->(c)->(a) COLUMNS (a.id, b.id AS b, c.id AS c))
+columns: id int, b int, c int
+(1, 2, 3)
+(2, 3, 1)
+(3, 1, 2)
+(6, 6, 6)
+4 rows, 0 changes
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)->(a) COLUMNS (a.name))
+columns: name text
+('Fay')
+1 row, 0 changes
+> SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 1)-[IS follows]->{1,3}(b) COLUMNS (b.id, b.name))
+columns: id int, name text
+(1, 'Ana')
+(1, 'Ana')
+(2, 'Ben')
+(2, 'Ben')
+(3, 'Chi')
+(3, 'Chi')
+(3, 'Chi')
+(4, 'Dev')
+(4, 'Dev')
+(5, 'Eve')
+10 rows, 0 changes
+> SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4)->{0,2}(b) COLUMNS (b.id))
+columns: id int
+(4)
+(5)
+2 rows, 0 changes
+> SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 4)<-{2}(b) COLUMNS (b.id))
+columns: id int
+(1)
+(2)
+2 rows, 0 changes
+> SELECT fof, count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 1)->{2}(b) COLUMNS (b.id AS fof)) GROUP BY fof ORDER BY fof
+columns: fof int, count int
+(1, 1)
+(3, 1)
+(4, 1)
+3 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 1)->{1,3}(b) COLUMNS (b.id))
+1 graph social: seek users AS a by its key (a.id = 1)
+2 walk a -[follows]->{1,3} b by follows's key
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)-[e]->(b) WHERE e.since >= 2024 COLUMNS (a.id AS a, b.id AS b, e.since)) g WHERE g.a < 6
+columns: a int, b int, since int
+(3, 4, 2024)
+(4, 5, 2025)
+2 rows, 0 changes
+> SELECT u.name, g.n FROM users u, GRAPH_TABLE (social MATCH (a)->(b) COLUMNS (a.id AS a, b.id AS n)) g WHERE g.a = u.id AND u.city = 'Pune'
+columns: name text, n int
+('Ana', 2)
+('Ana', 3)
+('Chi', 1)
+('Chi', 4)
+4 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT u.name, g.n FROM users u, GRAPH_TABLE (social MATCH (a)->(b) COLUMNS (a.id AS a, b.id AS n)) g WHERE g.a = u.id AND u.city = 'Pune'
+1 scan users AS u, filter u.city = 'Pune' (est 5 rows, cost 3000)
+2 graph social: scan users AS a
+3 expand a -[follows]-> b by follows's key, filter g.a = u.id
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)-[]->*(b) COLUMNS (b.id))
+error 0A000: a quantifier with no upper bound is not supported in platodb
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)-[]->*(b) COLUMNS (b.id))
+                                                        ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)-[]->{2,}(b) COLUMNS (b.id))
+error 0A000: a quantifier with no upper bound is not supported in platodb
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)-[]->{2,}(b) COLUMNS (b.id))
+                                                           ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)-[e]-(b) COLUMNS (b.id))
+error 0A000: an edge pattern of either direction is not supported in platodb
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)-[e]-(b) COLUMNS (b.id))
+                                                        ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)-[e]->{1,2}(b) COLUMNS (b.id))
+error 0A000: a variable or WHERE on a quantified edge is not supported in platodb
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)-[e]->{1,2}(b) COLUMNS (b.id))
+                                                     ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)-[]->{3,1}(b) COLUMNS (b.id))
+error 42601: a quantifier's lower bound 3 is above its upper bound 1
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)-[]->{3,1}(b) COLUMNS (b.id))
+                                                            ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 1), (b) COLUMNS (b.id))
+error 0A000: more than one path pattern is not supported in platodb
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 1), (b) COLUMNS (b.id))
+                                                                  ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)-[IS posts]->(b) COLUMNS (b.id))
+error 42704: property graph "social" has no edge table "posts"
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)-[IS posts]->(b) COLUMNS (b.id))
+                                                        ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)->(b) COLUMNS (b.nope))
+error 42703: column b.nope does not exist
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)->(b) COLUMNS (b.nope))
+                                                                    ^
+> SELECT * FROM GRAPH_TABLE (social MATCH (a)->(b) COLUMNS (a.id, b.id AS id))
+error 42701: duplicate GRAPH_TABLE column name: id
+LINE 1: SELECT * FROM GRAPH_TABLE (social MATCH (a)->(b) COLUMNS (a.id, b.id AS id))
+                                                                                ^
+> SELECT * FROM GRAPH_TABLE (users MATCH (a) COLUMNS (a.id))
+error 42809: "users" is not a property graph
+LINE 1: SELECT * FROM GRAPH_TABLE (users MATCH (a) COLUMNS (a.id))
+                                   ^
+> SELECT * FROM GRAPH_TABLE (nope MATCH (a) COLUMNS (a.id))
+error 42P01: property graph "nope" does not exist
+LINE 1: SELECT * FROM GRAPH_TABLE (nope MATCH (a) COLUMNS (a.id))
+                                   ^
+> CREATE PROPERTY GRAPH g2 VERTEX TABLES (users KEY (name)) EDGE TABLES (follows SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))
+error 0A000: a vertex table's key is its primary key in platodb: (id)
+LINE 1: CREATE PROPERTY GRAPH g2 VERTEX TABLES (users KEY (name)) EDGE TABLES (follows SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))
+                                                           ^
+> CREATE PROPERTY GRAPH g2 VERTEX TABLES (users) EDGE TABLES (follows SOURCE KEY (nope) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))
+error 42703: column "nope" of relation "follows" does not exist
+LINE 1: CREATE PROPERTY GRAPH g2 VERTEX TABLES (users) EDGE TABLES (follows SOURCE KEY (nope) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))
+                                                                                        ^
+> CREATE PROPERTY GRAPH g2 VERTEX TABLES (users) EDGE TABLES (follows SOURCE KEY (src) REFERENCES posts (id) DESTINATION KEY (dst) REFERENCES users (id))
+error 42704: table "posts" is not a vertex table of property graph "g2"
+LINE 1: CREATE PROPERTY GRAPH g2 VERTEX TABLES (users) EDGE TABLES (follows SOURCE KEY (src) REFERENCES posts (id) DESTINATION KEY (dst) REFERENCES users (id))
+                                                                                                        ^
+> CREATE TABLE likes (who int, what text, PRIMARY KEY (who, what))
+created table likes (int, text) -> ()
+> CREATE PROPERTY GRAPH g2 VERTEX TABLES (users) EDGE TABLES (likes SOURCE KEY (who) REFERENCES users (id) DESTINATION KEY (what) REFERENCES users (id))
+error 42804: column "what" is of type text, and the key of "users" is of type int
+LINE 1: CREATE PROPERTY GRAPH g2 VERTEX TABLES (users) EDGE TABLES (likes SOURCE KEY (who) REFERENCES users (id) DESTINATION KEY (what) REFERENCES users (id))
+                                                                                                                                  ^
+> CREATE GRAPH g2 EDGE users FROM users TO users
+error 0A000: CREATE GRAPH takes an edge's source and destination from the first two columns of its table's primary key, and "users" has one; use CREATE PROPERTY GRAPH
+LINE 1: CREATE GRAPH g2 EDGE users FROM users TO users
+                             ^
+> CREATE TABLE posts (id int PRIMARY KEY, author int, replyto int)
+created table posts (int) -> (int, int)
+> INSERT INTO posts VALUES (10, 1, NULL), (11, 2, 10), (12, 3, 10), (13, 1, 12)
+0 rows, 4 changes
+> CREATE PROPERTY GRAPH threads VERTEX TABLES (posts) EDGE TABLES (posts SOURCE KEY (id) REFERENCES posts (id) DESTINATION KEY (replyto) REFERENCES posts (id))
+created property graph threads, index posts_id_replyto on posts (4 entries), index posts_replyto on posts (4 entries)
+> DROP PROPERTY GRAPH social
+dropped property graph social
+> DROP PROPERTY GRAPH social
+error 42P01: property graph "social" does not exist
+LINE 1: DROP PROPERTY GRAPH social
+                            ^
+> DROP PROPERTY GRAPH users
+error 42809: "users" is not a property graph
+LINE 1: DROP PROPERTY GRAPH users
+                            ^
+> CREATE PROPERTY GRAPH social VERTEX TABLES (users) EDGE TABLES (follows SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id))
+created property graph social
+> SELECT count(*) FROM GRAPH_TABLE (social MATCH (a)<-(b) COLUMNS (a.id))
+columns: count int
+(7)
+1 row, 0 changes
+> SELECT * FROM GRAPH_TABLE (threads MATCH (p WHERE p.id = 13)-[IS posts]->{1,3}(q) COLUMNS (q.id, q.author))
+columns: id int, author int
+(10, 1)
+(12, 3)
+2 rows, 0 changes
+> SELECT * FROM GRAPH_TABLE (threads MATCH (p WHERE p.id = 10)<-[r IS posts]-(q) COLUMNS (q.id, q.author))
+columns: id int, author int
+(11, 2)
+(12, 3)
+2 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT * FROM GRAPH_TABLE (threads MATCH (p WHERE p.id = 10)<-[r IS posts]-(q) COLUMNS (q.id, q.author))
+1 graph threads: seek posts AS p by its key (p.id = 10)
+2 expand p <-[r IS posts]- q by index posts_replyto, then seek posts AS q by its key
+> SELECT * FROM GRAPH_TABLE (threads MATCH (p)-[IS posts]->(q) COLUMNS (p.id, q.id AS q)) ORDER BY 1
+columns: id int, q int
+(11, 10)
+(12, 10)
+(13, 12)
+3 rows, 0 changes

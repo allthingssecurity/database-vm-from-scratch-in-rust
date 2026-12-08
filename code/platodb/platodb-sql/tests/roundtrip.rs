@@ -200,6 +200,7 @@ fn statement(r: &mut Rng) -> Stmt {
                         name: ident(r),
                         alias: (r.below(3) == 0).then(|| ident(r)),
                         json: None,
+                        graph: None,
                     },
                     join: match (i, r.below(3)) {
                         (0, _) => Join::First,
@@ -436,6 +437,7 @@ fn json_statement(r: &mut Rng) -> Stmt {
                             name: ident(r),
                             alias: None,
                             json: None,
+                            graph: None,
                         },
                         join: Join::First,
                     },
@@ -447,6 +449,7 @@ fn json_statement(r: &mut Rng) -> Stmt {
                             },
                             alias: (r.below(2) == 0).then(|| ident(r)),
                             json: Some(Box::new(jt)),
+                            graph: None,
                         },
                         join: Join::Comma,
                     },
@@ -530,4 +533,179 @@ fn damaged_json_text_is_parsed_or_refused_and_programs_verify() {
         }
     }
     println!("10000 damaged SQL/JSON statements: {programs} compiled");
+}
+
+// Chapter 17: property graphs and GRAPH_TABLE, with their own seeds so
+// that the counts above stay as they were.
+
+fn pattern(r: &mut Rng, var: bool) -> Pattern {
+    Pattern {
+        var: var.then(|| ident(r)).filter(|v| v.name != "select"),
+        label: (r.below(2) == 0).then(|| ident(r)),
+        filter: (var && r.below(3) == 0).then(|| expr(r, 2)),
+    }
+}
+
+fn graph_statement(r: &mut Rng) -> Stmt {
+    match r.below(4) {
+        0 => {
+            let edges = (0..1 + r.below(2))
+                .map(|_| (ident(r), ident(r), ident(r)))
+                .collect();
+            Stmt::CreateGraph(CreateGraph {
+                name: ident(r),
+                form: GraphForm::Short(edges),
+            })
+        }
+        1 => {
+            let key = |r: &mut Rng| {
+                (r.below(2) == 0)
+                    .then(|| (0..1 + r.below(2)).map(|_| ident(r)).collect())
+            };
+            let vertices = (0..1 + r.below(2))
+                .map(|_| VertexTable {
+                    table: ident(r),
+                    key: key(r),
+                })
+                .collect();
+            let edges = (0..1 + r.below(2))
+                .map(|_| EdgeTable {
+                    table: ident(r),
+                    key: key(r),
+                    source: (vec![ident(r)], ident(r), vec![ident(r)]),
+                    destination: (vec![ident(r)], ident(r), vec![ident(r)]),
+                })
+                .collect();
+            Stmt::CreateGraph(CreateGraph {
+                name: ident(r),
+                form: GraphForm::Full { vertices, edges },
+            })
+        }
+        2 => Stmt::DropGraph(ident(r)),
+        _ => {
+            let named = r.below(4) > 0;
+            let mut path = vec![Element::Vertex(pattern(r, named))];
+            for _ in 0..r.below(3) {
+                let quant = (r.below(3) == 0).then(|| {
+                    let lo = r.below(3) as u32;
+                    (lo, lo + r.below(3) as u32)
+                });
+                let p = if quant.is_some() {
+                    Pattern {
+                        var: None,
+                        label: (r.below(2) == 0).then(|| ident(r)),
+                        filter: None,
+                    }
+                } else {
+                    let named = r.below(2) == 0;
+                    pattern(r, named)
+                };
+                let right = r.below(2) == 0;
+                path.push(Element::Edge(p, right, quant));
+                let named = r.below(4) > 0;
+                path.push(Element::Vertex(pattern(r, named)));
+            }
+            let columns = (0..1 + r.below(3))
+                .map(|_| (expr(r, 2), (r.below(2) == 0).then(|| ident(r))))
+                .collect();
+            let gt = GraphTable {
+                graph: ident(r),
+                path,
+                filter: (r.below(3) == 0).then(|| expr(r, 2)),
+                columns,
+            };
+            Stmt::Select(Select {
+                items: vec![Item::Star(P)],
+                from: vec![FromItem {
+                    table: TableRef {
+                        name: Ident {
+                            name: "graph_table".into(),
+                            pos: P,
+                        },
+                        alias: (r.below(2) == 0).then(|| ident(r)),
+                        json: None,
+                        graph: Some(Box::new(gt)),
+                    },
+                    join: Join::First,
+                }],
+                filter: (r.below(2) == 0).then(|| expr(r, 2)),
+                group: Vec::new(),
+                having: None,
+                order: Vec::new(),
+                limit: None,
+                offset: None,
+            })
+        }
+    }
+}
+
+#[test]
+fn printed_graph_statements_parse_back_to_the_same_tree() {
+    let mut r = Rng(17);
+    for i in 0..5_000 {
+        let s = graph_statement(&mut r);
+        let text = s.to_string();
+        match parse(&text) {
+            Ok(back) => assert_eq!(back, s, "case {i}: {text}"),
+            Err(e) => panic!("case {i}: {text}\n{e}"),
+        }
+    }
+}
+
+fn graph_catalog(name: &str) -> Result<Lookup, platodb_sql::SqlError> {
+    Ok(match name {
+        "follows" => Lookup::Table(
+            "CREATE TABLE follows (src int, dst int, since timestamp, \
+             PRIMARY KEY (src, dst))"
+                .into(),
+            vec!["CREATE INDEX follows_dst ON follows (dst)".into()],
+            Vec::new(),
+        ),
+        "social" => Lookup::Graph(
+            "CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) \
+             EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) \
+             REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users \
+             (id))"
+                .into(),
+        ),
+        n => return catalog(n),
+    })
+}
+
+const GRAPH_SEEDS: &[&str] = &[
+    "SELECT * FROM GRAPH_TABLE (social MATCH (a IS users WHERE a.id = 1)\
+     -[e IS follows]->(b IS users) COLUMNS (a.name, e.since, b.name AS n))",
+    "SELECT * FROM GRAPH_TABLE (social MATCH (a WHERE a.id = $1)<-[e]-(b) \
+     WHERE b.city = 'Pune' COLUMNS (b.id))",
+    "SELECT n, count(*) FROM GRAPH_TABLE (social MATCH (a WHERE a.id = 7)\
+     -[IS follows]->{1,3}(b) COLUMNS (b.id AS n)) g GROUP BY n",
+    "SELECT * FROM GRAPH_TABLE (social MATCH (a)->(b)->(c)->(a) COLUMNS \
+     (a.id, b.id AS b, c.id AS c)) WHERE id < 9",
+    "SELECT u.name FROM users u, GRAPH_TABLE (social MATCH (a)<-{2}(b) \
+     COLUMNS (a.id AS a, b.id AS b)) g WHERE g.a = u.id",
+    "CREATE GRAPH social2 EDGE follows FROM users TO users",
+    "CREATE PROPERTY GRAPH g VERTEX TABLES (users KEY (id)) EDGE TABLES \
+     (follows SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) \
+     REFERENCES users (id))",
+    "DROP PROPERTY GRAPH social",
+];
+
+#[test]
+fn damaged_graph_text_is_parsed_or_refused_and_programs_verify() {
+    let mut r = Rng(1717);
+    let mut programs = 0;
+    for _ in 0..10_000 {
+        let seed = *r.pick(GRAPH_SEEDS);
+        let text = damage(&mut r, seed);
+        if let Ok(s) = parse(&text) {
+            assert_eq!(parse(&s.to_string()).as_ref(), Ok(&s), "{text}");
+        }
+        if let Ok(Compiled::Program(p)) = compile(&text, &mut graph_catalog) {
+            programs += 1;
+            if let Err(e) = VerifiedProgram::new(p) {
+                panic!("{text}: the verifier refused: {e}");
+            }
+        }
+    }
+    println!("10000 damaged graph statements: {programs} compiled");
 }

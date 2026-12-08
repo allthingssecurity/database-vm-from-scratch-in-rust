@@ -19,11 +19,15 @@
 //! Chapter 15: joins, ANALYZE and its statistics (`stats`), and the
 //! planner that chooses access paths, join order and join methods by
 //! estimated cost (`plan`).
+//!
+//! Chapter 16: documents (`json`). Chapter 17: property graphs over
+//! tables, and GRAPH_TABLE's patterns (`graph`).
 #![forbid(unsafe_code)]
 
 pub mod ast;
 pub mod bind;
 pub mod codegen;
+pub mod graph;
 pub mod index;
 pub mod json;
 pub mod lexer;
@@ -100,6 +104,9 @@ pub enum Lookup {
     Table(String, Vec<String>, Vec<Vec<platodb_format::Value>>),
     /// An index (chapter 14): the name of its table.
     Index(String),
+    /// A property graph (chapter 17): its definition, from its row of
+    /// `platodb_graph`.
+    Graph(String),
 }
 
 /// An index to make (chapter 14): the keyspace's schema, the definition
@@ -136,6 +143,10 @@ pub enum Compiled {
     /// EXPLAIN QUERY PLAN (false) or EXPLAIN ANALYZE (true): the program
     /// and the plan's lines.
     Plan(Program, Vec<PlanLine>, bool),
+    /// Chapter 17: a property graph to make, and one to drop (host
+    /// operations: a row of `platodb_graph` written or deleted).
+    CreateGraph(graph::NewGraph),
+    DropGraph(String),
 }
 
 /// One line of EXPLAIN QUERY PLAN: what a step does, its estimates, and
@@ -206,6 +217,14 @@ fn statement(
                 }
                 _ => unreachable!("a CREATE TABLE"),
             }
+        }
+        // Chapter 17: a graph is a definition over tables that exist.
+        Stmt::CreateGraph(c) => {
+            graph::create(c, cat).map(Compiled::CreateGraph)
+        }
+        Stmt::DropGraph(n) => {
+            graph::lookup(n, cat)?;
+            Ok(Compiled::DropGraph(n.name.clone()))
         }
         Stmt::CreateTable(c) => {
             let t = Table::new(c)?;
@@ -305,6 +324,15 @@ pub fn schema(
         Lookup::Index(_) => Err(SqlError::new(
             "42809",
             format!("\"{}\" is an index, not a table", name.name),
+            name.pos.0,
+        )),
+        Lookup::Graph(_) => Err(SqlError::new(
+            "42809",
+            format!(
+                "\"{}\" is a property graph, not a table: read it with \
+                 GRAPH_TABLE",
+                name.name
+            ),
             name.pos.0,
         )),
         Lookup::Keyspace => Err(SqlError::new(
