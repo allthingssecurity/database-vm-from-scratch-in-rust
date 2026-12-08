@@ -1,0 +1,11 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, wasmtime 51.0.0 (command; platodb-plugin and platodb-jit use the wasmtime 51 crate), 2026-12-08 02:00 UTC. Before chapter 25's comment in platodb/src/capi.rs: cargo clippy -q -p platodb -p platodb-store --features platodb/capi -- -A clippy::all -W clippy::undocumented_unsafe_blocks
+warning: unsafe block missing a safety comment
+   --> platodb/src/capi.rs:337:14
+    |
+337 |     let db = unsafe { &*s.db };
+    |              ^^^^^^^^^^^^^^^^^
+    |
+    = help: consider adding a safety comment on the preceding line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#undocumented_unsafe_blocks
+    = note: requested on the command line with `-W clippy::undocumented-unsafe-blocks`
+

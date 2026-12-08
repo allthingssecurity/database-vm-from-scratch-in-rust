@@ -1,0 +1,123 @@
+# Chapter 24 timings (section 24.10's LINUX-TIMING marker), verifier's run on lab VM dbv19: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up as in chapter 2; files on the SSD (/mnt/ssd, ext4), warm page cache, nothing else running (under flock on the VM's lock), after pass 1 of results/verify/ch24-dbv19.txt. platodb at tag ch24 (4f80a26), release, --features jit; tag ch22 (c9d5feb, git archive) built here in release without features. lineitem.db from platodb's examples/lineitem 150000 (599,749 rows), as chapter 23's run.sh and the investigation (research/perf-ch23-interp.md) made it; sum.pasm from code/ch23-jit. (1) chapter 23's cost --time on sum.pasm, five runs of the example: break-even after 59005, 58632, 59422, 58961, 60569 instructions (median 59005; chapter 23 on dbv18: 38145 and 37420 with chapter 23's interpreter); interpreted 29.00 to 29.24 ns an instruction (median 29.06; dbv18: 43.70), compiled 4.00 to 4.08 (median 4.06; dbv18: 4.10), compile 1467.2 to 1504.6 us with the writing. FINDING: far from the default 40,000 (more than 25% off): platodb_jit::AFTER became 60,000 (commit 1afb4a8 on top of tag ch24, tag moved). hyperfine 1.18.0 -N, 3 warm-ups, 5 runs: sum.pasm interpreted median 119.112 ms (118.872-119.612), compiled 21.104 (21.005-21.248). (2) chapter 19's plan of Q1 on the rows (PLATODB_COLUMNS=off; ch24 also PLATODB_DISABLE=hashagg PLATODB_JIT=off), the same 42037958 instructions and 591504 pairs in 16 runs both: tag ch22 median 4160.364 ms (4149.010-4196.990), tag ch24 3911.559 ms (3894.089-3924.706), 6.0% faster than chapter 22 (investigation on dbperf, 20 runs: ch22 4178.963, ch23 with the fix 3950.927).
+# VM dbv19, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-08 02:18 UTC
+-- versions
+platodb 0.1.0
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+hyperfine 1.18.0
+-- lineitem
+150000 orders, 599749 lines, 11398831 instructions
+analyzed lineitem (599749 rows)
+created sum.db: 1 page of 4096 bytes
+-- counts: tag ch22
+4 rows, 0 changes, 42037958 instructions, 1860217 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+-- counts: tag ch24, PLATODB_DISABLE=hashagg PLATODB_JIT=off
+4 rows, 0 changes, 42037958 instructions, 1860217 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+-- sum.pasm counts
+1 row, 0 changes, 4000005 instructions
+== (1) cost --time sum.pasm, 5 runs
+-- run 1
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+  write 7.5 us, compile 1467.2 us (with the writing), instance 8.0 us
+  4000005 instructions: interpreted 116245.1 us (29.06 ns each), compiled 17716.9 us with the compiling, 16241.7 us without (4.06 ns each)
+  break-even after 59005 instructions
+-- run 2
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+  write 7.5 us, compile 1470.6 us (with the writing), instance 8.0 us
+  4000005 instructions: interpreted 116949.4 us (29.24 ns each), compiled 17554.9 us with the compiling, 16076.3 us without (4.02 ns each)
+  break-even after 58632 instructions
+-- run 3
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+  write 7.6 us, compile 1474.3 us (with the writing), instance 7.8 us
+  4000005 instructions: interpreted 116084.3 us (29.02 ns each), compiled 17793.9 us with the compiling, 16311.8 us without (4.08 ns each)
+  break-even after 59422 instructions
+-- run 4
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+  write 7.5 us, compile 1475.5 us (with the writing), instance 9.2 us
+  4000005 instructions: interpreted 116895.9 us (29.22 ns each), compiled 17654.6 us with the compiling, 16169.9 us without (4.04 ns each)
+  break-even after 58961 instructions
+-- run 5
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+  write 7.7 us, compile 1504.6 us (with the writing), instance 9.7 us
+  4000005 instructions: interpreted 115993.8 us (29.00 ns each), compiled 17496.1 us with the compiling, 15981.7 us without (4.00 ns each)
+  break-even after 60569 instructions
+Benchmark 1: sum.pasm interpreted
+  Time (mean ± σ):     119.2 ms ±   0.3 ms    [User: 116.6 ms, System: 2.4 ms]
+  Range (min … max):   118.9 ms … 119.6 ms    5 runs
+ 
+Benchmark 2: sum.pasm compiled
+  Time (mean ± σ):      21.1 ms ±   0.1 ms    [User: 18.0 ms, System: 3.0 ms]
+  Range (min … max):    21.0 ms …  21.2 ms    5 runs
+ 
+Summary
+  sum.pasm compiled ran
+    5.65 ± 0.03 times faster than sum.pasm interpreted
+sum.pasm interpreted: n=5 median 119.112 ms, min 118.872, max 119.612
+sum.pasm compiled: n=5 median 21.104 ms, min 21.005, max 21.248
+== (2) Q1, chapter 19's plan on the rows: tag ch22 against tag ch24
+Benchmark 1: tag ch22
+  Time (mean ± σ):      4.165 s ±  0.018 s    [User: 4.080 s, System: 0.085 s]
+  Range (min … max):    4.149 s …  4.197 s    5 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: tag ch24, hashagg disabled, JIT off
+  Time (mean ± σ):      3.911 s ±  0.011 s    [User: 3.818 s, System: 0.092 s]
+  Range (min … max):    3.894 s …  3.925 s    5 runs
+ 
+Summary
+  tag ch24, hashagg disabled, JIT off ran
+    1.06 ± 0.01 times faster than tag ch22
+tag ch22: n=5 median 4160.364 ms, min 4149.010, max 4196.990
+tag ch24, hashagg disabled, JIT off: n=5 median 3911.559 ms, min 3894.089, max 3924.706
+== done
+[exit 0]
+== the script
+$ cat t24.sh
+#!/bin/bash
+# Verifier's timing pass for chapter 24 on dbv19 (section 24.10's
+# LINUX-TIMING marker), files on the Local SSD, under the VM's flock.
+# (1) The JIT's break-even point with chapter 24's interpreter: sum.pasm
+# with chapter 23's cost --time (5 runs of the example), and sum.pasm
+# interpreted and compiled by hyperfine (-N, 3 warm-ups, 5 runs).
+# (2) Chapter 19's plan of Q1 on the rows: the command line of tag ch22
+# (built here) against tag ch24's (PLATODB_DISABLE=hashagg
+# PLATODB_JIT=off), lineitem.db made by examples/lineitem 150000;
+# hyperfine -N, 3 warm-ups, 5 runs each.
+set -e
+cd ~/code/platodb
+cargo build -q --locked --release -p platodb-cli --features jit
+cargo build -q --locked --release -p platodb-jit --example cost
+cargo build -q --locked --release -p platodb --example lineitem
+T=$HOME/code/platodb/target/release
+P24=$T/platodb
+mkdir -p /mnt/ssd/p22 && tar -xzf ~/p22.tgz -C /mnt/ssd/p22
+(cd /mnt/ssd/p22/code/platodb && cargo build -q --locked --release -p platodb-cli)
+P22=/mnt/ssd/p22/code/platodb/target/release/platodb
+W=/mnt/ssd/t24; rm -rf $W; mkdir -p $W; cd $W
+echo "-- versions"; $P22 --version; $P24 --version; hyperfine --version
+echo "-- lineitem"; $T/examples/lineitem lineitem.db 150000 . 2>&1 | tail -2; rm -f lineitem.tsv
+$P24 init sum.db; cp ~/code/ch23-jit/sum.pasm .
+Q1=$(grep -v '^--' $HOME/code/ch19-columns/tpch.sql | sed -n 1p)
+echo "-- counts: tag ch22"; PLATODB_COLUMNS=off PLATODB_PAGES=1 $P22 sql lineitem.db "$Q1" 2>&1 | tail -1
+echo "-- counts: tag ch24, PLATODB_DISABLE=hashagg PLATODB_JIT=off"; PLATODB_COLUMNS=off PLATODB_DISABLE=hashagg PLATODB_JIT=off PLATODB_PAGES=1 $P24 sql lineitem.db "$Q1" 2>&1 | tail -1
+echo "-- sum.pasm counts"; PLATODB_JIT=off $P24 run sum.db sum.pasm 2>&1 | tail -1
+summ() { python3 - "$1" <<'PY'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}")
+PY
+}
+echo "== (1) cost --time sum.pasm, 5 runs"
+for i in 1 2 3 4 5; do echo "-- run $i"; $T/examples/cost --time sum.pasm; done
+hyperfine -N -w 3 -r 5 --style basic --output null --export-json ~/t24s.json \
+  -n "sum.pasm interpreted" "env PLATODB_JIT=off $P24 run sum.db sum.pasm" \
+  -n "sum.pasm compiled" "env PLATODB_JIT=always $P24 run sum.db sum.pasm" 2>&1
+summ ~/t24s.json
+echo "== (2) Q1, chapter 19's plan on the rows: tag ch22 against tag ch24"
+hyperfine -N -w 3 -r 5 --style basic --output null --export-json ~/t24q.json \
+  -n "tag ch22" "env PLATODB_COLUMNS=off $P22 sql lineitem.db \"$Q1\"" \
+  -n "tag ch24, hashagg disabled, JIT off" "env PLATODB_COLUMNS=off PLATODB_DISABLE=hashagg PLATODB_JIT=off $P24 sql lineitem.db \"$Q1\"" 2>&1
+summ ~/t24q.json
+echo "== done"

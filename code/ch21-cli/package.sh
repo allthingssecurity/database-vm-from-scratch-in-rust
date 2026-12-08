@@ -123,7 +123,7 @@ if command -v npm >/dev/null; then
   "type": "module",
   "main": "platodb.js",
   "files": ["platodb.js", "worker.js", "idb.js", "pkg/platodb.wasm"],
-  "license": "UNLICENSED"
+  "license": "MIT"
 }
 EOF
   cd "$DIST"

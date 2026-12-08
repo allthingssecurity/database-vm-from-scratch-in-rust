@@ -1,0 +1,183 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, wasmtime 51.0.0 (command; platodb-plugin and platodb-jit use the wasmtime 51 crate), 2026-12-08 02:20 UTC. code/ch02-lab/run.sh at the ch25 tree, run again because platodb --help now lists platodb plugin. Paths under the home folder are shortened to ~.
+== toolchain
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+aarch64-apple-darwin
+wasm32-unknown-unknown
+wasm32-wasip2
+x86_64-apple-darwin
+x86_64-pc-windows-msvc
+== platodb --version
+platodb 0.1.0
+== platodb --help
+usage: platodb [--version | --help]
+       platodb shell [--mode MODE] [FILE]  the interactive shell (.help)
+       platodb serve FILE [--listen ADDR] [--busy-timeout MS]
+                     [--max-connections N]  serve FILE to PostgreSQL
+                                clients (127.0.0.1:5433; no password)
+       platodb export FILE OUT         the database as one new file
+       platodb import FILE FROM        replace FILE with a platodb file
+       platodb init FILE
+       platodb inspect FILE
+       platodb check FILE              recover, then check every page
+       platodb wal FILE                the WAL's frames
+       platodb checkpoint FILE         copy the WAL into the file
+       platodb kv put FILE KEY VALUE...  store a row under a key
+       platodb kv get FILE KEY
+       platodb kv del FILE KEY
+       platodb kv scan FILE [from=KEY to=KEY reverse=yes limit=N]
+       platodb keyspace create FILE NAME key=TYPE,... [value=TYPE,...]
+       platodb keyspace drop FILE NAME
+       platodb keyspaces FILE          keyspaces and their schemas
+       platodb catalog FILE            the catalog's keys and rows
+       platodb columns FILE TABLE      a table's column copy: encodings,
+                                bytes and pages per column
+       platodb kv get|put|del FILE KEYSPACE VALUE...  the KV front end
+       platodb kv scan FILE KEYSPACE [prefix V...|from V...] [limit N]
+       platodb kv batch FILE OP KEYSPACE VALUE... [; OP ...]
+       platodb explain FILE get|put|del|scan|batch KEYSPACE ...
+                                       the program a request compiles to
+       platodb sql FILE [STATEMENTS]   SQL statements, or read from stdin;
+                                PLATODB_SORT_MEM=BYTES, PLATODB_PAGES=1,
+                                PLATODB_REFERENCE=1, PLATODB_COLUMNS=off
+       platodb txn FILE [explain]     requests from stdin, one a line (sql
+                                STATEMENT, or put|del|get KEYSPACE ...),
+                                as one transaction
+       platodb session FILE [busy=MS]  transactions, one command a line
+       platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
+       platodb disasm PROGRAM.pbc      a program as assembly
+       platodb run FILE PROGRAM [ARG...]  verify and run a program (.pasm or
+                                .pbc); PLATODB_NOW=ts:N, PLATODB_SEED=N fix
+                                the host, PLATODB_FUEL=N sets the fuel
+       platodb verify PROGRAM...       the verifier's verdict on programs
+       platodb store FILE PROGRAM...   verify and keep programs in the file
+       platodb call FILE NAME [ARG...]  verify and run a stored program
+       platodb programs FILE           the stored programs
+       platodb plugin [explain] FILE PLUGIN.wasm REQUEST
+                                       a request in a plugin's language
+                                (a build with --features plugin)
+       platodb debug key VALUE...      encode a key, part by part
+       platodb debug decode HEX        decode a key
+       platodb debug sort VALUE...     sort values by their key bytes
+       platodb debug row VALUE...      encode a row
+       platodb debug crc32c TEXT       CRC32C of the text's bytes
+       platodb debug dump FILE OFFSET LEN  bytes in hex
+       platodb debug flip FILE OFFSET  invert the low bit of one byte
+       platodb debug grow FILE N [frames=F]  append N empty pages
+       platodb debug pages FILE [FIRST [COUNT]]  page headers
+       platodb debug cache FILE [frames=N lookups=N scans=N seed=N
+                                 once=yes policy=lru|clock|2q]
+       platodb debug memory FRAMES     memory of a buffer pool
+       platodb debug load FILE N [seed=S order=sorted frames=F
+                                  split=half truncate=no]  N sessions
+       platodb debug delete FILE N PERCENT [seed=S]
+       platodb debug sessions N [seed=S order=sorted]  the same, as SQL
+       platodb debug blob FILE KEY BYTES  store a long value
+       platodb debug tree FILE [show=LEVELS]  the tree's shape
+       platodb debug check FILE        the same as platodb check
+       platodb debug commits FILE N [seed=S]  N one-put commits, timed
+       platodb debug writer FILE [seed=S from=I step=yes]
+                                       commit until killed
+       platodb debug crash FILE [kills=N seed=S max_ms=M verbose=yes]
+                                       kill the writer N times, check
+       platodb debug sqlcrash FILE [kills=N seed=S max_ms=M
+                                layout=columnar]
+                                       the same with SQL and two indexes
+       platodb debug verify FILE [seed=S min=N max=M]
+                                       the writer's file against its model
+       platodb debug xcrash FILE [kills=N seed=S max_ms=M]
+                                       kill a writer of transactions over
+                                       four models N times, check
+       platodb debug hermitage DIR [sqlite=PATH only=TEST]
+                                       isolation tests, two processes
+       platodb debug plant FILE NAME PROGRAM  store a program unverified
+       platodb debug version FILE READ WRITE  set the format versions
+== an argument platodb does not know
+platodb: unknown argument '--frobnicate'
+usage: platodb [--version | --help]
+       platodb shell [--mode MODE] [FILE]  the interactive shell (.help)
+       platodb serve FILE [--listen ADDR] [--busy-timeout MS]
+                     [--max-connections N]  serve FILE to PostgreSQL
+                                clients (127.0.0.1:5433; no password)
+       platodb export FILE OUT         the database as one new file
+       platodb import FILE FROM        replace FILE with a platodb file
+       platodb init FILE
+       platodb inspect FILE
+       platodb check FILE              recover, then check every page
+       platodb wal FILE                the WAL's frames
+       platodb checkpoint FILE         copy the WAL into the file
+       platodb kv put FILE KEY VALUE...  store a row under a key
+       platodb kv get FILE KEY
+       platodb kv del FILE KEY
+       platodb kv scan FILE [from=KEY to=KEY reverse=yes limit=N]
+       platodb keyspace create FILE NAME key=TYPE,... [value=TYPE,...]
+       platodb keyspace drop FILE NAME
+       platodb keyspaces FILE          keyspaces and their schemas
+       platodb catalog FILE            the catalog's keys and rows
+       platodb columns FILE TABLE      a table's column copy: encodings,
+                                bytes and pages per column
+       platodb kv get|put|del FILE KEYSPACE VALUE...  the KV front end
+       platodb kv scan FILE KEYSPACE [prefix V...|from V...] [limit N]
+       platodb kv batch FILE OP KEYSPACE VALUE... [; OP ...]
+       platodb explain FILE get|put|del|scan|batch KEYSPACE ...
+                                       the program a request compiles to
+       platodb sql FILE [STATEMENTS]   SQL statements, or read from stdin;
+                                PLATODB_SORT_MEM=BYTES, PLATODB_PAGES=1,
+                                PLATODB_REFERENCE=1, PLATODB_COLUMNS=off
+       platodb txn FILE [explain]     requests from stdin, one a line (sql
+                                STATEMENT, or put|del|get KEYSPACE ...),
+                                as one transaction
+       platodb session FILE [busy=MS]  transactions, one command a line
+       platodb asm PROGRAM.pasm [OUT.pbc]  assemble a program
+       platodb disasm PROGRAM.pbc      a program as assembly
+       platodb run FILE PROGRAM [ARG...]  verify and run a program (.pasm or
+                                .pbc); PLATODB_NOW=ts:N, PLATODB_SEED=N fix
+                                the host, PLATODB_FUEL=N sets the fuel
+       platodb verify PROGRAM...       the verifier's verdict on programs
+       platodb store FILE PROGRAM...   verify and keep programs in the file
+       platodb call FILE NAME [ARG...]  verify and run a stored program
+       platodb programs FILE           the stored programs
+       platodb plugin [explain] FILE PLUGIN.wasm REQUEST
+                                       a request in a plugin's language
+                                (a build with --features plugin)
+       platodb debug key VALUE...      encode a key, part by part
+       platodb debug decode HEX        decode a key
+       platodb debug sort VALUE...     sort values by their key bytes
+       platodb debug row VALUE...      encode a row
+       platodb debug crc32c TEXT       CRC32C of the text's bytes
+       platodb debug dump FILE OFFSET LEN  bytes in hex
+       platodb debug flip FILE OFFSET  invert the low bit of one byte
+       platodb debug grow FILE N [frames=F]  append N empty pages
+       platodb debug pages FILE [FIRST [COUNT]]  page headers
+       platodb debug cache FILE [frames=N lookups=N scans=N seed=N
+                                 once=yes policy=lru|clock|2q]
+       platodb debug memory FRAMES     memory of a buffer pool
+       platodb debug load FILE N [seed=S order=sorted frames=F
+                                  split=half truncate=no]  N sessions
+       platodb debug delete FILE N PERCENT [seed=S]
+       platodb debug sessions N [seed=S order=sorted]  the same, as SQL
+       platodb debug blob FILE KEY BYTES  store a long value
+       platodb debug tree FILE [show=LEVELS]  the tree's shape
+       platodb debug check FILE        the same as platodb check
+       platodb debug commits FILE N [seed=S]  N one-put commits, timed
+       platodb debug writer FILE [seed=S from=I step=yes]
+                                       commit until killed
+       platodb debug crash FILE [kills=N seed=S max_ms=M verbose=yes]
+                                       kill the writer N times, check
+       platodb debug sqlcrash FILE [kills=N seed=S max_ms=M
+                                layout=columnar]
+                                       the same with SQL and two indexes
+       platodb debug verify FILE [seed=S min=N max=M]
+                                       the writer's file against its model
+       platodb debug xcrash FILE [kills=N seed=S max_ms=M]
+                                       kill a writer of transactions over
+                                       four models N times, check
+       platodb debug hermitage DIR [sqlite=PATH only=TEST]
+                                       isolation tests, two processes
+       platodb debug plant FILE NAME PROGRAM  store a program unverified
+       platodb debug version FILE READ WRITE  set the format versions
+exit status 2
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+platodb 0.1.0
+EXIT 0

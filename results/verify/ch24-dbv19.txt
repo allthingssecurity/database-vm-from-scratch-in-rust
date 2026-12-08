@@ -1,0 +1,322 @@
+# Verification of chapter 24 on lab VM dbv19 (fresh n2-standard-2 + one Local SSD, x86-64, made with code/lab/ssd-vm.sh dbv19 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f, as inside-vm-setup.sh expects), and copied to the VM first with copy-to.sh; setup ran clean). ~/code is a link to /mnt/ssd/code (Local SSD). Tag ch24 (4f80a26) checked out in a worktree and pushed fresh with code/lab/push.sh dbv19 platodb ch24-testing. Nothing in README.md was missing on the fresh machine; for PG the verifier made a PostgreSQL role and database for the login (createuser -s, createdb; peer authentication on the socket), as a reader with a fresh PostgreSQL would. Pass 1 (~/v24.sh under flock, log ~/ch24.log): fmt clean; clippy -D warnings clean for the workspace natively and for wasm32-wasip2, and for platodb-cli and platodb-conformance with the feature jit (capi, platodb-web and the Windows and macOS targets were checked on the Mac by the writer, not here). build.sh exit 0: 192 tests pass, 0 failed, 0 ignored, among them tests/props.rs and tests/fuzzed.rs. run.sh in full (it has no long mode: every step is the chapter's own size; the fuzzing campaign, fuzz.sh, and sqllogictest at scale, slt.sh, are separate scripts and were not run) with PG set and wasmtime on the PATH, WORK=/mnt/ssd/ch24: exit 0, its 42 lines identical to results/raw/ch24-run-mac.txt apart from PostgreSQL's version string (Ubuntu's PGDG build here, Homebrew on the Mac) and cargo test's 'finished in' times: random SQL seed 1, 20000 queries, 400 databases, tlp 19628 / norec 19742 / limit 13208 agree, 0 disagree, transcript 53320 lines crc32c 21dedd2a natively, with PLATODB_JIT=always and under wasmtime (cksum 4109151086 for all three); versus seed 24: 40 databases, 3427 statements the same, 0 different, against SQLite 3.54.1 and PostgreSQL 19.0; proptest 2 passed; simulation seed 1, 200 rounds, 600 lives, 15764 commits, 0 broken promises; isolation model seed 24, 100 rounds, 20000 statements, 2440 commits, 0 differences; seeds format 43, program 136, asm 136, sql 575, file 2, 1 input replayed from fuzz/regress, 892 from seeds; suite 44 files, 856 cases, all pass, transcript 3798 lines crc32c 26c47ab8, the same bytes with PLATODB_JIT=always and on the wasm32-wasip2 build (cksum 348534461). The eight bugs' regression cases: sql/found.sql's 23 statements pass in the suite (bugs 1 to 3 and ALL), fuzz/regress/format/run-length-overflow replayed by tests/fuzzed.rs (the decoder bug), the simulation's seed 1 with 0 broken promises (the checkpoint, the SQLSTATEs and the first error; results/raw/ch24-found-mac.txt shows this seed breaking without the fixes), the interpreter's fix in the tree (interp.rs: 'if self.checked && let Some(c) = temp_misuse(...)') and its speed in the timing pass; README's --sim 1 1 162 ran (0 broken). Timing pass (results/raw/ch24-timing-dbv19.txt): cost --time put sum.pasm's break-even at 58632 to 60569 instructions in 5 runs (median 59005), 47% above the default 40,000: FINDING, fixed in commit 1afb4a8 on top of tag ch24 (tag moved; the same change on main as 15cf91c): platodb_jit::AFTER = 60_000 (platodb-jit/src/lib.rs:25 and its doc comment), spec 13.6 ('60,000 for on'), code/ch23-jit run.sh:86, run.ps1:72, README.md:28, timing.sh:14. Pass 2 (~/v24b.sh, the fixed tree pushed): fmt and clippy clean, build.sh 192 passed, 0 failed; the suite with PLATODB_JIT off, always and on (the new default): 3798 lines, crc32c 26c47ab8, the same bytes as pass 1 (cksum 348534461); sum.pasm with PLATODB_JIT unset compiled after 60000 instructions. check-listings.py on the Mac: ch24-testing.md against tag ch24, 0 listing problem(s). Not done here: the earlier chapters' run.sh (the writer ran chapters 2 to 23's run.sh on the Mac at the chapter 24 build, results/raw/ch24-earlier-mac.txt, before the threshold change), the fuzzing and sqllogictest campaigns (the writer's runs on db24/db24s are recorded), Elle (Java), the longer runs of ch24-longer-mac.txt.
+#### setup: code/lab/setup-vm.sh dbv19 (its output; the sqlite.org zip copied first)
+dbv20 is up
+kernel 7.0.0-1021-gcp
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+3.54.1 2026-10-16
+psycopg 3.1.17
+fio-3.36
+perf version 7.0.14
+exit 0
+#### pass 1: ~/ch24.log (the script ~/v24.sh, listed at the end)
+# VM dbv19, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-08 01:50 UTC
+== machine
+$ nproc; lscpu | grep "Model name"; free -m | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         630        4925          22        2677        7303
+Ubuntu 24.04.5 LTS
+x86_64
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+== tools
+$ rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; psql --version; sqlite3 --version | cut -d' ' -f1-2; hyperfine --version
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+3.54.1 2026-10-16
+hyperfine 1.18.0
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy -D warnings
+$ cargo clippy -q --locked --workspace --all-targets -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked -p platodb-cli -p platodb-conformance --all-targets --features jit -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target wasm32-wasip2 -- -D warnings
+[exit 0]
+== ./build.sh (log ~/build24.txt; summed and the chapter 24 tests shown)
+$ cd /home/user/code/ch24-testing && ./build.sh > ~/build24.txt 2>&1; s=$?; tail -1 ~/build24.txt; exit $s
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+[exit 0]
+$ awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}" ~/build24.txt
+192 passed, 0 failed, 0 ignored
+[exit 0]
+$ grep -E "^test (an_index|a_spilled|found_by|every_case|group_tables)" ~/build24.txt
+test a_spilled_sort_gives_the_same_rows ... ok
+test found_by_the_fuzzer ... ok
+test an_index_changes_no_answer ... ok
+test a_spilled_sort_is_the_same_sort ... ok
+test every_case_gives_the_expected_bytes ... ok
+test group_tables_and_top_n_give_the_same_results ... ok
+[exit 0]
+== PostgreSQL 19 for run.sh: a role and database for this login (peer auth on the socket)
+$ sudo -u postgres createuser -s $(whoami) 2>&1; createdb $(whoami) 2>&1; psql -X -A -t -d "host=/var/run/postgresql dbname=$(whoami)" -c "SELECT version()"
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+[exit 0]
+== ./run.sh (PG set, wasmtime on the PATH, WORK=/mnt/ssd/ch24)
+$ cd /home/user/code/ch24-testing && PG="host=/var/run/postgresql dbname=$(whoami)" WORK=/mnt/ssd/ch24 ./run.sh > ~/run24.txt 2>&1; s=$?; cat ~/run24.txt; exit $s
+== 20,000 random queries, seed 1, three oracles
+random SQL: seed 1, 400 databases, 20000 queries
+setup statements that failed: 22012 5
+tlp    agree  19628, disagree 0, errors: 22012 372
+norec  agree  19742, disagree 0, errors: 22012 258
+limit  agree  13208, disagree 0, errors: 22012 107
+transcript: 53320 lines, crc32c 21dedd2a
+== the same queries with every program compiled by the JIT
+transcript: 53320 lines, crc32c 21dedd2a
+interpreted and compiled: the same 53320 lines
+== the same queries, wasm32-wasip2 build
+transcript: 53320 lines, crc32c 21dedd2a
+native and wasm32-wasip2: the same lines
+== 2,000 random databases against SQLite and PostgreSQL, seed 24
+platodb against SQLite 3.54.1: seed 24, 2000 queries
+40 databases, 3427 statements compared: 3427 the same, 0 different
+against PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1): 3427 statements compared: 3427 the same, 0 different; setup errors: 0
+== property tests (proptest)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.13s
+== the deterministic simulation: 200 rounds, seed 1
+simulation: seed 1, 200 rounds, 600 lives with a fault armed, 15764 commits
+  read fails   errors: 58030 102
+  read lies    errors: XX001 6
+  write fails  errors: 58030 120
+  sync fails   errors: 58030 120
+  lives whose fault never came: 132
+power cuts: unsynced writes kept 26, lost 33, torn 40
+after recovery: 600 checks passed; commits in doubt found 13, not found 217
+broken promises: 0
+== three connections against a model of isolation: 100 rounds, seed 24
+transactions: seed 24, 100 rounds of 3 connections, 20000 statements, 2440 commits
+outcomes the model predicted: 25P02 1973, 40001 137, 55P03 1341, ok 11216, rows 5333
+differences from the model: 0
+== the fuzz targets' seed inputs and the inputs kept in fuzz/regress
+seeds: format 43, program 136, asm 136, sql 575, file 2
+1 inputs replayed
+892 more from seeds
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+== the conformance suite, with sql/found.sql
+  sql/update.sql        23 statements pass
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+[exit 0]
+== run.sh against results/raw/ch24-run-mac.txt (its header, command and exit lines left out)
+$ sed -e 1,2d -e "\$d" ~/ch24-run-mac.txt > ~/run24-mac.txt; diff ~/run24-mac.txt ~/run24.txt; wc -l ~/run24-mac.txt ~/run24.txt
+17c17
+< against PostgreSQL 19.0 (Homebrew): 3427 statements compared: 3427 the same, 0 different; setup errors: 0
+---
+> against PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1): 3427 statements compared: 3427 the same, 0 different; setup errors: 0
+19c19
+< test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.57s
+---
+> test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.13s
+38c38
+< test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+---
+> test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+  42 /home/user/run24-mac.txt
+  42 /home/user/run24.txt
+  84 total
+[exit 0]
+== the random SQL transcripts: the same bytes three ways
+$ cd /mnt/ssd/ch24/run && wc -l random*.txt && cksum random*.txt
+  53320 random-jit.txt
+  53320 random-wasm.txt
+  53320 random.txt
+ 159960 total
+4109151086 1789042 random-jit.txt
+4109151086 1789042 random-wasm.txt
+4109151086 1789042 random.txt
+[exit 0]
+== the suite: interpreted, compiled (PLATODB_JIT=always), and the wasm32-wasip2 build
+$ cd /mnt/ssd/ch24/run && PLATODB_JIT=always /home/user/code/platodb/target/release/platodb-conformance ~/code/platodb/conformance --transcript suite-jit.txt | tail -2 && cmp suite.txt suite-jit.txt && echo same
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+same
+[exit 0]
+$ cd /mnt/ssd/ch24/run && wasmtime run --dir /home/user/code/platodb/conformance::conformance --dir /mnt/ssd/ch24/run::work ~/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm conformance --transcript work/suite-wasm.txt | tail -2 && cmp suite.txt suite-wasm.txt && echo same; cksum suite*.txt
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+same
+348534461 143792 suite-jit.txt
+348534461 143792 suite-wasm.txt
+348534461 143792 suite.txt
+[exit 0]
+== the eight bugs' regression cases: found.sql in the suite (bugs 1-3 and ALL), fuzz/regress (bug 7), the simulation (bugs 4-6), the interpreter fix (bug 8, the step condition)
+$ cd /mnt/ssd/ch24/run && /home/user/code/platodb/target/release/platodb-conformance ~/code/platodb/conformance --transcript /dev/null | grep -E "found|cases"
+  sql/found.sql         23 statements pass
+44 files, 856 cases: all pass
+[exit 0]
+$ grep -c . ~/code/platodb/conformance/sql/found.sql; ls -l ~/code/platodb/fuzz/regress/format
+33
+total 4
+-rw-r--r-- 1 user user 105 Dec  8 01:50 run-length-overflow
+[exit 0]
+$ grep -E "1 inputs replayed|more from|test result" ~/run24.txt
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.13s
+1 inputs replayed
+892 more from seeds
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.86s
+[exit 0]
+$ grep -n -B1 -A3 "self.checked" ~/code/platodb/platodb-vm/src/interp.rs | head -12
+579-            shape: shape(self.p),
+580:            checked: self.checked,
+581-            fuel: self.fuel,
+582-            budget: self.budget,
+583-            regs: self.regs,
+--
+813-        };
+814:        if self.checked || self.trace || self.profile.is_some() {
+815-            return false;
+816-        }
+817-        let p = self.p;
+--
+[exit 0]
+== README: round 162 of seed 1 alone (the checkpoint bug's first round)
+$ /home/user/code/platodb/target/release/platodb-conformance --sim 1 1 162
+simulation: seed 1, 1 rounds, 3 lives with a fault armed, 63 commits
+  read fails   errors: none
+  read lies    errors: none
+  write fails  errors: 58030 1
+  sync fails   errors: 58030 1
+  lives whose fault never came: 1
+power cuts: unsynced writes kept 0, lost 0, torn 0
+after recovery: 3 checks passed; commits in doubt found 0, not found 2
+broken promises: 0
+[exit 0]
+== done
+== the script
+$ cat v24.sh
+#!/bin/bash
+# Verifier's pass for chapter 24 on dbv19 (tag ch24 pushed fresh): fmt,
+# clippy -D warnings (the workspace natively and for wasm32-wasip2;
+# platodb-cli and platodb-conformance with the feature jit), build.sh,
+# the tests summed, run.sh with PG (a local PostgreSQL 19) and wasmtime
+# on the PATH, WORK on the Local SSD, its output against
+# results/raw/ch24-run-mac.txt, the transcripts' bytes, the suite with
+# the JIT always and on wasm32-wasip2, the eight bugs' regression cases,
+# and README's replay of round 162. Every step prints its command and exit.
+cd ~/code/platodb
+step() { echo "== $1"; }
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+H=$HOME/code/ch24-testing
+W=/mnt/ssd/ch24
+T=$HOME/code/platodb/target/release
+step machine
+r 'nproc; lscpu | grep "Model name"; free -m | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code'
+step tools
+r "rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; psql --version; sqlite3 --version | cut -d' ' -f1-2; hyperfine --version"
+step 'cargo fmt --all --check'
+r 'cargo fmt --all --check'
+step 'cargo clippy -D warnings'
+r 'cargo clippy -q --locked --workspace --all-targets -- -D warnings'
+r 'cargo clippy -q --locked -p platodb-cli -p platodb-conformance --all-targets --features jit -- -D warnings'
+r 'cargo clippy -q --locked --workspace --all-targets --target wasm32-wasip2 -- -D warnings'
+step './build.sh (log ~/build24.txt; summed and the chapter 24 tests shown)'
+r "cd $H && ./build.sh > ~/build24.txt 2>&1; s=\$?; tail -1 ~/build24.txt; exit \$s"
+r 'awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}" ~/build24.txt'
+r 'grep -E "^test (an_index|a_spilled|found_by|every_case|group_tables)" ~/build24.txt'
+step 'PostgreSQL 19 for run.sh: a role and database for this login (peer auth on the socket)'
+r 'sudo -u postgres createuser -s $(whoami) 2>&1; createdb $(whoami) 2>&1; psql -X -A -t -d "host=/var/run/postgresql dbname=$(whoami)" -c "SELECT version()"'
+step "./run.sh (PG set, wasmtime on the PATH, WORK=$W)"
+r "cd $H && PG=\"host=/var/run/postgresql dbname=\$(whoami)\" WORK=$W ./run.sh > ~/run24.txt 2>&1; s=\$?; cat ~/run24.txt; exit \$s"
+step 'run.sh against results/raw/ch24-run-mac.txt (its header, command and exit lines left out)'
+r 'sed -e 1,2d -e "\$d" ~/ch24-run-mac.txt > ~/run24-mac.txt; diff ~/run24-mac.txt ~/run24.txt; wc -l ~/run24-mac.txt ~/run24.txt'
+step 'the random SQL transcripts: the same bytes three ways'
+r "cd $W/run && wc -l random*.txt && cksum random*.txt"
+step 'the suite: interpreted, compiled (PLATODB_JIT=always), and the wasm32-wasip2 build'
+r "cd $W/run && PLATODB_JIT=always $T/platodb-conformance ~/code/platodb/conformance --transcript suite-jit.txt | tail -2 && cmp suite.txt suite-jit.txt && echo same"
+r "cd $W/run && wasmtime run --dir $HOME/code/platodb/conformance::conformance --dir $W/run::work ~/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm conformance --transcript work/suite-wasm.txt | tail -2 && cmp suite.txt suite-wasm.txt && echo same; cksum suite*.txt"
+step "the eight bugs' regression cases: found.sql in the suite (bugs 1-3 and ALL), fuzz/regress (bug 7), the simulation (bugs 4-6), the interpreter fix (bug 8, the step condition)"
+r "cd $W/run && $T/platodb-conformance ~/code/platodb/conformance --transcript /dev/null | grep -E \"found|cases\""
+r "grep -c . ~/code/platodb/conformance/sql/found.sql; ls -l ~/code/platodb/fuzz/regress/format"
+r "grep -E \"1 inputs replayed|more from|test result\" ~/run24.txt"
+r "grep -n -B1 -A3 \"self.checked\" ~/code/platodb/platodb-vm/src/interp.rs | head -12"
+step "README: round 162 of seed 1 alone (the checkpoint bug's first round)"
+r "$T/platodb-conformance --sim 1 1 162"
+step done
+#### pass 2: ~/ch24b.log, after the fix of 1afb4a8 (the script ~/v24b.sh, listed at the end)
+# VM dbv19, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-08 02:23 UTC
+== the change
+$ grep -n "pub const AFTER" platodb-jit/src/lib.rs; grep -rn "60,000" ../ch23-jit/run.sh ../ch23-jit/run.ps1 ../ch23-jit/README.md ../ch23-jit/timing.sh
+25:pub const AFTER: u64 = 60_000;
+../ch23-jit/run.sh:86:    echo "-- this plan, compiled after 60,000 instructions (the default)"
+../ch23-jit/run.ps1:72:    '-- this plan, compiled after 60,000 instructions (the default)'
+../ch23-jit/README.md:28:  `PLATODB_JIT=off|on|always|N` (on: compile a program once its runs have executed 60,000 instructions),
+../ch23-jit/timing.sh:14:# 60,000 instructions). Then sum.pasm interpreted and compiled, and
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy -D warnings
+$ cargo clippy -q --locked --workspace --all-targets -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked -p platodb-cli -p platodb-conformance --all-targets --features jit -- -D warnings
+[exit 0]
+== ./build.sh (log ~/build24b.txt)
+$ cd /home/user/code/ch24-testing && ./build.sh > ~/build24b.txt 2>&1; s=$?; tail -1 ~/build24b.txt; exit $s
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+[exit 0]
+$ awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}" ~/build24b.txt
+192 passed, 0 failed, 0 ignored
+[exit 0]
+== the suite: interpreted, compiled always, the default (on), against pass 1
+$ rm -rf /mnt/ssd/ch24b; mkdir -p /mnt/ssd/ch24b; cd /mnt/ssd/ch24b && for j in off always on; do PLATODB_JIT=$j /home/user/code/platodb/target/release/platodb-conformance ~/code/platodb/conformance --transcript suite-$j.txt | tail -2; done; cksum suite-*.txt /mnt/ssd/ch24/run/suite.txt
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 0 programs compiled; 0 of the runs' 243254 instructions ran as compiled code, entered 0 times
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 418 programs compiled; 133756 of the runs' 243254 instructions ran as compiled code, entered 24119 times
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 2 programs compiled; 46667 of the runs' 243254 instructions ran as compiled code, entered 6668 times
+348534461 143792 suite-always.txt
+348534461 143792 suite-off.txt
+348534461 143792 suite-on.txt
+348534461 143792 /mnt/ssd/ch24/run/suite.txt
+[exit 0]
+== the default threshold at work: sum.pasm (4,000,005 instructions) with PLATODB_JIT unset
+$ cd /mnt/ssd/ch24b && /home/user/code/platodb/target/release/platodb init sum.db >/dev/null && PLATODB_TRACE=jit /home/user/code/platodb/target/release/platodb run sum.db /home/user/code/ch23-jit/sum.pasm 2>&1 | tail -3
+jit: compiled sum after 60000 instructions: 8 of 9 instructions in 2 blocks, 822 bytes of WebAssembly (364 instructions), wasmtime (Cranelift)
+(333333833333500000)
+1 row, 0 changes, 4000005 instructions, 3940004 of them compiled (entered 1 time)
+[exit 0]
+== done
+== the script
+$ cat v24b.sh
+#!/bin/bash
+# Verifier's pass 2 on dbv19: the fixes commit (platodb_jit::AFTER
+# 40,000 -> 60,000, from the break-even measured in the timing pass)
+# pushed on top of tag ch24: fmt, clippy -D warnings (natively; the CLI
+# and conformance with jit), build.sh, the tests summed, the suite
+# interpreted, compiled always and by the default threshold, against
+# pass 1's transcript, and the default threshold seen at work on sum.pasm.
+cd ~/code/platodb
+step() { echo "== $1"; }
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+H=$HOME/code/ch24-testing
+T=$HOME/code/platodb/target/release
+W=/mnt/ssd/ch24b
+step 'the change'
+r 'grep -n "pub const AFTER" platodb-jit/src/lib.rs; grep -rn "60,000" ../ch23-jit/run.sh ../ch23-jit/run.ps1 ../ch23-jit/README.md ../ch23-jit/timing.sh'
+step 'cargo fmt --all --check'
+r 'cargo fmt --all --check'
+step 'cargo clippy -D warnings'
+r 'cargo clippy -q --locked --workspace --all-targets -- -D warnings'
+r 'cargo clippy -q --locked -p platodb-cli -p platodb-conformance --all-targets --features jit -- -D warnings'
+step './build.sh (log ~/build24b.txt)'
+r "cd $H && ./build.sh > ~/build24b.txt 2>&1; s=\$?; tail -1 ~/build24b.txt; exit \$s"
+r 'awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}" ~/build24b.txt'
+step 'the suite: interpreted, compiled always, the default (on), against pass 1'
+r "rm -rf $W; mkdir -p $W; cd $W && for j in off always on; do PLATODB_JIT=\$j $T/platodb-conformance ~/code/platodb/conformance --transcript suite-\$j.txt | tail -2; done; cksum suite-*.txt /mnt/ssd/ch24/run/suite.txt"
+step 'the default threshold at work: sum.pasm (4,000,005 instructions) with PLATODB_JIT unset'
+r "cd $W && $T/platodb init sum.db >/dev/null && PLATODB_TRACE=jit $T/platodb run sum.db $HOME/code/ch23-jit/sum.pasm 2>&1 | tail -3"
+step done

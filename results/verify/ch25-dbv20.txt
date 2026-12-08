@@ -1,0 +1,664 @@
+# Verification of chapter 25 on lab VM dbv20 (fresh e2-standard-4, x86-64, made with code/lab/free-vm.sh dbv20 e2-standard-4 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f, as inside-vm-setup.sh expects), and copied to the VM first with copy-to.sh; setup ran clean). Tag ch25 (91c758f) checked out in a worktree and pushed fresh with code/lab/push.sh dbv20 platodb ch25-plugins. Pass 1 (~/v25.sh under flock, setsid nohup, log ~/ch25.log): fmt clean (workspace and plugins); clippy -D warnings clean for the workspace natively, with platodb-cli/jit,plugin, platodb-conformance/jit and platodb/capi, for platodb-cli with jit,plugin, for platodb with capi, and for the plugins (wasm32-unknown-unknown). FINDING (not fixed): cargo clippy --workspace --target wasm32-wasip2 and --target wasm32-unknown-unknown now stop in wasmtime 51.0.1 (E0432 sys::mmap), because platodb-plugin depends on wasmtime on every target while platodb-jit gates it with cfg(not(target_family = "wasm")); no book script builds the workspace for a wasm target (every wasm build uses -p), and the chapter does not claim it; gating it like platodb-jit would add lines to platodb-plugin/src/lib.rs and change the chapter's line counts. build.sh exit 0: 199 passed, 0 failed, 0 ignored (the seven of platodb-plugin/tests/sandbox.rs among them). run.sh (WORK=~/work25) exit 0, its 151 lines identical to results/raw/ch25-run-mac.txt (header and EXIT line left out) apart from (a) wc's column width for the plugin sizes (the sizes themselves equal: 53442, 17965, 17469, 18266, 18458, 125600 total), (b) the command line's sizes, 4643184 plain, 20329640 with the JIT, 20509112 with JIT and plugins (Mac arm64: 4005984, 15134480, 15296960), and (c) FUEL DIFFERS: the pipeline request 183760 fuel (Mac 200145) and snoop.wasm's trap after 1737 fuel (Mac 18122): both exactly 16385 lower, the instantiation cost the Mac's sandbox test showed (pass 2: a_good_plugin_answers prints fuel 8 here, 16393 on the Mac per warstories-ch25.md); so matched exactly: pipeline 93 instructions, ('Miva', 'Pune'), 330 bytes in, 992 out, 1179648 bytes of memory; GRAPH_TABLE 98 instructions; two hops 4 rows / 537; the scan 12 rows / 75112; the three 42601 messages; 54000, 38000, 53200, 42501, 42501, 24000 (instruction 3); check ok, 183560 keys; 10000 users; the suite 44 files, 856 cases, all pass, 3798 lines, crc32c 26c47ab8, interpreted = JIT (418 programs, 133756 of 243254, 24119 entries) = wasm32-wasip2 under wasmtime; 57080 lines of Rust, 89 conformance files, 8/15/51 unsafe blocks with as many SAFETY comments, clippy's undocumented_unsafe_blocks 0, the forbid/deny lists. Chapter 24's verifier moved tag ch24 to 1afb4a8 (AFTER = 60_000); cherry-picked onto ch25 as cb97447 (tag ch25 moved). Pass 2 (~/v25b.sh, that tree pushed fresh): fmt and clippy (workspace with jit, plugin, capi) clean, build.sh 199 passed, run.sh exit 0 and identical to pass 1 except platodb-jit 1592 lines, all 57082 lines of Rust and platodb-jit's size 20329632 (total 45481928); the suite both ways the same 3798 lines, crc32c 26c47ab8, the same JIT totals (PLATODB_JIT=always ignores the threshold). Text fixes in ch25-plugins.md: pipeline/src/lib.rs is 486 lines (text said 481; wc -l at the tag), the fuel paragraph of 25.6 and the snoop sentence of 25.7 (host-dependent start-up fuel), 57,080 -> 57,082 (figure caption, 25.10, What we learned; figures/src/ch25.py still says 1590 and 57,080), LINUX-VERIFY replaced. check-listings.py on the Mac: main's ch25-plugins.md against the ch25 tree, 0 listing problem(s). Every What we learned bullet backed: no imports refused (sandbox test imports_are_refused), 54000/53200 stops, a fresh instance per request (Plugin::compile), the verifier's 24000 and admit's two 42501s, the pipeline's same row from 7 edges, 57082 lines / 74 unsafe blocks / 856 cases byte for byte, the wins and losses (chapter tables, not rerun here).
+#### setup: code/lab/setup-vm.sh dbv20 (its output; the sqlite.org zip copied first)
+dbv20 is up
+kernel 7.0.0-1021-gcp
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+3.54.1 2026-10-16
+psycopg 3.1.17
+fio-3.36
+perf version 7.0.14
+exit 0
+# VM dbv20, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-08 02:45 UTC
+#### pass 1: tag ch25 91c758f, ~/ch25.log (~/v25.sh)
+== machine
+$ nproc; lscpu | grep "Model name"; free -m | head -2; lsb_release -ds; uname -m
+4
+Model name:                              Intel(R) Xeon(R) CPU @ 2.20GHz
+               total        used        free      shared  buff/cache   available
+Mem:           15985         710       12157          22        3458       15275
+Ubuntu 24.04.5 LTS
+x86_64
+[exit 0]
+== tools
+$ rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr "
+" " "; echo; wasmtime --version
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/home/user/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+[exit 0]
+== cargo fmt --all --check (workspace, plugins)
+$ cargo fmt --all --check
+[exit 0]
+$ cd ~/code/ch25-plugins/plugins && cargo fmt --all --check
+[exit 0]
+== cargo clippy -D warnings
+$ cargo clippy -q --locked --workspace --all-targets -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --features platodb-cli/jit,platodb-cli/plugin,platodb-conformance/jit,platodb/capi -- -D warnings
+warning: unused dependency `platodb-conformance`
+  --> platodb-web/Cargo.toml:26:1
+   |
+26 | platodb-conformance = { path = "../platodb-conformance", optional = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `platodb-conformance`
+[exit 0]
+$ cargo clippy -q --locked -p platodb-cli --all-targets --features jit,plugin -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked -p platodb --all-targets --features capi -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target wasm32-wasip2 -- -D warnings
+error[E0432]: unresolved import `crate::runtime::vm::sys::mmap`
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm.rs:118:34
+    |
+118 | pub use crate::runtime::vm::sys::mmap::open_file_for_mmap;
+    |                                  ^^^^ could not find `mmap` in `sys`
+    |
+note: found an item that was configured out
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm/sys/custom/mod.rs:18:9
+    |
+ 17 | #[cfg(has_virtual_memory)]
+    |       ------------------ the item is gated here
+ 18 | pub mod mmap;
+    |         ^^^^
+
+error[E0433]: cannot find type `Mmap` in this scope
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm/mmap_vec.rs:195:20
+    |
+195 |         let mmap = Mmap::from_file(Arc::clone(&file))
+    |                    ^^^^ use of undeclared type `Mmap`
+
+error[E0599]: no variant, associated function, or constant named `new_mmap` found for enum `MmapVec` in the current scope
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm/mmap_vec.rs:198:21
+    |
+ 35 | pub enum MmapVec {
+    | ---------------- variant, associated function, or constant `new_mmap` not found for this enum
+...
+198 |         Ok(MmapVec::new_mmap(mmap, len))
+    |                     ^^^^^^^^ variant, associated function, or constant not found in `MmapVec`
+    |
+note: if you're trying to build a new `MmapVec` consider using one of the following associated functions:
+      MmapVec::new_alloc
+      MmapVec::new_externally_owned
+      MmapVec::with_capacity_and_alignment
+      MmapVec::from_slice
+      and 3 others
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm/mmap_vec.rs:69:5
+    |
+ 69 |     fn new_alloc(len: usize, alignment: usize) -> Result<MmapVec, OutOfMemory> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+ 81 |     fn new_externally_owned(memory: NonNull<[u8]>) -> MmapVec {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+ 92 |     pub fn with_capacity_and_alignment(size: usize, alignment: usize) -> Result<MmapVec> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+109 |     pub fn from_slice(slice: &[u8]) -> Result<MmapVec> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Some errors have detailed explanations: E0432, E0433, E0599.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `wasmtime` (lib) due to 3 previous errors
+[exit 101]
+$ cargo clippy -q --locked --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings
+error[E0432]: unresolved import `crate::runtime::vm::sys::mmap`
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm.rs:118:34
+    |
+118 | pub use crate::runtime::vm::sys::mmap::open_file_for_mmap;
+    |                                  ^^^^ could not find `mmap` in `sys`
+    |
+note: found an item that was configured out
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm/sys/custom/mod.rs:18:9
+    |
+ 17 | #[cfg(has_virtual_memory)]
+    |       ------------------ the item is gated here
+ 18 | pub mod mmap;
+    |         ^^^^
+
+error[E0433]: cannot find type `Mmap` in this scope
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm/mmap_vec.rs:195:20
+    |
+195 |         let mmap = Mmap::from_file(Arc::clone(&file))
+    |                    ^^^^ use of undeclared type `Mmap`
+
+error[E0599]: no variant, associated function, or constant named `new_mmap` found for enum `MmapVec` in the current scope
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm/mmap_vec.rs:198:21
+    |
+ 35 | pub enum MmapVec {
+    | ---------------- variant, associated function, or constant `new_mmap` not found for this enum
+...
+198 |         Ok(MmapVec::new_mmap(mmap, len))
+    |                     ^^^^^^^^ variant, associated function, or constant not found in `MmapVec`
+    |
+note: if you're trying to build a new `MmapVec` consider using one of the following associated functions:
+      MmapVec::new_alloc
+      MmapVec::new_externally_owned
+      MmapVec::with_capacity_and_alignment
+      MmapVec::from_slice
+      and 3 others
+   --> /home/user/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wasmtime-51.0.1/src/runtime/vm/mmap_vec.rs:69:5
+    |
+ 69 |     fn new_alloc(len: usize, alignment: usize) -> Result<MmapVec, OutOfMemory> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+ 81 |     fn new_externally_owned(memory: NonNull<[u8]>) -> MmapVec {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+ 92 |     pub fn with_capacity_and_alignment(size: usize, alignment: usize) -> Result<MmapVec> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+109 |     pub fn from_slice(slice: &[u8]) -> Result<MmapVec> {
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Some errors have detailed explanations: E0432, E0433, E0599.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `wasmtime` (lib) due to 3 previous errors
+[exit 101]
+$ cd ~/code/ch25-plugins/plugins && cargo clippy -q --locked --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings
+[exit 0]
+== build.sh
+$ cd ~/code/ch25-plugins && ./build.sh > ~/build25.log 2>&1
+[exit 0]
+$ grep "^test result" ~/build25.log | awk "{p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"
+199 passed, 0 failed, 0 ignored
+[exit 0]
+$ grep -c "^test .* ok$" ~/build25.log; grep -E "^test .*(FAILED|ignored)" ~/build25.log; tail -3 ~/build25.log
+199
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.35s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.57s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.76s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.48s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 81.33s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.42s
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.54s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.87s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.91s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.55s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.35s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.03s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 14.55s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.23s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.95s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.14s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+   Compiling spin v0.1.0 (/home/user/code/ch25-plugins/plugins/spin)
+   Compiling hog v0.1.0 (/home/user/code/ch25-plugins/plugins/hog)
+    Finished `release` profile [optimized] target(s) in 4.07s
+[exit 0]
+$ grep -E "^test " ~/build25.log | grep sandbox; grep -A12 "Running tests/sandbox.rs" ~/build25.log
+     Running tests/sandbox.rs (target/debug/build/platodb-plugin/8487f879aed109e3/out/sandbox-8487f879aed109e3)
+
+running 7 tests
+test a_good_plugin_answers ... ok
+test an_answer_outside_memory_is_refused ... ok
+test a_loop_runs_out_of_fuel ... ok
+test growing_past_the_limit_stops ... ok
+test only_shown_tables_and_only_reads ... ok
+test imports_are_refused ... ok
+test memory_outside_is_a_trap ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+[exit 0]
+== run.sh
+$ cd ~/code/ch25-plugins && WORK=$HOME/work25 ./run.sh > ~/run25.txt 2>&1
+[exit 0]
+$ cat ~/run25.txt
+== the plugins
+ 53442 pipeline.wasm
+ 17965 spin.wasm
+ 17469 snoop.wasm
+ 18266 hog.wasm
+ 18458 liar.wasm
+125600 total
+== the social app, 10,000 users
+analyzed follows (55535 rows), platodb_graph (1 rows), posts (25232 rows), profiles (10000 rows), users (10000 rows)
+== a pipeline: its program
+.program pipeline
+.reg r0 bytes
+.reg r1 bytes
+.reg r2 int
+.reg r3 bytes
+.reg r4 int
+.reg r5 bytes
+.reg r6 int
+.reg r7 bytes
+.reg r8 bytes
+.reg r9 bytes
+.reg r10 text
+.reg r11 text
+.reg r12 bool
+.reg r13 text
+.reg r14 text
+.const k0 42
+.const k1 'Pune'
+.cursor c0 users read
+.sorter c1
+.cursor c2 follows read
+.cursor c3 users read
+.result name text
+.result city text
+
+        begin read
+        open c0
+        open c2
+        open c3
+        load r2, k0
+        make_key r3, r2..r2
+        seek_eq c0, r3, done
+        key r0, c0
+        value r1, c0
+        key_column r4, r0, 0
+        expand c1, c2, r4
+        first c1, done
+edge1:  key r5, c1
+        key_column r6, r5, 1
+        make_key r7, r6..r6
+        seek_eq c3, r7, next2
+        key r8, c3
+        value r9, c3
+        column r10, r9, 1
+        load r11, k1
+        eq r12, r10, r11
+        jump_if_not r12, next2
+        column r13, r9, 0
+        column r14, r9, 1
+        emit r13..r14
+next2:  next c1, edge1
+done:   halt
+== run, with what the plugin was shown and what it cost
+plugin pipeline.wasm was shown: table follows src:int:k0 dst:int:k1 since:timestamp:v0
+plugin pipeline.wasm was shown: table posts id:int:k0 author:int:v0 at:timestamp:v1 text:text:v2
+plugin pipeline.wasm was shown: table profiles id:int:k0 doc:json:v0
+plugin pipeline.wasm was shown: table users id:int:k0 name:text:v0 city:text:v1 joined:timestamp:v2
+plugin pipeline.wasm was shown: edge follows users users
+plugin pipeline.wasm: 330 bytes in, 992 bytes out, 183760 fuel, 1179648 bytes of memory
+('Miva', 'Pune')
+1 row, 0 changes, 93 instructions, 7 pairs sorted, 7 edges expanded
+== the same question in SQL
+columns: name text, city text
+('Miva', 'Pune')
+1 row, 0 changes, 98 instructions, 7 pairs sorted, 7 edges expanded
+== two hops, and a scan
+(6886, 'Pepe')
+(48, 'Oror')
+(23, 'Suub')
+(5295, 'Vaka')
+4 rows, 0 changes, 537 instructions, 47 pairs sorted, 47 edges expanded
+(2, 'Kazu')
+(3, 'Milo')
+(8, 'Teor')
+(10, 'Pemi')
+(14, 'Ubel')
+(16, 'Isra')
+(19, 'Orub')
+(34, 'Isan')
+(39, 'Dizu')
+(42, 'Anub')
+(47, 'Teva')
+(52, 'Tepe')
+12 rows, 0 changes, 75112 instructions
+== mistakes in a request
+platodb: error 42601: no stage "wher"; the stages are where, follow, select
+platodb: error 42601: column "joined" is of type timestamp but the value is int
+platodb: error 42601: follows leads from users, not from posts
+== plugins that misbehave
+platodb: error 54000: plugin spin.wasm used up its fuel of 10000000
+platodb: error 38000: plugin snoop.wasm stopped: wasm trap: out of bounds memory access, after 1737 fuel
+platodb: error 53200: plugin hog.wasm asked for 1074987008 bytes of memory; its limit is 16777216
+platodb: error 42501: the plugin's program opens c0 on users to write; a plugin may only read
+platodb: error 42501: the plugin's program reads sessions, which the plugin was not shown
+platodb: plugin liar.wasm's program: rejected 24000: instruction 3 (key r0, c1): cursor c1 is not open
+-- the database after them
+social.db: ok, 183560 keys, height 3; pages: 1374 tree, 0 overflow, 0 free
+(10000)
+1 row, 0 changes, 20009 instructions
+('Miva', 'Pune')
+1 row, 0 changes, 93 instructions, 7 pairs sorted, 7 edges expanded
+== the conformance suite, interpreted, then compiled
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 0 programs compiled; 0 of the runs' 243254 instructions ran as compiled code, entered 0 times
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 418 programs compiled; 133756 of the runs' 243254 instructions ran as compiled code, entered 24119 times
+interpreted and compiled: the same 3798 lines
+-- the same suite, wasm32-wasip2 build (interpreted)
+  sql/update.sql        23 statements pass
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+native compiled and wasm interpreted: the same lines
+== the whole machine, counted
+platodb-cli 5578
+platodb-conformance 5134
+platodb-format 3830
+platodb-jit 1590
+platodb-plugin 585
+platodb-server 2281
+platodb-sql 12840
+platodb-store 7779
+platodb-vm 8867
+platodb-web 815
+platodb 7781
+all 57080 lines of Rust
+89 conformance files
+-- unsafe blocks, SAFETY comments and unsafe functions, by file
+platodb-store/src/os.rs: 8 blocks, 8 SAFETY comments, 0 unsafe functions
+platodb-web/src/abi.rs: 15 blocks, 15 SAFETY comments, 2 unsafe functions
+platodb/src/capi.rs: 51 blocks, 51 SAFETY comments, 31 unsafe functions
+-- clippy: unsafe blocks without a SAFETY comment
+0
+-- crates whose root forbids unsafe code, and those that deny it
+platodb-cli platodb-conformance platodb-format platodb-jit platodb-plugin platodb-server platodb-sql platodb-vm 
+platodb-store platodb-web platodb 
+-- the command line: plain, with the JIT, with the JIT and plugins
+ 4643184 platodb-plain
+20329640 platodb-jit
+20509112 platodb
+45481936 total
+[exit 0]
+== DONE
+#### pass 2: tag ch25 cb97447 (91c758f + chapter 24 fix 1afb4a8, AFTER = 60_000), ~/ch25b.log (~/v25b.sh)
+$ grep -n "pub const AFTER" platodb-jit/src/lib.rs
+25:pub const AFTER: u64 = 60_000;
+[exit 0]
+== fmt-clippy
+$ cargo fmt --all --check
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --features platodb-cli/jit,platodb-cli/plugin,platodb-conformance/jit,platodb/capi -- -D warnings
+warning: unused dependency `platodb-conformance`
+  --> platodb-web/Cargo.toml:26:1
+   |
+26 | platodb-conformance = { path = "../platodb-conformance", optional = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `platodb-conformance`
+[exit 0]
+== build.sh
+$ cd ~/code/ch25-plugins && ./build.sh > ~/build25b.log 2>&1
+[exit 0]
+$ grep "^test result" ~/build25b.log | awk "{p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"
+199 passed, 0 failed, 0 ignored
+[exit 0]
+$ grep -A10 "Running tests/sandbox.rs" ~/build25b.log; tail -3 ~/build25b.log
+     Running tests/sandbox.rs (target/debug/build/platodb-plugin/8487f879aed109e3/out/sandbox-8487f879aed109e3)
+
+running 7 tests
+test a_good_plugin_answers ... ok
+test an_answer_outside_memory_is_refused ... ok
+test growing_past_the_limit_stops ... ok
+test a_loop_runs_out_of_fuel ... ok
+test only_shown_tables_and_only_reads ... ok
+test imports_are_refused ... ok
+test memory_outside_is_a_trap ... ok
+
+   Compiling hog v0.1.0 (/home/user/code/ch25-plugins/plugins/hog)
+   Compiling spin v0.1.0 (/home/user/code/ch25-plugins/plugins/spin)
+    Finished `release` profile [optimized] target(s) in 1.72s
+[exit 0]
+== the sandbox test that prints its fuel
+$ cargo test -q --locked -p platodb-plugin --test sandbox a_good_plugin_answers -- --nocapture 2>&1 | grep -E "fuel|test result"
+fuel 8
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.04s
+[exit 0]
+== run.sh
+$ cd ~/code/ch25-plugins && WORK=$HOME/work25b ./run.sh > ~/run25b.txt 2>&1
+[exit 0]
+$ cat ~/run25b.txt
+== the plugins
+ 53442 pipeline.wasm
+ 17965 spin.wasm
+ 17469 snoop.wasm
+ 18266 hog.wasm
+ 18458 liar.wasm
+125600 total
+== the social app, 10,000 users
+analyzed follows (55535 rows), platodb_graph (1 rows), posts (25232 rows), profiles (10000 rows), users (10000 rows)
+== a pipeline: its program
+.program pipeline
+.reg r0 bytes
+.reg r1 bytes
+.reg r2 int
+.reg r3 bytes
+.reg r4 int
+.reg r5 bytes
+.reg r6 int
+.reg r7 bytes
+.reg r8 bytes
+.reg r9 bytes
+.reg r10 text
+.reg r11 text
+.reg r12 bool
+.reg r13 text
+.reg r14 text
+.const k0 42
+.const k1 'Pune'
+.cursor c0 users read
+.sorter c1
+.cursor c2 follows read
+.cursor c3 users read
+.result name text
+.result city text
+
+        begin read
+        open c0
+        open c2
+        open c3
+        load r2, k0
+        make_key r3, r2..r2
+        seek_eq c0, r3, done
+        key r0, c0
+        value r1, c0
+        key_column r4, r0, 0
+        expand c1, c2, r4
+        first c1, done
+edge1:  key r5, c1
+        key_column r6, r5, 1
+        make_key r7, r6..r6
+        seek_eq c3, r7, next2
+        key r8, c3
+        value r9, c3
+        column r10, r9, 1
+        load r11, k1
+        eq r12, r10, r11
+        jump_if_not r12, next2
+        column r13, r9, 0
+        column r14, r9, 1
+        emit r13..r14
+next2:  next c1, edge1
+done:   halt
+== run, with what the plugin was shown and what it cost
+plugin pipeline.wasm was shown: table follows src:int:k0 dst:int:k1 since:timestamp:v0
+plugin pipeline.wasm was shown: table posts id:int:k0 author:int:v0 at:timestamp:v1 text:text:v2
+plugin pipeline.wasm was shown: table profiles id:int:k0 doc:json:v0
+plugin pipeline.wasm was shown: table users id:int:k0 name:text:v0 city:text:v1 joined:timestamp:v2
+plugin pipeline.wasm was shown: edge follows users users
+plugin pipeline.wasm: 330 bytes in, 992 bytes out, 183760 fuel, 1179648 bytes of memory
+('Miva', 'Pune')
+1 row, 0 changes, 93 instructions, 7 pairs sorted, 7 edges expanded
+== the same question in SQL
+columns: name text, city text
+('Miva', 'Pune')
+1 row, 0 changes, 98 instructions, 7 pairs sorted, 7 edges expanded
+== two hops, and a scan
+(6886, 'Pepe')
+(48, 'Oror')
+(23, 'Suub')
+(5295, 'Vaka')
+4 rows, 0 changes, 537 instructions, 47 pairs sorted, 47 edges expanded
+(2, 'Kazu')
+(3, 'Milo')
+(8, 'Teor')
+(10, 'Pemi')
+(14, 'Ubel')
+(16, 'Isra')
+(19, 'Orub')
+(34, 'Isan')
+(39, 'Dizu')
+(42, 'Anub')
+(47, 'Teva')
+(52, 'Tepe')
+12 rows, 0 changes, 75112 instructions
+== mistakes in a request
+platodb: error 42601: no stage "wher"; the stages are where, follow, select
+platodb: error 42601: column "joined" is of type timestamp but the value is int
+platodb: error 42601: follows leads from users, not from posts
+== plugins that misbehave
+platodb: error 54000: plugin spin.wasm used up its fuel of 10000000
+platodb: error 38000: plugin snoop.wasm stopped: wasm trap: out of bounds memory access, after 1737 fuel
+platodb: error 53200: plugin hog.wasm asked for 1074987008 bytes of memory; its limit is 16777216
+platodb: error 42501: the plugin's program opens c0 on users to write; a plugin may only read
+platodb: error 42501: the plugin's program reads sessions, which the plugin was not shown
+platodb: plugin liar.wasm's program: rejected 24000: instruction 3 (key r0, c1): cursor c1 is not open
+-- the database after them
+social.db: ok, 183560 keys, height 3; pages: 1374 tree, 0 overflow, 0 free
+(10000)
+1 row, 0 changes, 20009 instructions
+('Miva', 'Pune')
+1 row, 0 changes, 93 instructions, 7 pairs sorted, 7 edges expanded
+== the conformance suite, interpreted, then compiled
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 0 programs compiled; 0 of the runs' 243254 instructions ran as compiled code, entered 0 times
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 418 programs compiled; 133756 of the runs' 243254 instructions ran as compiled code, entered 24119 times
+interpreted and compiled: the same 3798 lines
+-- the same suite, wasm32-wasip2 build (interpreted)
+  sql/update.sql        23 statements pass
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+native compiled and wasm interpreted: the same lines
+== the whole machine, counted
+platodb-cli 5578
+platodb-conformance 5134
+platodb-format 3830
+platodb-jit 1592
+platodb-plugin 585
+platodb-server 2281
+platodb-sql 12840
+platodb-store 7779
+platodb-vm 8867
+platodb-web 815
+platodb 7781
+all 57082 lines of Rust
+89 conformance files
+-- unsafe blocks, SAFETY comments and unsafe functions, by file
+platodb-store/src/os.rs: 8 blocks, 8 SAFETY comments, 0 unsafe functions
+platodb-web/src/abi.rs: 15 blocks, 15 SAFETY comments, 2 unsafe functions
+platodb/src/capi.rs: 51 blocks, 51 SAFETY comments, 31 unsafe functions
+-- clippy: unsafe blocks without a SAFETY comment
+0
+-- crates whose root forbids unsafe code, and those that deny it
+platodb-cli platodb-conformance platodb-format platodb-jit platodb-plugin platodb-server platodb-sql platodb-vm 
+platodb-store platodb-web platodb 
+-- the command line: plain, with the JIT, with the JIT and plugins
+ 4643184 platodb-plain
+20329632 platodb-jit
+20509112 platodb
+45481928 total
+[exit 0]
+== DONE
+#### the scripts
+#!/bin/sh
+# Verifier's pass for chapter 25 on dbv20: fmt, clippy (workspace with jit,
+# plugin and capi features, and the plugins), build.sh (cargo test), run.sh.
+step() { echo "== $1"; }
+run() { echo "\$ $*"; sh -c "$*"; echo "[exit $?]"; }
+cd ~/code/platodb
+step machine
+run 'nproc; lscpu | grep "Model name"; free -m | head -2; lsb_release -ds; uname -m'
+step tools
+run 'rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr "\n" " "; echo; wasmtime --version'
+step 'cargo fmt --all --check (workspace, plugins)'
+run 'cargo fmt --all --check'
+run 'cd ~/code/ch25-plugins/plugins && cargo fmt --all --check'
+step 'cargo clippy -D warnings'
+run 'cargo clippy -q --locked --workspace --all-targets -- -D warnings'
+run 'cargo clippy -q --locked --workspace --all-targets --features platodb-cli/jit,platodb-cli/plugin,platodb-conformance/jit,platodb/capi -- -D warnings'
+run 'cargo clippy -q --locked -p platodb-cli --all-targets --features jit,plugin -- -D warnings'
+run 'cargo clippy -q --locked -p platodb --all-targets --features capi -- -D warnings'
+run 'cargo clippy -q --locked --workspace --all-targets --target wasm32-wasip2 -- -D warnings'
+run 'cargo clippy -q --locked --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings'
+run 'cd ~/code/ch25-plugins/plugins && cargo clippy -q --locked --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings'
+step 'build.sh'
+run 'cd ~/code/ch25-plugins && ./build.sh > ~/build25.log 2>&1'
+run 'grep "^test result" ~/build25.log | awk "{p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"'
+run 'grep -c "^test .* ok$" ~/build25.log; grep -E "^test .*(FAILED|ignored)" ~/build25.log; tail -3 ~/build25.log'
+run 'grep -E "^test " ~/build25.log | grep sandbox; grep -A12 "Running tests/sandbox.rs" ~/build25.log'
+step 'run.sh'
+run 'cd ~/code/ch25-plugins && WORK=$HOME/work25 ./run.sh > ~/run25.txt 2>&1'
+run 'cat ~/run25.txt'
+echo "== DONE"
+#!/bin/sh
+# Pass 2 for chapter 25 on dbv20: tag ch25 with chapter 24's fix
+# (AFTER = 60_000) pushed fresh: fmt, clippy, build.sh (cargo test),
+# run.sh (the suite interpreted, compiled and under wasmtime), and the
+# sandbox test's fuel line.
+step() { echo "== $1"; }
+run() { echo "\$ $*"; sh -c "$*"; echo "[exit $?]"; }
+cd ~/code/platodb
+run 'grep -n "pub const AFTER" platodb-jit/src/lib.rs'
+step fmt-clippy
+run 'cargo fmt --all --check'
+run 'cargo clippy -q --locked --workspace --all-targets --features platodb-cli/jit,platodb-cli/plugin,platodb-conformance/jit,platodb/capi -- -D warnings'
+step 'build.sh'
+run 'cd ~/code/ch25-plugins && ./build.sh > ~/build25b.log 2>&1'
+run 'grep "^test result" ~/build25b.log | awk "{p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"'
+run 'grep -A10 "Running tests/sandbox.rs" ~/build25b.log; tail -3 ~/build25b.log'
+step 'the sandbox test that prints its fuel'
+run 'cargo test -q --locked -p platodb-plugin --test sandbox a_good_plugin_answers -- --nocapture 2>&1 | grep -E "fuel|test result"'
+step 'run.sh'
+run 'cd ~/code/ch25-plugins && WORK=$HOME/work25b ./run.sh > ~/run25b.txt 2>&1'
+run 'cat ~/run25b.txt'
+echo "== DONE"
