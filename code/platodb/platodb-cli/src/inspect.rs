@@ -106,16 +106,5 @@ pub fn inspect(path: &str) -> Result<(), String> {
 
 /// One line about the WAL: its frames and what the scan at open found.
 pub fn wal_line(pager: &Pager) -> String {
-    let (h, frames, _) = pager.wal_state();
-    let r = pager.recovery();
-    if frames == 0 {
-        return format!("empty (seq {}, scan stopped: {})", h.seq, r.stop);
-    }
-    format!(
-        "{} committed by {}, seq {} (scan stopped: {})",
-        crate::kv::count(frames as u64, "frame"),
-        crate::kv::count(r.commits as u64, "commit"),
-        h.seq,
-        r.stop
-    )
+    platodb::script::wal_line(pager)
 }

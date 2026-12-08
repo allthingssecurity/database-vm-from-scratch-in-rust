@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>platodb: remove databases</title>
+<script type="module">
+// Removes the databases named in ?names=a.db,b.db from this origin's
+// OPFS (the file and its WAL) and from the IndexedDB fallback, so a
+// test starts from nothing. WebKit on macOS keeps a site's OPFS outside
+// Playwright's profile folder, so a new profile is not enough there.
+const names = (new URLSearchParams(location.search).get("names") || "").split(",").filter(Boolean);
+const gone = [];
+try {
+  const dir = await navigator.storage.getDirectory();
+  for (const n of names) {
+    for (const f of [n, `${n}-wal`]) {
+      try { await dir.removeEntry(f); gone.push(f); } catch (e) {}
+    }
+  }
+} catch (e) {}
+for (const n of names) {
+  await new Promise((ok) => {
+    const r = indexedDB.deleteDatabase(`platodb:${n}`);
+    r.onsuccess = r.onerror = r.onblocked = ok;
+  });
+}
+window.result = gone;
+</script>

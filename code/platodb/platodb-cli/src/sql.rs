@@ -79,100 +79,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         db.set_join_methods(on.0, on.1, on.2);
     }
-    // Statements end at a `;` outside quotes; if the lexer cannot read
-    // the text, it goes in whole, so the error is reported in place.
-    let stmts: Vec<String> = match platodb_sql::split(&text) {
-        Ok(s) => s.into_iter().map(|(_, t)| t.to_string()).collect(),
-        Err(_) => vec![text.trim().to_string()],
-    };
-    let mut failed = 0;
-    for st in &stmts {
-        // Chapter 19: the pages a policy build or drop took are not the
-        // statement's.
-        let before = db.page_fetches() - db.policy_page_fetches();
-        let mut out = script::Out::default();
-        let r = script::sql(&db, st, &mut out);
-        for l in &out.lines {
+    // Chapter 20: the loop over the statements, and the counts they
+    // print, live in the library, so the browser prints the same.
+    let failed = script::statements(&db, &text, pages, &mut |l, err| {
+        if err {
+            eprintln!("{l}");
+        } else {
             println!("{l}");
         }
-        match r {
-            Ok(()) => {
-                if let Some(s) = out.stats {
-                    let mut line = format!(
-                        "{}, {}, {}",
-                        kv::count(s.rows, "row"),
-                        kv::count(s.changes, "change"),
-                        kv::count(s.steps, "instruction")
-                    );
-                    if pages {
-                        let n = db.page_fetches()
-                            - db.policy_page_fetches()
-                            - before;
-                        let w = if n == 1 { "fetch" } else { "fetches" };
-                        line.push_str(&format!(", {n} page {w}"));
-                    }
-                    if s.json_items > 0 {
-                        line.push_str(&format!(
-                            ", {} from paths",
-                            kv::count(s.json_items, "item")
-                        ));
-                    }
-                    if s.sorted > 0 {
-                        line.push_str(&format!(
-                            ", {} sorted",
-                            kv::count(s.sorted, "pair")
-                        ));
-                    }
-                    if s.sort_runs > 0 {
-                        line.push_str(&format!(
-                            " in {} ({} written, {} read)",
-                            kv::count(s.sort_runs, "run"),
-                            kv::count(s.sort_pages_written, "page"),
-                            kv::count(s.sort_pages_read, "page")
-                        ));
-                    }
-                    if s.edges > 0 {
-                        line.push_str(&format!(
-                            ", {} expanded",
-                            kv::count(s.edges, "edge")
-                        ));
-                    }
-                    // Chapter 19: what the column cursors went through.
-                    if s.groups > 0 {
-                        line.push_str(&format!(
-                            ", {} ({} read, {} skipped by zone maps, {})",
-                            kv::count(s.groups, "group"),
-                            kv::count(s.chunks, "chunk"),
-                            kv::count(s.zone_skips, "filter"),
-                            kv::count(s.values, "value")
-                        ));
-                    }
-                    if s.hashed > 0 {
-                        line.push_str(&format!(
-                            ", {} hashed",
-                            kv::count(s.hashed, "pair")
-                        ));
-                    }
-                    if s.hash_batches > 1 {
-                        line.push_str(&format!(
-                            " in {} batches ({} written, {} read)",
-                            s.hash_batches,
-                            kv::count(s.hash_pages_written, "page"),
-                            kv::count(s.hash_pages_read, "page")
-                        ));
-                    }
-                    println!("{line}");
-                }
-            }
-            Err(e) => {
-                failed += 1;
-                eprintln!("{e}");
-                if let Some(c) = e.caret(st) {
-                    eprintln!("{c}");
-                }
-            }
-        }
-    }
+    }) as u64;
     db.close().map_err(|e| e.to_string())?;
     match failed {
         0 => Ok(()),

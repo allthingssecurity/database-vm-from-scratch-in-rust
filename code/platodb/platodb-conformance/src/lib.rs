@@ -86,9 +86,76 @@ impl Report {
     }
 }
 
+/// Where the suite's files come from (chapter 20): a folder, natively
+/// and under wasmtime, or, in a browser, files fetched into memory.
+/// Names are relative to the suite's root, with `/`: `vm/floats.pasm`.
+pub trait Files {
+    /// The names of the files in folder `dir` that end in `ext`, sorted;
+    /// `None` if there is no such folder.
+    fn list(&self, dir: &str, ext: &str) -> Option<Vec<String>>;
+    fn read(&self, name: &str) -> Result<String, String>;
+}
+
+/// The suite in a folder of the file system.
+pub struct Folder<'a>(pub &'a Path);
+
+impl Folder<'_> {
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        name.split('/').fold(self.0.to_path_buf(), |p, c| p.join(c))
+    }
+}
+
+impl Files for Folder<'_> {
+    fn list(&self, dir: &str, ext: &str) -> Option<Vec<String>> {
+        let mut names: Vec<String> = std::fs::read_dir(self.path(dir))
+            .ok()?
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(ext))
+            .collect();
+        names.sort();
+        Some(names)
+    }
+
+    fn read(&self, name: &str) -> Result<String, String> {
+        read(&self.path(name))
+    }
+}
+
+/// The suite in memory: file name to text.
+impl Files for std::collections::BTreeMap<String, String> {
+    fn list(&self, dir: &str, ext: &str) -> Option<Vec<String>> {
+        let prefix = format!("{dir}/");
+        let names: Vec<String> = self
+            .keys()
+            .filter_map(|k| k.strip_prefix(&prefix))
+            .filter(|n| !n.contains('/') && n.ends_with(ext))
+            .map(str::to_string)
+            .collect();
+        (!names.is_empty()).then_some(names)
+    }
+
+    fn read(&self, name: &str) -> Result<String, String> {
+        self.get(name)
+            .map(|s| s.replace("\r\n", "\n"))
+            .ok_or_else(|| format!("{name}: no such file"))
+    }
+}
+
+/// `name` with its extension changed: `kv/a.kv` to `kv/a.expected`.
+fn with_ext(name: &str, ext: &str) -> String {
+    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
+    format!("{stem}.{ext}")
+}
+
 /// Runs every case under `root` (the `conformance` folder), in a fixed
 /// order: the format vectors, then the VM programs by file name.
 pub fn run_suite(root: &Path) -> Result<Report, String> {
+    run_suite_in(&Folder(root))
+}
+
+/// The same, on files from anywhere (chapter 20: in a browser).
+pub fn run_suite_in(files: &dyn Files) -> Result<Report, String> {
     let mut report = Report {
         files: Vec::new(),
         transcript: String::new(),
@@ -97,70 +164,93 @@ pub fn run_suite(root: &Path) -> Result<Report, String> {
         ("format/keys.txt", Encoding::Key),
         ("format/rows.txt", Encoding::Row),
     ] {
-        let src = read(&root.join(name))?;
+        let src = files.read(name)?;
         let (got, want, cases) = vectors(&src, enc)?;
         add(&mut report, name, cases, "vectors", &got, &want);
     }
-    let mut pasm: Vec<String> = std::fs::read_dir(root.join("vm"))
-        .map_err(|e| format!("{}: {e}", root.join("vm").display()))?
-        .filter_map(|e| e.ok())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.ends_with(".pasm"))
-        .collect();
-    pasm.sort();
+    let pasm = files
+        .list("vm", ".pasm")
+        .ok_or_else(|| "vm: no such folder".to_string())?;
     for file in pasm {
-        let path = root.join("vm").join(&file);
-        let src = read(&path)?;
-        let want = read(&path.with_extension("expected"))?;
-        let (got, files) = run_programs(&src)?;
         let name = format!("vm/{file}");
+        let src = files.read(&name)?;
+        let want = files.read(&with_ext(&name, "expected"))?;
+        let (got, left) = run_programs(&src)?;
         let cases = programs(&src).len();
         add(&mut report, &name, cases, "programs", &got, &want);
         // Not part of the expected output (how a writer splits pages is
         // its own choice, spec 4.4.5), but part of the transcript: the
         // files themselves must be the same bytes on every build.
-        report.transcript.push_str(&files);
+        report.transcript.push_str(&left);
     }
-    let kv_dir = root.join("kv");
-    let mut scripts: Vec<String> = match std::fs::read_dir(&kv_dir) {
-        Ok(d) => d
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".kv"))
-            .collect(),
-        Err(_) => Vec::new(),
-    };
-    scripts.sort();
-    for file in scripts {
-        let path = kv_dir.join(&file);
-        let src = read(&path)?;
-        let want = read(&path.with_extension("expected"))?;
-        let asm = read(&path.with_extension("pasm")).unwrap_or_default();
-        let (got, cases, files) = run_script(&src, &asm)?;
+    for file in files.list("kv", ".kv").unwrap_or_default() {
         let name = format!("kv/{file}");
+        let src = files.read(&name)?;
+        let want = files.read(&with_ext(&name, "expected"))?;
+        let asm = files.read(&with_ext(&name, "pasm")).unwrap_or_default();
+        let (got, cases, left) = run_script(&src, &asm)?;
         add(&mut report, &name, cases, "commands", &got, &want);
-        report.transcript.push_str(&files);
+        report.transcript.push_str(&left);
     }
-    let sql_dir = root.join("sql");
-    let mut sql: Vec<String> = match std::fs::read_dir(&sql_dir) {
-        Ok(d) => d
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .filter(|n| n.ends_with(".sql"))
-            .collect(),
-        Err(_) => Vec::new(),
-    };
-    sql.sort();
-    for file in sql {
-        let path = sql_dir.join(&file);
-        let src = read(&path)?;
-        let want = read(&path.with_extension("expected"))?;
-        let (got, cases, files) = run_sql(&src)?;
+    for file in files.list("sql", ".sql").unwrap_or_default() {
         let name = format!("sql/{file}");
+        let src = files.read(&name)?;
+        let want = files.read(&with_ext(&name, "expected"))?;
+        let (got, cases, left) = run_sql(&src)?;
         add(&mut report, &name, cases, "statements", &got, &want);
-        report.transcript.push_str(&files);
+        report.transcript.push_str(&left);
     }
     Ok(report)
+}
+
+/// The name of the target a build was compiled for, as the suite's
+/// first line prints it: `aarch64-macos`, `wasm32-wasi`, and, in a
+/// browser (chapter 20), `wasm32-none`: no operating system at all.
+pub fn build_name() -> String {
+    // std names no OS for WASI (consts::OS is empty there).
+    let os = match std::env::consts::OS {
+        "" if cfg!(target_os = "wasi") => "wasi",
+        "" => "none",
+        os => os,
+    };
+    format!("{}-{os}", std::env::consts::ARCH)
+}
+
+/// What the suite's binary prints for a report: one line per file, the
+/// total, and the transcript's size and CRC32C. Chapter 20 moves it here
+/// so that the browser build prints the same lines.
+pub fn summary(r: &Report, build: &str) -> String {
+    let mut s = format!(
+        "platodb-conformance {}: build {build}\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    for f in &r.files {
+        let verdict = match &f.failure {
+            None => "pass".to_string(),
+            Some(why) => format!("FAIL: {why}"),
+        };
+        s.push_str(&format!(
+            "  {:<20} {:>3} {:<9} {verdict}\n",
+            f.name, f.cases, f.unit
+        ));
+    }
+    let failed = r.files.iter().filter(|f| f.failure.is_some()).count();
+    s.push_str(&format!(
+        "{} files, {} cases: {}\n",
+        r.files.len(),
+        r.cases(),
+        if failed == 0 {
+            "all pass".to_string()
+        } else {
+            format!("{failed} files FAIL")
+        }
+    ));
+    s.push_str(&format!(
+        "transcript: {} lines, crc32c {:08x}\n",
+        r.transcript.lines().count(),
+        crc32c::checksum(r.transcript.as_bytes())
+    ));
+    s
 }
 
 /// Runs a `sql/*.sql` file on one new database in memory (spec 14.2),

@@ -1,0 +1,85 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 UTC. The earlier chapters' run.sh on the chapter 19 build, each with WORK set to a scratch folder and PLATODB_SYNC=off; chapters 2 to 17 with wasmtime not on the PATH (their wasm parts skip) and SQLITE3 not set; chapter 18 with wasmtime and SQLITE3 (3.54.1) as results/raw/ch18-run-mac.txt was made, and its output compared with that file. The last two lines of each run follow.
+$ code/ch02-lab/run.sh   (exit 0)
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch03-format/run.sh   (exit 0)
+== the same new.db from the wasm32-wasip2 build
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch04-bufferpool/run.sh   (exit 0)
+== the same in WebAssembly (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch05-btree/run.sh   (exit 0)
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch06-wal/run.sh   (exit 0)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch07-txn/run.sh   (exit 0)
+ok
+1 = 1, 2 = 2
+$ code/ch08-durability/run.sh   (exit 0)
+per commit: median 16 us, p99 46 us, max 88 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+$ code/ch09-bytecode/run.sh   (exit 0)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch10-semantics/run.sh   (exit 0)
+2 rows, 0 changes, 8 instructions
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch11-verifier/run.sh   (exit 0)
+  their 39 steps made 129 checks unverified, 70 verified (0 of the fuel)
+verdicts: 10501 lines, crc32c fafdc464
+$ code/ch12-catalog/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch13-sql/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch14-indexes/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch15-planner/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch16-documents/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch17-graph/run.sh   (exit 0)
+transcript: 3315 lines, crc32c 4a7a9d9a
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ SQLITE3=sqlite3 code/ch18-cross-model/run.sh   (exit 0, wasmtime on the PATH)
+Sue
+Suis
+$ diff <(tail -n +3 results/raw/ch18-run-mac.txt) ch18-cross-model.txt
+318c318
+< 100 kills, 3336 transactions (476 failed on purpose), platodb check clean after each kill
+---
+> 100 kills, 3530 transactions (504 failed on purpose), platodb check clean after each kill
+320,324c320,324
+< transactions on disk but not yet reported: 94
+< most new users in the file at a kill: 2860
+< xcrash.db: wal 35 frames committed by 5 commits, seq 100 (scan stopped: frame 35 has an old salt)
+< xcrash.db: index follows_dst on follows: ok, 5720 entries for 5720 rows
+< xcrash.db: ok, 22908 keys, height 2; pages: 164 tree, 0 overflow, 0 free
+---
+> transactions on disk but not yet reported: 91
+> most new users in the file at a kill: 3026
+> xcrash.db: wal 45 frames committed by 6 commits, seq 100 (scan stopped: frame 45 has an old salt)
+> xcrash.db: index follows_dst on follows: ok, 6052 entries for 6052 rows
+> xcrash.db: ok, 24236 keys, height 2; pages: 175 tree, 0 overflow, 0 free
+358,359c358,359
+< 37 files, 686 cases: all pass
+< transcript: 3147 lines, crc32c 615ab0e4
+---
+> 39 files, 727 cases: all pass
+> transcript: 3315 lines, crc32c 4a7a9d9a
+361,363c361,363
+< 37 files, 686 cases: all pass
+< transcript: 3147 lines, crc32c 615ab0e4
+< suite: native and wasm identical, 3147 lines
+---
+> 39 files, 727 cases: all pass
+> transcript: 3315 lines, crc32c 4a7a9d9a
+> suite: native and wasm identical, 3315 lines
+404d403
+< (exit 0)

@@ -1,0 +1,6 @@
+-- Nova signs up: a row, an edge, a document, a session (both ways).
+sql INSERT INTO users VALUES (100001, 'Nova', 'Lisbon', '2026-12-07 00:00:00')
+sql INSERT INTO follows VALUES (100001, 4242, '2026-12-07 09:00:00')
+sql INSERT INTO profiles VALUES (100001, '{"handle": "nova", "bio": "Rower who likes jazz"}')
+put sessions 'Nv7xQ2mK9pLwR4tYc8bZ1a' 100001 ts:1797120000000000
+put user_sessions 100001 'Nv7xQ2mK9pLwR4tYc8bZ1a'

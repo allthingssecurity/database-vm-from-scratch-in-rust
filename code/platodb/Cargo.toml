@@ -10,6 +10,7 @@ members = [
     "platodb-sql",
     "platodb-store",
     "platodb-vm",
+    "platodb-web",
 ]
 
 [workspace.package]
@@ -17,3 +18,12 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
+
+# Chapter 20: the browser build. Smaller code over faster code, the whole
+# program optimized at once, no symbol names: what the page downloads.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

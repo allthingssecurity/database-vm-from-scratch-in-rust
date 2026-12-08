@@ -71,6 +71,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "platodb-web"
+version = "0.1.0"
+dependencies = [
+ "platodb",
+ "platodb-conformance",
+ "platodb-format",
+ "platodb-store",
+]
+
+[[package]]
 name = "windows-link"
 version = "0.101.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>platodb conformance suite</title>
+<h1>platodb conformance suite</h1>
+<p>The suite of chapter 10, built for wasm32-unknown-unknown, run in a
+dedicated worker of this browser on the files of <code>/conformance/</code>.</p>
+<pre id="out">running...</pre>
+<script type="module">
+const w = new Worker("./suite-worker.js", { type: "module" });
+w.onmessage = (e) => {
+  window.result = e.data;
+  document.getElementById("out").textContent = e.data.summary || e.data.error;
+};
+w.onerror = (e) => { window.result = { error: `worker: ${e.message}` }; };
+</script>

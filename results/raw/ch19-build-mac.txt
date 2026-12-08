@@ -1,0 +1,105 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), 2026-12-07 11:12 UTC. Builds niced (-j4). Counts, no timings.
+$ cargo fmt --all --check
+(clean)
+$ cargo clippy --workspace --all-targets --locked  -- -D warnings
+(clean)
+$ cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings
+(clean)
+$ cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings
+(clean)
+$ cargo clippy --workspace --all-targets --locked --target x86_64-apple-darwin -- -D warnings
+(clean)
+$ cargo test --workspace --locked
+     Running unittests src/lib.rs (target/debug/build/platodb/2455f06f4c3060c3/out/platodb-2455f06f4c3060c3)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/api.rs (target/debug/build/platodb/afa09d0ca9c8a54b/out/api-afa09d0ca9c8a54b)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/columns.rs (target/debug/build/platodb/177d101be6f0e280/out/columns-177d101be6f0e280)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.19s
+     Running tests/crossmodel.rs (target/debug/build/platodb/fd0e410b46c501e6/out/crossmodel-fd0e410b46c501e6)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.33s
+     Running tests/graphs.rs (target/debug/build/platodb/001c771aa9582ca6/out/graphs-001c771aa9582ca6)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+     Running tests/joins.rs (target/debug/build/platodb/b607b1b58e1f0890/out/joins-b607b1b58e1f0890)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.42s
+     Running tests/sql.rs (target/debug/build/platodb/3eea5d94ef185140/out/sql-3eea5d94ef185140)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+     Running unittests src/main.rs (target/debug/build/platodb-cli/a1780b5d42de9348/out/platodb-a1780b5d42de9348)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/format.rs (target/debug/build/platodb-cli/4862d19aa3dd5cb8/out/format-4862d19aa3dd5cb8)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+     Running tests/front.rs (target/debug/build/platodb-cli/ebf5fc6caec77eb8/out/front-ebf5fc6caec77eb8)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/pool.rs (target/debug/build/platodb-cli/614389b3f38b76f8/out/pool-614389b3f38b76f8)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests/stored.rs (target/debug/build/platodb-cli/9e3f46ca1587e782/out/stored-9e3f46ca1587e782)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/tree.rs (target/debug/build/platodb-cli/5c7cc52acb48f9b0/out/tree-5c7cc52acb48f9b0)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+     Running tests/txn.rs (target/debug/build/platodb-cli/31ded7959098c3aa/out/txn-31ded7959098c3aa)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.57s
+     Running tests/version.rs (target/debug/build/platodb-cli/2696f155bec809f2/out/version-2696f155bec809f2)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/vm.rs (target/debug/build/platodb-cli/7a1dd55df547c929/out/vm-7a1dd55df547c929)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running unittests src/lib.rs (target/debug/build/platodb-conformance/27856ab1ba463484/out/platodb_conformance-27856ab1ba463484)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/build/platodb-conformance/53ead891ffdd64a8/out/platodb_conformance-53ead891ffdd64a8)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/suite.rs (target/debug/build/platodb-conformance/ce40f7bab25b9a88/out/suite-ce40f7bab25b9a88)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+     Running unittests src/lib.rs (target/debug/build/platodb-format/4cb2818647e3f9ff/out/platodb_format-4cb2818647e3f9ff)
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+     Running tests/keys.rs (target/debug/build/platodb-format/4ec86fcd90e95d04/out/keys-4ec86fcd90e95d04)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+     Running tests/never_panic.rs (target/debug/build/platodb-format/c340ee7204cb03cb/out/never_panic-c340ee7204cb03cb)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests/rows.rs (target/debug/build/platodb-format/40d6536098323380/out/rows-40d6536098323380)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/build/platodb-sql/836159e0f31b13b0/out/platodb_sql-836159e0f31b13b0)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests/roundtrip.rs (target/debug/build/platodb-sql/1ed4bea01afe0366/out/roundtrip-1ed4bea01afe0366)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+     Running unittests src/lib.rs (target/debug/build/platodb-store/48da7e0f41d615dd/out/platodb_store-48da7e0f41d615dd)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/columns.rs (target/debug/build/platodb-store/d4bac64b0b84b76e/out/columns-d4bac64b0b84b76e)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.65s
+     Running tests/crash.rs (target/debug/build/platodb-store/04c8dc9faefe18f0/out/crash-04c8dc9faefe18f0)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.79s
+     Running tests/damaged.rs (target/debug/build/platodb-store/f396d7071cf084f3/out/damaged-f396d7071cf084f3)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.26s
+     Running tests/model.rs (target/debug/build/platodb-store/e89376faade2ef97/out/model-e89376faade2ef97)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.93s
+     Running tests/pool.rs (target/debug/build/platodb-store/a0fe67e45a86f127/out/pool-a0fe67e45a86f127)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/sync.rs (target/debug/build/platodb-store/61929cb1c9a1957a/out/sync-61929cb1c9a1957a)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.38s
+     Running tests/txn.rs (target/debug/build/platodb-store/457b2d51e4556c5b/out/txn-457b2d51e4556c5b)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.31s
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/a655df9fd880d059/out/wal_bytes-a655df9fd880d059)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/debug/build/platodb-vm/b58f29f5f51d541f/out/platodb_vm-b58f29f5f51d541f)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests/conformance.rs (target/debug/build/platodb-vm/57011ea639321bbf/out/conformance-57011ea639321bbf)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+     Running tests/roundtrip.rs (target/debug/build/platodb-vm/b2ecfe03d3750587/out/roundtrip-b2ecfe03d3750587)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+     Running tests/verifier.rs (target/debug/build/platodb-vm/8eed8686c67dfd46/out/verifier-8eed8686c67dfd46)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+$ cargo test --locked -p platodb --test columns -- --nocapture
+test the_verifier_keeps_column_cursors_to_their_instructions ... ok
+test layouts_are_kept_built_and_dropped ... ok
+test the_policy_builds_a_copy_for_scans_and_drops_it_for_writes ... ok
+1000 queries both ways, 761 read the copy (444 in a quarter of the instructions or less), 119 filters answered by zone maps
+test a_column_copy_answers_as_the_rows_do ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.18s
+$ cargo test --locked -p platodb-conformance --test suite column_copies -- --nocapture
+16 files, 454 statements: the same
+test column_copies_give_the_same_results ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.30s

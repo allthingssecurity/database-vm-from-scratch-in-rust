@@ -1,0 +1,1309 @@
+# Verification of chapter 19 on lab VM dbv14 (fresh n2-standard-2 + one Local SSD, x86-64, made with code/lab/ssd-vm.sh dbv14 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f, as inside-vm-setup.sh expects), and copied to the VM first with copy-to.sh; setup ran clean; DuckDB 2.0.1 from the chapter's URL, https://install.duckdb.org/v2.0.1/duckdb-cli-linux-amd64.tar.gz, v2.0.1 (Cyanoptera) 8d78114e90). ~/code is a link to /mnt/ssd/code (Local SSD). Tag ch19 (24032cc) checked out in a worktree and pushed fresh with code/lab/push.sh dbv14 platodb ch19-columns (push.sh added ch02-lab..ch18-cross-model itself). Passes 1 to 3 ran one after another under flock on the VM's lock (setsid nohup, logs ~/ch19.log, ~/pg19.log, ~/t19.log), all saved with record.sh. Result: fmt and clippy -D warnings clean (native and wasm32-wasip2); build.sh 165 tests pass, 0 fail; platodb/tests/columns.rs: 1000 queries both ways, 761 read the copy (444 in a quarter of the instructions or less), 119 filters answered by zone maps; the suite on column copies: 16 files, 454 statements the same. SQLITE3=sqlite3 DUCKDB=duckdb run.sh: 312 output lines, identical, line for line, to results/raw/ch19-run-mac.txt (its header, command and exit lines left out) except (a) the kill loop's tallies, which depend on when the kills land: 100 kills, 275 statements (Mac 580), every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill, most rows 2409, check ok with the copy 2394 rows in 3 groups; and (b) DuckDB's lines that depend on its threads (2 here): l_comment in 20 segments (Mac 19), the last digits of Q1's float sums (A/F sum_base_price 5345870014.5599785, Mac 5345870014.560003) and Q6's revenue printed as 11496620.141800003 (Mac and chapter 19.10: 11496620.1418). So matched exactly: 249841 posts, 7 WAL frames before the copy and 11 after; the five questions on the rows and on the copy (1288509/755983 -> 1234/3919; 1748134/755983 -> 988/3676, (83153, 4162613101); 251909/227118 -> 988/1921 with 27 chunks read and 242 zone skips; 2165337/755983 -> 1000017/3919; 13/61 and 13/64); posts 2138 pages, posts_columns 244 groups, 752 pages, the encodings line for line; count.pasm 16 instructions, verified, bound none, the same row in 988 instructions; the policy: 509011 instructions / 302329 page fetches -> built at the third scan (100000 rows in 98 groups) -> 304 / 1151, updates 21 / 134, dropped at the eighth write, then 19 / 70 and 509011 / 302329 again; lineitem 599749 lines, 20319 pages as rows, 12356 as a copy (586 groups); Q1 42037958 / 1860217 -> 39632471 / 24944, 591504 pairs sorted in 16 runs both ways; Q6 5459808 / 1860217 -> 95403 / 17912, revenue 11496620.141800048 both ways; Q1 A/F sum_base_price 5345870014.560011 both ways; the wasm32-wasip2 build printed the same 214 lines (story cksum 1158026167 both), the same posts.tsv, lineitem.tsv and social-sqlite.sql; suite 39 files, 727 cases, all pass, transcript 3315 lines crc32c 4a7a9d9a, native = wasm; SQLite 3.54.1 answers and VM steps (777029, 998991, 151147, 1665348, 12; Q1 33740358; Q6 3226096, 11496620.141800001), its plans; DuckDB 3 row groups, 28 segments, the encodings of the posts, its five answers. Chapter 11 verdicts on this build: 10501 lines crc32c fafdc464, native = wasm byte-identical, every count as in results/raw/ch19-verdicts-mac.txt (only the build line differs). The commands of results/raw/ch19-extras-mac.txt: DuckDB's Q1 A/F sum with its default threads 5345870014.559982 (4 runs) and ...559984 (1 run) (Mac: ...560001, ...560002), with SET threads = 1 5345870014.560011 three times, platodb's bits, as on the Mac; platodb 5345870014.560011 on the copy and on the rows; SQLite 5345870014.56; EXPLAIN ANALYZE of the folded sum: actual 244 groups, 988 instructions, 3620 page fetches, 488 chunks, 332995 values, as on the Mac. platodb check: social.db and lineitem.db ok, the copies in step. Pass 2: pg.sql on PostgreSQL 19.0 (it was not run by the writer): it runs clean, and every answer is platodb's (3928 / 2026-11-23 00:00:00 / 2026-12-13 23:00:00; 83153 / 4162613101; 25189; release new 1370, new today 1359, notes release 1350; Q1's four groups with platodb's sum_base_price, sum_disc_price and averages to the last digit, two sum_charge values one digit off in the last place (5281658051.968626 and 10311224516.94957 against 5281658051.968627 and 10311224516.949566); Q6 11496620.141800048, platodb's bits); posts 1856 pages of 8 KiB, lineitem 11656; the posts scans read 1856 shared buffers, pg.sql's cut-down Q1 a HashAggregate with 2302 hit + 9354 read (cold after the load). Pass 3: timings in results/raw/ch19-timing-dbv14.txt (summary below). check-listings.py on the Mac, ch19-columns.md against the ch19 tree: 1 chapter, 0 listing problems. Every What we learned bullet backed by this run. No code fix needed.
+#### pass 1: ~/ch19.log (tag ch19 = 24032cc, the script ~/v19.sh, listed at the end)
+# VM dbv14, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 11:34 UTC
+== machine
+$ nproc; free -g | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:               7           0           4           0           2           7
+Ubuntu 24.04.5 LTS
+x86_64
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+== tools
+$ cd ~/code/platodb && rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; sqlite3 --version | cut -d' ' -f1-2; psql --version; /home/user/duckdb/duckdb -no-agent --version
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+v2.0.1 (Cyanoptera) 8d78114e90
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy (native)
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Updating crates.io index
+ Downloading crates ...
+  Downloaded libc v0.2.191
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling libc v0.2.191
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.88s
+[exit 0]
+== cargo clippy (wasm32-wasip2)
+$ cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings
+    Checking platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+    Checking platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Checking platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+    Checking platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+    Checking platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+    Checking platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+    Checking platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 7.55s
+[exit 0]
+== ./build.sh (cargo build + cargo test)
+$ cd ../ch19-columns && ./build.sh
+   Compiling libc v0.2.191
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+   Compiling platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+   Compiling platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+   Compiling platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+   Compiling platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.44s
+   Compiling platodb-format v0.1.0 (/mnt/ssd/code/platodb/platodb-format)
+   Compiling platodb-vm v0.1.0 (/mnt/ssd/code/platodb/platodb-vm)
+   Compiling platodb-conformance v0.1.0 (/mnt/ssd/code/platodb/platodb-conformance)
+   Compiling platodb v0.1.0 (/mnt/ssd/code/platodb/platodb)
+   Compiling platodb-cli v0.1.0 (/mnt/ssd/code/platodb/platodb-cli)
+   Compiling platodb-sql v0.1.0 (/mnt/ssd/code/platodb/platodb-sql)
+   Compiling platodb-store v0.1.0 (/mnt/ssd/code/platodb/platodb-store)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 19.10s
+     Running unittests src/lib.rs (target/debug/build/platodb/5e1b8a3a24d366bd/out/platodb-5e1b8a3a24d366bd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/api.rs (target/debug/build/platodb/9df5b8301db2bcbb/out/api-9df5b8301db2bcbb)
+
+running 8 tests
+test a_limited_scan_has_a_static_bound ... ok
+test errors_name_the_keyspace ... ok
+test every_program_the_front_end_makes_is_verified ... ok
+test prepare_bind_step_column ... ok
+test put_get_delete_through_the_api ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test the_text_form_runs_commands ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/columns.rs (target/debug/build/platodb/cbe0f51be0f0b031/out/columns-cbe0f51be0f0b031)
+
+running 4 tests
+test layouts_are_kept_built_and_dropped ... ok
+test the_policy_builds_a_copy_for_scans_and_drops_it_for_writes ... ok
+test the_verifier_keeps_column_cursors_to_their_instructions ... ok
+test a_column_copy_answers_as_the_rows_do ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.55s
+
+     Running tests/crossmodel.rs (target/debug/build/platodb/ee1bcfb1de17dbd8/out/crossmodel-ee1bcfb1de17dbd8)
+
+running 5 tests
+test a_driven_walk_seeks_its_start ... ok
+test a_linked_transaction_writes_all_or_nothing ... ok
+test a_paused_statement_reads_one_snapshot_of_every_model ... ok
+test what_cannot_be_linked ... ok
+test walks_among_joins_give_the_rows_of_their_joins ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.97s
+
+     Running tests/graphs.rs (target/debug/build/platodb/f45551917d3eb240/out/graphs-f45551917d3eb240)
+
+running 2 tests
+test a_walk_pays_fuel_for_every_edge ... ok
+test patterns_give_the_rows_of_their_joins ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.35s
+
+     Running tests/joins.rs (target/debug/build/platodb/b614bf83a014e301/out/joins-b614bf83a014e301)
+
+running 2 tests
+test analyze_writes_platodb_stat ... ok
+test every_join_method_gives_the_same_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.10s
+
+     Running tests/sql.rs (target/debug/build/platodb/ea511479e106adfa/out/sql-ea511479e106adfa)
+
+running 7 tests
+test a_failed_insert_changes_nothing ... ok
+test a_statement_in_its_run_holds_the_database ... ok
+test errors_point_into_the_text ... ok
+test parameters_take_their_types_from_where_they_stand ... ok
+test prepared_statements_see_a_new_index_and_indexes_stay_in_step ... ok
+test step_stops_at_each_row ... ok
+test a_spilled_sort_gives_the_same_rows ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.71s
+
+     Running unittests src/main.rs (target/debug/build/platodb-cli/f2135ed48911d03d/out/platodb-f2135ed48911d03d)
+
+running 5 tests
+test tests::no_arguments_is_help ... ok
+test tests::file_commands ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+test xcrash::tests::the_model_skips_every_seventh ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/format.rs (target/debug/build/platodb-cli/54fd6e94810be4e4/out/format-54fd6e94810be4e4)
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/front.rs (target/debug/build/platodb-cli/0ae6fadf4600c158/out/front-0ae6fadf4600c158)
+
+running 1 test
+test keyspaces_requests_and_check ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/pool.rs (target/debug/build/platodb-cli/cd2d206456584f6e/out/pool-cd2d206456584f6e)
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running tests/stored.rs (target/debug/build/platodb-cli/f07f14252133376f/out/stored-f07f14252133376f)
+
+running 2 tests
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+     Running tests/tree.rs (target/debug/build/platodb-cli/a7cae756c3dc923f/out/tree-a7cae756c3dc923f)
+
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+
+     Running tests/txn.rs (target/debug/build/platodb-cli/b6f3aa6a41c01965/out/txn-b6f3aa6a41c01965)
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+     Running tests/version.rs (target/debug/build/platodb-cli/988fc3e873b2875f/out/version-988fc3e873b2875f)
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/vm.rs (target/debug/build/platodb-cli/6b63a0508184f10d/out/vm-6b63a0508184f10d)
+
+running 1 test
+test scan_insert_rotate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-conformance/f118309fbc12ed33/out/platodb_conformance-f118309fbc12ed33)
+
+running 1 test
+test slt::tests::md5_of_rfc_1321_examples ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (target/debug/build/platodb-conformance/a98b20ef24db50cd/out/platodb_conformance-a98b20ef24db50cd)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/suite.rs (target/debug/build/platodb-conformance/3be003a7cde95ed3/out/suite-3be003a7cde95ed3)
+
+running 4 tests
+test column_copies_give_the_same_results ... ok
+test every_case_gives_the_expected_bytes ... ok
+test intrinsics_agree_with_their_reference_programs ... ok
+test vm_programs_agree_with_their_reference_programs ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.49s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-format/0405762c066e87fb/out/platodb_format-0405762c066e87fb)
+
+running 28 tests
+test chunk::tests::each_encoding_wins_somewhere ... ok
+test chunk::tests::nulls_mixed_types_and_edges ... ok
+test chunk::tests::zone_maps ... ok
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test json::tests::depth_is_limited ... ok
+test json::tests::layout_of_a_small_object ... ok
+test json::tests::text_round_trip_and_canonical_form ... ok
+test json::tests::validate_refuses_what_encode_never_writes ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test chunk::tests::damaged_chunks_are_errors_never_panics ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+
+     Running tests/keys.rs (target/debug/build/platodb-format/67095a3e009a39fa/out/keys-67095a3e009a39fa)
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+     Running tests/never_panic.rs (target/debug/build/platodb-format/cc5c033296b4320d/out/never_panic-cc5c033296b4320d)
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/rows.rs (target/debug/build/platodb-format/92957199ce73bbc9/out/rows-92957199ce73bbc9)
+
+running 1 test
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-sql/791cbdd023b408e6/out/platodb_sql-791cbdd023b408e6)
+
+running 8 tests
+test lexer::tests::a_select_in_tokens ... ok
+test lexer::tests::errors_point_at_the_token ... ok
+test lexer::tests::longest_symbol_quotes_and_comments ... ok
+test parser::tests::a_bare_alias_moves_the_error ... ok
+test parser::tests::comparisons_do_not_chain ... ok
+test parser::tests::precedence_and_associativity ... ok
+test parser::tests::statements_split_at_semicolons_outside_strings ... ok
+test codegen::tests::konst_pools_each_encoding_once_in_first_order ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-sql/a8eff3eee577f908/out/roundtrip-a8eff3eee577f908)
+
+running 6 tests
+test damaged_json_text_is_parsed_or_refused_and_programs_verify ... ok
+test damaged_graph_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_graph_statements_parse_back_to_the_same_tree ... ok
+test printed_json_statements_parse_back_to_the_same_tree ... ok
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_statements_parse_back_to_the_same_tree ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.08s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-store/01b1195d05ecf12a/out/platodb_store-01b1195d05ecf12a)
+
+running 13 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test node::tests::spill_rule ... ok
+test node::tests::insert_remove_and_compact ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/columns.rs (target/debug/build/platodb-store/3c3c71f682bc96b3/out/columns-3c3c71f682bc96b3)
+
+running 2 tests
+test a_copy_refuses_rows_of_another_shape ... ok
+test a_copy_keeps_the_rows_of_its_keyspace ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.65s
+
+     Running tests/crash.rs (target/debug/build/platodb-store/39030757a7cef53c/out/crash-39030757a7cef53c)
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.97s
+
+     Running tests/damaged.rs (target/debug/build/platodb-store/cac08292261d3ad0/out/damaged-cac08292261d3ad0)
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.94s
+
+     Running tests/model.rs (target/debug/build/platodb-store/b4e424d6ba626dba/out/model-b4e424d6ba626dba)
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.93s
+
+     Running tests/pool.rs (target/debug/build/platodb-store/177ca076de71f69d/out/pool-177ca076de71f69d)
+
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test a_real_file ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+     Running tests/sync.rs (target/debug/build/platodb-store/012efe7bbd327df3/out/sync-012efe7bbd327df3)
+
+running 4 tests
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.87s
+
+     Running tests/txn.rs (target/debug/build/platodb-store/f22aadebdbf811e3/out/txn-f22aadebdbf811e3)
+
+running 8 tests
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_stale_snapshot_cannot_write ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test begin_twice_is_an_error ... ok
+test one_writer_at_a_time ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+
+     Running tests/wal_bytes.rs (target/debug/build/platodb-store/41c63607c443a245/out/wal_bytes-41c63607c443a245)
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/platodb-vm/d7cefda895e72b6c/out/platodb_vm-d7cefda895e72b6c)
+
+running 13 tests
+test asm::tests::errors_name_the_line ... ok
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test colscan::tests::the_zone_map_answers_only_when_it_knows ... ok
+test host::tests::splitmix64_reference_values ... ok
+test input::tests::timestamps_from_text ... ok
+test jsonpath::tests::canonical_text ... ok
+test jsonpath::tests::ints_and_floats_compare_exactly ... ok
+test jsonpath::tests::members_elements_and_filters ... ok
+test jsonpath::tests::strict_mode_errors ... ok
+test op::tests::table_is_consistent ... ok
+test sort::tests::spilling_changes_nothing_but_the_counts ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+test hash::tests::batches_change_nothing_but_the_passes ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+
+     Running tests/conformance.rs (target/debug/build/platodb-vm/c1da0c041f5375bc/out/conformance-c1da0c041f5375bc)
+
+running 1 test
+test conformance_cases ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+     Running tests/roundtrip.rs (target/debug/build/platodb-vm/8efd09b1f4ea71e5/out/roundtrip-8efd09b1f4ea71e5)
+
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+
+     Running tests/verifier.rs (target/debug/build/platodb-vm/765729901436bed2/out/verifier-765729901436bed2)
+
+running 2 tests
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+
+   Doc-tests platodb
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_conformance
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_format
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_sql
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests platodb_store
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests platodb_vm
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+[exit 0]
+== tests passed, summed
+$ cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6} END {print p\" passed, \"f\" failed\"}"
+165 passed, 0 failed
+[exit 0]
+== the column tests and the suite on column copies
+$ cargo test --locked -p platodb --test columns -- --nocapture 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+test layouts_are_kept_built_and_dropped ... ok
+test the_policy_builds_a_copy_for_scans_and_drops_it_for_writes ... ok
+test the_verifier_keeps_column_cursors_to_their_instructions ... ok
+1000 queries both ways, 761 read the copy (444 in a quarter of the instructions or less), 119 filters answered by zone maps
+test a_column_copy_answers_as_the_rows_do ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.50s
+[exit 0]
+$ cargo test --locked -p platodb-conformance --test suite column_copies -- --nocapture 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"
+16 files, 454 statements: the same
+test column_copies_give_the_same_results ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.64s
+[exit 0]
+== ./run.sh (SQLITE3 and DUCKDB set, wasmtime on the PATH)
+$ cd ../ch19-columns && SQLITE3=sqlite3 DUCKDB=/home/user/duckdb/duckdb ./run.sh > ~/run19.txt 2>&1; s=$?; cat ~/run19.txt; exit $s
+== native build
+-- the social app
+created table users (int) -> (text, text, timestamp)
+created table posts (int) -> (int, timestamp, text)
+created index posts_author on posts, 0 entries
+created table follows (int, int) -> (timestamp)
+created table profiles (int) -> (json)
+100000 users, 700300 instructions
+548601 follows, 3293253 instructions
+249840 posts, 3002080 instructions
+100000 profiles, 500300 instructions
+10000 sessions, 60400 instructions in batches
+created property graph social, index follows_dst on follows (548601 entries)
+analyzed follows (548601 rows), platodb_graph (1 rows), posts (249840 rows), profiles (100000 rows), users (100000 rows)
+-- one post inserted: the pages its commit wrote
+txn: commit, 7 wal frames
+-- the questions, on the rows
+1 scan posts, filter text = 'match today' (est 3904 rows, cost 749520)
+then aggregate
+columns: count int, min timestamp, max timestamp
+(3928, ts:1795392000000000, ts:1797202800000000)
+1 row, 0 changes, 1288509 instructions, 755983 page fetches
+1 scan posts, filter at >= ts:1796601600000000 (est 82790 rows, cost 749520)
+then aggregate
+columns: count int, sum int
+(83153, 4162613101)
+1 row, 0 changes, 1748134 instructions, 755983 page fetches
+1 range of posts by index posts_author (author >= 90000) (est 25187 rows, cost 201502)
+then aggregate
+columns: count int, max timestamp
+(25189, ts:1797202800000000)
+1 row, 0 changes, 251909 instructions, 227118 page fetches
+1 scan posts, filter at >= ts:1796601600000000 (est 82790 rows, cost 749520)
+then group by, in a sorter
+then order by, in a sorter
+columns: text text, count int
+('release new', 1370)
+('new today', 1359)
+('notes release', 1350)
+3 rows, 0 changes, 2165337 instructions, 755983 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read)
+1 seek posts by its key (id = 1234) (est 1 row, cost 5)
+columns: id int, author int, at timestamp, text text
+(1234, 507, ts:1795921200000000, 'notes release')
+1 row, 0 changes, 13 instructions, 61 page fetches
+-- the posts get a column copy, in the same file
+table posts: layout columnar, built its column copy posts_columns (249841 rows in 244 groups)
+posts (int) -> (int, timestamp, text), root page 3
+posts_author (int, int) -> (bytes), root page 4
+posts_columns (int, bytes) -> (bytes), root page 14254
+posts: 249841 rows, 7657526 bytes of keys and rows, 2138 pages
+posts_columns: 244 groups, 18487 bytes of headers, 1732020 bytes of chunks, 752 pages
+  id     int           2431 bytes for 249841 values (0 NULL): delta 244
+  author int          91628 bytes for 249841 values (0 NULL): run-length 1, delta 243
+  at     timestamp  1245620 bytes for 249841 values (0 NULL): dictionary 241, frame 3
+  text   text        392341 bytes for 249841 values (0 NULL): dictionary 244
+-- the same questions, on the column copy
+1 scan posts by its column copy posts_columns (at, text), batch filter text = 'match today', aggregates folded per group (est 3904 rows, cost 1464)
+then aggregate
+columns: count int, min timestamp, max timestamp
+(3928, ts:1795392000000000, ts:1797202800000000)
+1 row, 0 changes, 1234 instructions, 3919 page fetches, 244 groups (488 chunks read, 0 filters skipped by zone maps, 257697 values)
+1 scan posts by its column copy posts_columns (author, at), batch filter at >= ts:1796601600000000, aggregates folded per group (est 82790 rows, cost 1464)
+then aggregate
+columns: count int, sum int
+(83153, 4162613101)
+1 row, 0 changes, 988 instructions, 3676 page fetches, 244 groups (488 chunks read, 0 filters skipped by zone maps, 332994 values)
+1 scan posts by its column copy posts_columns (author, at), batch filter author >= 90000, aggregates folded per group (est 25187 rows, cost 1464)
+then aggregate
+columns: count int, max timestamp
+(25189, ts:1797202800000000)
+1 row, 0 changes, 988 instructions, 1921 page fetches, 244 groups (27 chunks read, 242 filters skipped by zone maps, 27222 values)
+1 scan posts by its column copy posts_columns (at, text), batch filter at >= ts:1796601600000000 (est 82790 rows, cost 1464)
+then group by, in a sorter
+then order by, in a sorter
+columns: text text, count int
+('release new', 1370)
+('new today', 1359)
+('notes release', 1350)
+3 rows, 0 changes, 1000017 instructions, 3919 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read), 244 groups (488 chunks read, 0 filters skipped by zone maps, 332994 values)
+1 seek posts by its key (id = 1234) (est 1 row, cost 5)
+columns: id int, author int, at timestamp, text text
+(1234, 507, ts:1795921200000000, 'notes release')
+1 row, 0 changes, 13 instructions, 64 page fetches
+-- one of them as a program: assembly, verified, run
+.program select.posts
+.const k0 ts:1796601600000000
+.const k1 0
+.const k2 1
+.cursor c0 posts_columns columns
+.result count int
+.result sum int
+
+        load r3, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        load r4, k1                  ; 3
+        load r5, k2                  ; 4
+        move r7, r4                  ; 5
+        move r9, r10                 ; 6
+        first c0, L12                ; 7
+L8:     sel_ge c0, 2, r3             ; 8
+        sel_count r7, c0             ; 9
+        col_sum r9, c0, 1            ; 10
+        next c0, L8                  ; 11
+L12:    move r0, r7                  ; 12
+        move r1, r9                  ; 13
+        emit r0..r1                  ; 14
+        halt                         ; 15
+count.pasm: verified, 16 instructions; loop 8..11: next c0; bound: none, fuel meters every run
+(83153, 4162613101)
+1 row, 0 changes, 988 instructions
+-- one post inserted, with the copy
+txn: commit, 11 wal frames
+posts_columns: 244 groups, 18487 bytes of headers, 1732031 bytes of chunks, 752 pages
+-- the layout policy: users
+columns: city text, count int
+('Austin', 12489)
+('Cork', 12518)
+('Lisbon', 12493)
+('Nairobi', 12537)
+('Osaka', 12650)
+('Pune', 12466)
+('Recife', 12516)
+('Tartu', 12331)
+8 rows, 0 changes, 1300147 instructions, 302329 page fetches, 100008 pairs sorted in 2 runs (458 pages written, 458 pages read)
+columns: count int
+(9001)
+1 row, 0 changes, 509011 instructions, 302329 page fetches
+platodb: users was scanned whole 3 times (0 writes): built its column copy users_columns (100000 rows in 98 groups)
+columns: city text, count int
+('Austin', 12489)
+('Cork', 12518)
+('Lisbon', 12493)
+('Nairobi', 12537)
+('Osaka', 12650)
+('Pune', 12466)
+('Recife', 12516)
+('Tartu', 12331)
+8 rows, 0 changes, 1200343 instructions, 1108 page fetches, 100008 pairs sorted in 2 runs (458 pages written, 458 pages read), 98 groups (98 chunks read, 0 filters skipped by zone maps, 100000 values)
+columns: count int
+(9001)
+1 row, 0 changes, 304 instructions, 1151 page fetches, 98 groups (98 chunks read, 0 filters skipped by zone maps, 100000 values)
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+platodb: users was written 8 times (1 scan): dropped its column copy users_columns
+0 rows, 1 change, 19 instructions, 128 page fetches
+0 rows, 1 change, 19 instructions, 70 page fetches
+columns: count int
+(9001)
+1 row, 0 changes, 509011 instructions, 302329 page fetches
+social.db: wal empty (seq 31, scan stopped: end of file)
+social.db: index follows_dst on follows: ok, 548601 entries for 548601 rows
+social.db: index posts_author on posts: ok, 249842 entries for 249842 rows
+social.db: column copy posts_columns of posts: ok, 249842 rows in 244 groups
+social.db: ok, 1818133 keys, height 3; pages: 14346 tree, 659 overflow, 223 free
+-- lineitem: Q1 and Q6 derived from TPC-H, on the rows
+created table lineitem (int, int) -> (int, int, float, float, float, float, text, text, timestamp, timestamp, timestamp, text, text, text)
+150000 orders, 599749 lines, 11398831 instructions
+analyzed lineitem (599749 rows)
+1 scan lineitem, filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 1799247)
+then group by, in a sorter
+then order by, in a sorter
+columns: l_returnflag text, l_linestatus text, sum_qty float, sum_base_price float, sum_disc_price float, sum_charge float, avg_qty float, avg_price float, avg_disc float, count_order int
+('A', 'F', 3790435.0, 5345870014.560011, 5078702008.467264, 5281658051.968627, 25.49271288007694, 35953.84945933411, 0.04997377040365341, 148687)
+('N', 'F', 96445.0, 135256465.8799999, 128376536.18829963, 133621263.404602, 25.623007438894792, 35934.236418703484, 0.05075717321997898, 3764)
+('N', 'O', 7403621.0, 10437108238.400122, 9914563048.050932, 10311224516.949566, 25.494826048478462, 35940.82665592317, 0.05002827164200096, 290397)
+('R', 'F', 3792145.0, 5344039982.880072, 5076606804.831667, 5280009431.237636, 25.51021849689207, 35950.003921104806, 0.050022737669241236, 148652)
+4 rows, 0 changes, 42037958 instructions, 1860217 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+1 scan lineitem, filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 1799247)
+then aggregate
+columns: revenue float
+(11496620.141800048)
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches
+-- the same on a column copy
+table lineitem: layout columnar, built its column copy lineitem_columns (599749 rows in 586 groups)
+lineitem: 599749 rows, 78622324 bytes of keys and rows, 20319 pages
+lineitem_columns: 586 groups, 172131 bytes of headers, 37864196 bytes of chunks, 12356 pages
+  l_orderkey      int         380693 bytes for 599749 values (0 NULL): delta 586
+  l_linenumber    int         229008 bytes for 599749 values (0 NULL): frame 586
+  l_partkey       int        1128650 bytes for 599749 values (0 NULL): frame 586
+  l_suppkey       int         753789 bytes for 599749 values (0 NULL): frame 586
+  l_quantity      float       718200 bytes for 599749 values (0 NULL): dictionary 586
+  l_extendedprice float      5402429 bytes for 599749 values (0 NULL): plain 586
+  l_discount      float       361991 bytes for 599749 values (0 NULL): dictionary 586
+  l_tax           float       351443 bytes for 599749 values (0 NULL): dictionary 586
+  l_returnflag    text        159314 bytes for 599749 values (0 NULL): dictionary 586
+  l_linestatus    text         82587 bytes for 599749 values (0 NULL): dictionary 586
+  l_shipdate      timestamp  3606698 bytes for 599749 values (0 NULL): frame 586
+  l_commitdate    timestamp  3606698 bytes for 599749 values (0 NULL): frame 586
+  l_receiptdate   timestamp  3606698 bytes for 599749 values (0 NULL): frame 586
+  l_shipinstruct  text        186856 bytes for 599749 values (0 NULL): dictionary 586
+  l_shipmode      text        254792 bytes for 599749 values (0 NULL): dictionary 586
+  l_comment       text      17034350 bytes for 599749 values (0 NULL): plain 586
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_tax, l_returnflag, l_linestatus, l_shipdate), batch filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 9376)
+then group by, in a sorter
+then order by, in a sorter
+columns: l_returnflag text, l_linestatus text, sum_qty float, sum_base_price float, sum_disc_price float, sum_charge float, avg_qty float, avg_price float, avg_disc float, count_order int
+('A', 'F', 3790435.0, 5345870014.560011, 5078702008.467264, 5281658051.968627, 25.49271288007694, 35953.84945933411, 0.04997377040365341, 148687)
+('N', 'F', 96445.0, 135256465.8799999, 128376536.18829963, 133621263.404602, 25.623007438894792, 35934.236418703484, 0.05075717321997898, 3764)
+('N', 'O', 7403621.0, 10437108238.400122, 9914563048.050932, 10311224516.949566, 25.494826048478462, 35940.82665592317, 0.05002827164200096, 290397)
+('R', 'F', 3792145.0, 5344039982.880072, 5076606804.831667, 5280009431.237636, 25.51021849689207, 35950.003921104806, 0.050022737669241236, 148652)
+4 rows, 0 changes, 39632471 instructions, 24944 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read), 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values)
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_shipdate), batch filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 5860)
+then aggregate
+columns: revenue float
+(11496620.141800048)
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values)
+lineitem.db: wal empty (seq 26, scan stopped: end of file)
+lineitem.db: column copy lineitem_columns of lineitem: ok, 599749 rows in 586 groups
+lineitem.db: ok, 609730 keys, height 3; pages: 21516 tree, 11161 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 214 lines
+== native only: kill -9, 100 times, a table with a column copy
+100 kills, 275 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+statements on disk but not yet reported: 3
+most rows in the table at a kill: 2409
+crash.db: wal empty (seq 98, scan stopped: frame 16 has an old salt)
+crash.db: index t_a on t: ok, 2394 entries for 2394 rows
+crash.db: index t_b on t: ok, 2394 entries for 2394 rows
+crash.db: column copy t_columns of t: ok, 2394 rows in 3 groups
+crash.db: ok, 7198 keys, height 3; pages: 208 tree, 55 overflow, 1 free
+t: 2394 rows, 233547 bytes of keys and rows, 87 pages
+t_columns: 3 groups, 718 bytes of headers, 223512 bytes of chunks, 58 pages
+  id int           2719 bytes for 2394 values (0 NULL): delta 3
+  a  int           1617 bytes for 2394 values (0 NULL): dictionary 2, frame 1
+  b  text        219176 bytes for 2394 values (340 NULL): plain 3
+== the conformance suite
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+== the same, wasm32-wasip2 build
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+suite: native and wasm identical, 3315 lines
+== the same questions in SQLite (rows only)
+3.54.1 2026-10-16 14
+3928|2026-11-23 00:00:00|2026-12-13 23:00:00
+VM-steps: 777029
+83153|4162613101
+VM-steps: 998991
+25189|2026-12-13 23:00:00
+VM-steps: 151147
+release new|1370
+new today|1359
+notes release|1350
+VM-steps: 1665348
+1234|507|2026-11-29 03:00:00|notes release
+VM-steps: 12
+-- Q1 and Q6, derived from TPC-H
+A|F|3790435.0|5345870014.56|5078702008.4672995|5281658051.968626|25.49271288007694|35953.849459334037|0.049973770403599509|148687
+N|F|96445.0|135256465.88|128376536.1883|133621263.40460201|25.623007438894792|35934.236418703506|0.050757173219978746|3764
+N|O|7403621.0|10437108238.4|9914563048.0511|10311224516.949711|25.494826048478462|35940.826655922756|0.050028271641924672|290397
+R|F|3792145.0|5344039982.88|5076606804.8317003|5280009431.2376375|25.510218496892069|35950.003921104326|0.050022737669187099|148652
+VM-steps: 33740358
+11496620.141800001
+VM-steps: 3226096
+-- the plans
+QUERY PLAN
+`--SEARCH posts USING INDEX posts_author (author>?)
+QUERY PLAN
+`--SCAN posts
+== the same questions in DuckDB (columns only)
+v2.0.1 (Cyanoptera) 8d78114e90
+Success
+row_groups|segments
+3|28
+column_name|compression|segments|rows_
+id|BitPacking|3|249840
+author|BitPacking|3|249840
+at|BitPacking|7|249840
+text|DICT_FSST|3|249840
+count_star()|min("at")|max("at")
+3928|2026-11-23 00:00:00|2026-12-13 23:00:00
+count_star()|sum(author)
+83153|4162613101
+count_star()|max("at")
+25189|2026-12-13 23:00:00
+text|count_star()
+release new|1370
+new today|1359
+notes release|1350
+id|author|at|text
+1234|507|2026-11-29 03:00:00|notes release
+Success
+column_name|compression|segments
+l_orderkey|BitPacking|5
+l_partkey|BitPacking|5
+l_suppkey|BitPacking|5
+l_linenumber|BitPacking|5
+l_quantity|ALP|5
+l_extendedprice|ALP|10
+l_discount|ALP|5
+l_tax|ALP|5
+l_returnflag|DICT_FSST|5
+l_linestatus|DICT_FSST|5
+l_shipdate|BitPacking|15
+l_commitdate|BitPacking|15
+l_receiptdate|BitPacking|15
+l_shipinstruct|DICT_FSST|5
+l_shipmode|DICT_FSST|5
+l_comment|DICT_FSST|20
+l_returnflag|l_linestatus|sum_qty|sum_base_price|sum_disc_price|sum_charge|avg_qty|avg_price|avg_disc|count_order
+A|F|3790435.0|5345870014.5599785|5078702008.467309|5281658051.968533|25.49271288007694|35953.84945933389|0.04997377040361461|148687
+N|F|96445.0|135256465.87999988|128376536.18829982|133621263.40460202|25.623007438894792|35934.23641870348|0.05075717321997881|3764
+N|O|7403621.0|10437108238.400072|9914563048.051128|10311224516.949764|25.494826048478462|35940.826655923|0.05002827164197739|290397
+R|F|3792145.0|5344039982.879988|5076606804.831721|5280009431.237641|25.51021849689207|35950.00392110424|0.05002273766920206|148652
+revenue
+11496620.141800003
+[exit 0]
+== run.sh output against results/raw/ch19-run-mac.txt (its header, command and exit lines left out)
+$ tail -n +3 ~/ch19-run-mac.txt | sed "\$d" > ~/run19-mac.txt; diff ~/run19-mac.txt ~/run19.txt; wc -l ~/run19-mac.txt ~/run19.txt
+219,231c219,231
+< 100 kills, 580 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+< statements on disk but not yet reported: 20
+< most rows in the table at a kill: 4462
+< crash.db: wal empty (seq 94, scan stopped: frame 0 has an old salt)
+< crash.db: index t_a on t: ok, 4462 entries for 4462 rows
+< crash.db: index t_b on t: ok, 4462 entries for 4462 rows
+< crash.db: column copy t_columns of t: ok, 4462 rows in 7 groups
+< crash.db: ok, 13418 keys, height 3; pages: 380 tree, 78 overflow, 0 free
+< t: 4462 rows, 329881 bytes of keys and rows, 189 pages
+< t_columns: 7 groups, 1678 bytes of headers, 309935 bytes of chunks, 83 pages
+<   id int           5162 bytes for 4462 values (0 NULL): delta 7
+<   a  int           2692 bytes for 4462 values (0 NULL): dictionary 5, frame 2
+<   b  text        302081 bytes for 4462 values (1660 NULL): plain 7
+---
+> 100 kills, 275 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+> statements on disk but not yet reported: 3
+> most rows in the table at a kill: 2409
+> crash.db: wal empty (seq 98, scan stopped: frame 16 has an old salt)
+> crash.db: index t_a on t: ok, 2394 entries for 2394 rows
+> crash.db: index t_b on t: ok, 2394 entries for 2394 rows
+> crash.db: column copy t_columns of t: ok, 2394 rows in 3 groups
+> crash.db: ok, 7198 keys, height 3; pages: 208 tree, 55 overflow, 1 free
+> t: 2394 rows, 233547 bytes of keys and rows, 87 pages
+> t_columns: 3 groups, 718 bytes of headers, 223512 bytes of chunks, 58 pages
+>   id int           2719 bytes for 2394 values (0 NULL): delta 3
+>   a  int           1617 bytes for 2394 values (0 NULL): dictionary 2, frame 1
+>   b  text        219176 bytes for 2394 values (340 NULL): plain 3
+305c305
+< l_comment|DICT_FSST|19
+---
+> l_comment|DICT_FSST|20
+307,310c307,310
+< A|F|3790435.0|5345870014.560003|5078702008.467295|5281658051.96862|25.49271288007694|35953.84945933406|0.049973770403583265|148687
+< N|F|96445.0|135256465.87999994|128376536.18830001|133621263.40460207|25.623007438894792|35934.23641870349|0.050757173219978795|3764
+< N|O|7403621.0|10437108238.400051|9914563048.051115|10311224516.94973|25.494826048478462|35940.82665592293|0.05002827164192459|290397
+< R|F|3792145.0|5344039982.879984|5076606804.831705|5280009431.237635|25.51021849689207|35950.00392110422|0.050022737669170876|148652
+---
+> A|F|3790435.0|5345870014.5599785|5078702008.467309|5281658051.968533|25.49271288007694|35953.84945933389|0.04997377040361461|148687
+> N|F|96445.0|135256465.87999988|128376536.18829982|133621263.40460202|25.623007438894792|35934.23641870348|0.05075717321997881|3764
+> N|O|7403621.0|10437108238.400072|9914563048.051128|10311224516.949764|25.494826048478462|35940.826655923|0.05002827164197739|290397
+> R|F|3792145.0|5344039982.879988|5076606804.831721|5280009431.237641|25.51021849689207|35950.00392110424|0.05002273766920206|148652
+312c312
+< 11496620.1418
+---
+> 11496620.141800003
+  312 /home/user/run19-mac.txt
+  312 /home/user/run19.txt
+  624 total
+[exit 0]
+== story and suite files
+$ wc -l /home/user/code/ch19-columns/work/story-native.txt /home/user/code/ch19-columns/work/story-wasm.txt /home/user/code/ch19-columns/work/suite-native.txt /home/user/code/ch19-columns/work/suite-wasm.txt; cksum /home/user/code/ch19-columns/work/story-native.txt /home/user/code/ch19-columns/work/story-wasm.txt /home/user/code/ch19-columns/work/suite-native.txt /home/user/code/ch19-columns/work/suite-wasm.txt; for f in posts.tsv lineitem.tsv social-sqlite.sql; do cksum /home/user/code/ch19-columns/work/native/$f /home/user/code/ch19-columns/work/wasm/$f; done
+   214 /home/user/code/ch19-columns/work/story-native.txt
+   214 /home/user/code/ch19-columns/work/story-wasm.txt
+  3315 /home/user/code/ch19-columns/work/suite-native.txt
+  3315 /home/user/code/ch19-columns/work/suite-wasm.txt
+  7058 total
+1158026167 13012 /home/user/code/ch19-columns/work/story-native.txt
+1158026167 13012 /home/user/code/ch19-columns/work/story-wasm.txt
+1261199495 127111 /home/user/code/ch19-columns/work/suite-native.txt
+1261199495 127111 /home/user/code/ch19-columns/work/suite-wasm.txt
+3591955997 11102689 /home/user/code/ch19-columns/work/native/posts.tsv
+3591955997 11102689 /home/user/code/ch19-columns/work/wasm/posts.tsv
+3359748869 89329294 /home/user/code/ch19-columns/work/native/lineitem.tsv
+3359748869 89329294 /home/user/code/ch19-columns/work/wasm/lineitem.tsv
+2165181060 77275770 /home/user/code/ch19-columns/work/native/social-sqlite.sql
+2165181060 77275770 /home/user/code/ch19-columns/work/wasm/social-sqlite.sql
+[exit 0]
+== chapter 11 verdicts on this build (native)
+$ rm -rf ~/vd && mkdir -p ~/vd && cd ~/code/ch09-bytecode && /home/user/code/platodb/target/release/platodb-conformance --verdicts ~/vd/verdicts.txt insert.pasm rotate.pasm scan.pasm
+build x86_64-linux
+damaged: 10000 programs, 204 load; the verifier rejects 53, verifies 151
+  5 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 32, 42809 7, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       27  failed with the code the verifier named
+        2  ran out of fuel
+       24  ran without an error
+  verified ones run both ways: 151 of 151 the same, 106 with a static bound, all within it
+  their 862 steps made 2174 checks unverified, 620 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9966, verifies 34
+  rejected, by code: 24000 530, 25001 24, 25006 16, 25P01 492, 42804 4711, 42809 1964, 42846 84, 42883 2026, 42P13 119
+  verified ones run both ways: 34 of 34 the same, 34 with a static bound, all within it
+  their 39 steps made 129 checks unverified, 70 verified (0 of the fuel)
+verdicts: 10501 lines, crc32c fafdc464
+[exit 0]
+== the same, wasm32-wasip2
+$ cd ~/code/ch09-bytecode && wasmtime run --dir . --dir ~/vd::out /home/user/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm --verdicts out/verdicts-wasm.txt insert.pasm rotate.pasm scan.pasm
+build wasm32-wasi
+damaged: 10000 programs, 204 load; the verifier rejects 53, verifies 151
+  5 of them contain a loop instruction
+  rejected, by code: 24000 2, 25006 1, 25P01 1, 42804 32, 42809 7, 42883 6, 42P13 4
+  the rejected ones, run without the verifier:
+       27  failed with the code the verifier named
+        2  ran out of fuel
+       24  ran without an error
+  verified ones run both ways: 151 of 151 the same, 106 with a static bound, all within it
+  their 862 steps made 2174 checks unverified, 620 verified (258 of the fuel)
+random: 10000 programs, 10000 load; the verifier rejects 9966, verifies 34
+  rejected, by code: 24000 530, 25001 24, 25006 16, 25P01 492, 42804 4711, 42809 1964, 42846 84, 42883 2026, 42P13 119
+  verified ones run both ways: 34 of 34 the same, 34 with a static bound, all within it
+  their 39 steps made 129 checks unverified, 70 verified (0 of the fuel)
+verdicts: 10501 lines, crc32c fafdc464
+[exit 0]
+== verdict files
+$ cmp ~/vd/verdicts.txt ~/vd/verdicts-wasm.txt && echo identical; wc -l ~/vd/verdicts.txt; cksum ~/vd/verdicts.txt
+identical
+10501 /home/user/vd/verdicts.txt
+3565671942 1045232 /home/user/vd/verdicts.txt
+[exit 0]
+== extras (results/raw/ch19-extras-mac.txt), in work/native after run.sh
+-- DuckDB, default threads (2 on this VM), 5 runs, first line of each
+A|F|5345870014.559982
+A|F|5345870014.559982
+A|F|5345870014.559982
+A|F|5345870014.559984
+A|F|5345870014.559982
+-- DuckDB, SET threads = 1, 3 runs
+A|F|5345870014.560011
+A|F|5345870014.560011
+A|F|5345870014.560011
+$ /home/user/code/platodb/target/release/platodb sql lineitem.db "SELECT l_returnflag, l_linestatus, sum(l_extendedprice) FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus" | head -2
+columns: l_returnflag text, l_linestatus text, sum float
+('A', 'F', 5345870014.560011)
+[exit 0]
+$ PLATODB_COLUMNS=off /home/user/code/platodb/target/release/platodb sql lineitem.db "SELECT l_returnflag, l_linestatus, sum(l_extendedprice) FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus" | head -2
+columns: l_returnflag text, l_linestatus text, sum float
+('A', 'F', 5345870014.560011)
+[exit 0]
+$ sqlite3 /home/user/code/ch19-columns/work/social.sqlite "SELECT sum(l_extendedprice) FROM lineitem WHERE l_returnflag = 'A' AND l_linestatus = 'F' AND l_shipdate <= '1998-09-02 00:00:00'"
+5345870014.56
+[exit 0]
+$ /home/user/code/platodb/target/release/platodb sql social.db "EXPLAIN ANALYZE SELECT count(*), sum(author) FROM posts WHERE at >= TIMESTAMP '2026-12-07 00:00:00'"
+1 scan posts by its column copy posts_columns (author, at), batch filter at >= ts:1796601600000000, aggregates folded per group (est 82790 rows, cost 1464; actual 244 groups)
+then aggregate
+run: 1 row, 988 instructions, 3620 page fetches, 244 groups (488 chunks read, 0 filters skipped by zone maps, 332995 values)
+[exit 0]
+== the week sum on the rows again, with the copy present (PLATODB_COLUMNS=off)
+$ PLATODB_COLUMNS=off PLATODB_PAGES=1 /home/user/code/platodb/target/release/platodb sql social.db "SELECT count(*), sum(author) FROM posts WHERE at >= TIMESTAMP '2026-12-07 00:00:00'"
+columns: count int, sum int
+(83153, 4162613101)
+1 row, 0 changes, 1748139 instructions, 755989 page fetches
+[exit 0]
+== platodb check on the story databases
+$ /home/user/code/platodb/target/release/platodb check social.db; /home/user/code/platodb/target/release/platodb check lineitem.db
+social.db: wal empty (seq 31, scan stopped: end of file)
+social.db: index follows_dst on follows: ok, 548601 entries for 548601 rows
+social.db: index posts_author on posts: ok, 249842 entries for 249842 rows
+social.db: column copy posts_columns of posts: ok, 249842 rows in 244 groups
+social.db: ok, 1818133 keys, height 3; pages: 14346 tree, 659 overflow, 223 free
+lineitem.db: wal empty (seq 26, scan stopped: end of file)
+lineitem.db: column copy lineitem_columns of lineitem: ok, 599749 rows in 586 groups
+lineitem.db: ok, 609730 keys, height 3; pages: 21516 tree, 11161 overflow, 0 free
+[exit 0]
+== done
+#### pass 2: code/ch19-columns/pg.sql on this VM's PostgreSQL 19, new database g (dropped afterwards), in run.sh's work/native folder with posts.tsv and lineitem.tsv (the script ~/pg19.sh, listed at the end)
+# VM dbv14, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 11:34 UTC
+NOTICE:  database "g" does not exist, skipping
+-rw-rw-r-- 1 user user 89329294 Dec  7 11:26 lineitem.tsv
+-rw-rw-r-- 1 user user 11102689 Dec  7 11:25 posts.tsv
+$ psql -X -a -d g -f pg.sql   (in work/native, pg.sql copied there)
+-- Chapter 19 in PostgreSQL 19 (rows only): the posts (posts.tsv, which
+-- the social example writes) and the lineitem example's rows
+-- (lineitem.tsv), in the folder psql runs in; the same questions as
+-- analytics.sql and tpch.sql. Run with psql -X -a -d g -f pg.sql.
+-- EXPLAIN (ANALYZE, BUFFERS, TIMING OFF) gives counts; \timing gives
+-- times, for a Linux machine (see the chapter's LINUX-TIMING notes).
+\pset pager off
+Pager usage is off.
+SELECT version();
+                                                               version                                                               
+-------------------------------------------------------------------------------------------------------------------------------------
+ PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+(1 row)
+
+SET max_parallel_workers_per_gather = 0;
+SET
+CREATE TABLE posts (id int PRIMARY KEY, author int NOT NULL,
+  at timestamp, text text);
+CREATE TABLE
+\copy posts FROM 'posts.tsv'
+COPY 249840
+CREATE INDEX posts_author ON posts (author);
+CREATE INDEX
+CREATE TABLE lineitem (l_orderkey int, l_partkey int, l_suppkey int,
+  l_linenumber int, l_quantity float8, l_extendedprice float8,
+  l_discount float8, l_tax float8, l_returnflag text, l_linestatus text,
+  l_shipdate timestamp, l_commitdate timestamp, l_receiptdate timestamp,
+  l_shipinstruct text, l_shipmode text, l_comment text,
+  PRIMARY KEY (l_orderkey, l_linenumber));
+CREATE TABLE
+\copy lineitem FROM 'lineitem.tsv'
+COPY 599749
+VACUUM ANALYZE;
+VACUUM
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, COSTS OFF)
+SELECT count(*), min(at), max(at) FROM posts WHERE text = 'match today';
+                      QUERY PLAN                       
+-------------------------------------------------------
+ Aggregate (actual rows=1.00 loops=1)
+   Buffers: shared hit=1856
+   ->  Seq Scan on posts (actual rows=3928.00 loops=1)
+         Filter: (text = 'match today'::text)
+         Rows Removed by Filter: 245912
+         Buffers: shared hit=1856
+ Planning:
+   Buffers: shared hit=33
+ Planning Time: 0.135 ms
+ Execution Time: 14.228 ms
+(10 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, COSTS OFF)
+SELECT count(*), sum(author) FROM posts WHERE at >= '2026-12-07 00:00:00';
+                                 QUERY PLAN                                 
+----------------------------------------------------------------------------
+ Aggregate (actual rows=1.00 loops=1)
+   Buffers: shared hit=1856
+   ->  Seq Scan on posts (actual rows=83153.00 loops=1)
+         Filter: (at >= '2026-12-07 00:00:00'::timestamp without time zone)
+         Rows Removed by Filter: 166687
+         Buffers: shared hit=1856
+ Planning:
+   Buffers: shared hit=9
+ Planning Time: 0.050 ms
+ Execution Time: 15.024 ms
+(10 rows)
+
+EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, COSTS OFF)
+SELECT l_returnflag, l_linestatus, sum(l_quantity), count(*)
+FROM lineitem WHERE l_shipdate <= '1998-09-02'
+GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus;
+                                        QUERY PLAN                                        
+------------------------------------------------------------------------------------------
+ Sort (actual rows=4.00 loops=1)
+   Sort Key: l_returnflag, l_linestatus
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=2302 read=9354
+   ->  HashAggregate (actual rows=4.00 loops=1)
+         Group Key: l_returnflag, l_linestatus
+         Batches: 1  Memory Usage: 32kB
+         Buffers: shared hit=2302 read=9354
+         ->  Seq Scan on lineitem (actual rows=591500.00 loops=1)
+               Filter: (l_shipdate <= '1998-09-02 00:00:00'::timestamp without time zone)
+               Rows Removed by Filter: 8249
+               Buffers: shared hit=2302 read=9354
+ Planning:
+   Buffers: shared hit=48
+ Planning Time: 0.163 ms
+ Execution Time: 183.846 ms
+(16 rows)
+
+\timing on
+Timing is on.
+SELECT count(*), min(at), max(at) FROM posts WHERE text = 'match today';
+ count |         min         |         max         
+-------+---------------------+---------------------
+  3928 | 2026-11-23 00:00:00 | 2026-12-13 23:00:00
+(1 row)
+
+Time: 14.286 ms
+SELECT count(*), sum(author) FROM posts WHERE at >= '2026-12-07 00:00:00';
+ count |    sum     
+-------+------------
+ 83153 | 4162613101
+(1 row)
+
+Time: 14.368 ms
+SELECT count(*), max(at) FROM posts WHERE author >= 90000;
+ count |         max         
+-------+---------------------
+ 25189 | 2026-12-13 23:00:00
+(1 row)
+
+Time: 3.679 ms
+SELECT text, count(*) FROM posts WHERE at >= '2026-12-07 00:00:00'
+  GROUP BY text ORDER BY count(*) DESC, text LIMIT 3;
+     text      | count 
+---------------+-------
+ release new   |  1370
+ new today     |  1359
+ notes release |  1350
+(3 rows)
+
+Time: 23.152 ms
+SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty,
+  sum(l_extendedprice) AS sum_base_price,
+  sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price,
+  sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge,
+  avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price,
+  avg(l_discount) AS avg_disc, count(*) AS count_order
+FROM lineitem WHERE l_shipdate <= '1998-09-02 00:00:00'
+GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus;
+ l_returnflag | l_linestatus | sum_qty |   sum_base_price   |   sum_disc_price   |    sum_charge     |      avg_qty       |     avg_price      |       avg_disc       | count_order 
+--------------+--------------+---------+--------------------+--------------------+-------------------+--------------------+--------------------+----------------------+-------------
+ A            | F            | 3790435 |  5345870014.560011 |  5078702008.467264 | 5281658051.968626 |  25.49271288007694 |  35953.84945933411 |  0.04997377040365341 |      148687
+ N            | F            |   96445 |  135256465.8799999 | 128376536.18829963 |  133621263.404602 | 25.623007438894792 | 35934.236418703484 |  0.05075717321997898 |        3764
+ N            | O            | 7403621 | 10437108238.400122 |  9914563048.050932 | 10311224516.94957 | 25.494826048478462 |  35940.82665592317 |  0.05002827164200096 |      290397
+ R            | F            | 3792145 |  5344039982.880072 |  5076606804.831667 | 5280009431.237636 |  25.51021849689207 | 35950.003921104806 | 0.050022737669241236 |      148652
+(4 rows)
+
+Time: 236.577 ms
+SELECT sum(l_extendedprice * l_discount) AS revenue FROM lineitem
+WHERE l_shipdate >= '1994-01-01 00:00:00'
+  AND l_shipdate < '1995-01-01 00:00:00'
+  AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0;
+      revenue       
+--------------------
+ 11496620.141800048
+(1 row)
+
+Time: 78.141 ms
+-- table sizes in 8 KiB pages
+    relname    | pages 
+---------------+-------
+ lineitem      | 11656
+ lineitem_pkey |  1648
+ posts         |  1856
+ posts_author  |   450
+ posts_pkey    |   687
+(5 rows)
+
+== done
+ALLDONE
+#### pass 3: timings (full output, the script and the hyperfine runs in results/raw/ch19-timing-dbv14.txt); medians, warm cache, release build
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+print(f"{label}: n={len(t)} median {statistics.median(t):.3f} ms, min {min(t):.3f}, max {max(t):.3f}")
+platodb SELECT 1: n=100 median 1.774 ms, min 1.718, max 2.058, mean 1.792
+sqlite3 SELECT 1: n=100 median 1.637 ms, min 1.589, max 1.926, mean 1.644
+duckdb SELECT 1: n=100 median 39.200 ms, min 38.695, max 40.752, mean 39.367
+psql SELECT 1: n=100 median 32.221 ms, min 31.742, max 40.148, mean 32.406
+platodb rows, q1 text = 'match today': n=20 median 130.332 ms, min 130.013, max 133.222, mean 130.608
+platodb rows, q2 the week's count and sum: n=20 median 152.232 ms, min 151.229, max 281.558, mean 163.761
+platodb rows, q3 author >= 90000: n=20 median 44.506 ms, min 44.254, max 45.154, mean 44.570
+platodb rows, q4 top three texts of the week: n=20 median 237.654 ms, min 236.609, max 242.868, mean 238.684
+platodb rows, q5 post 1234: n=20 median 2.054 ms, min 2.031, max 2.188, mean 2.072
+platodb rows, q6 Q1: n=20 median 4054.068 ms, min 4017.296, max 4293.636, mean 4082.958
+platodb rows, q7 Q6: n=20 median 1016.907 ms, min 1014.937, max 1050.339, mean 1019.631
+platodb copy, q1 text = 'match today': n=20 median 12.126 ms, min 12.079, max 12.274, mean 12.147
+platodb copy, q2 the week's count and sum: n=20 median 14.014 ms, min 13.950, max 14.102, mean 14.014
+platodb copy, q3 author >= 90000: n=20 median 3.498 ms, min 3.463, max 3.954, mean 3.528
+platodb copy, q4 top three texts of the week: n=20 median 117.289 ms, min 115.720, max 120.579, mean 117.579
+platodb copy, q5 post 1234: n=20 median 2.069 ms, min 2.021, max 2.462, mean 2.099
+platodb copy, q6 Q1: n=20 median 2493.982 ms, min 2487.247, max 2745.712, mean 2507.177
+platodb copy, q7 Q6: n=20 median 59.962 ms, min 59.767, max 61.050, mean 60.076
+sqlite3, q1 text = 'match today': n=20 median 16.987 ms, min 16.891, max 17.364, mean 17.035
+duckdb, q1 text = 'match today': n=20 median 45.380 ms, min 44.810, max 47.530, mean 45.596
+psql, q1 text = 'match today': n=20 median 48.038 ms, min 47.290, max 49.574, mean 48.188
+sqlite3, q2 the week's count and sum: n=20 median 19.287 ms, min 19.147, max 20.187, mean 19.386
+duckdb, q2 the week's count and sum: n=20 median 45.127 ms, min 44.263, max 47.546, mean 45.138
+psql, q2 the week's count and sum: n=20 median 48.288 ms, min 47.623, max 49.193, mean 48.271
+sqlite3, q3 author >= 90000: n=20 median 4.824 ms, min 4.776, max 4.878, mean 4.823
+duckdb, q3 author >= 90000: n=20 median 43.506 ms, min 42.773, max 46.512, mean 43.915
+psql, q3 author >= 90000: n=20 median 36.338 ms, min 35.545, max 38.224, mean 36.476
+sqlite3, q4 top three texts of the week: n=20 median 47.768 ms, min 47.570, max 48.729, mean 47.926
+duckdb, q4 top three texts of the week: n=20 median 48.433 ms, min 47.732, max 51.635, mean 48.648
+psql, q4 top three texts of the week: n=20 median 58.016 ms, min 57.107, max 58.966, mean 57.948
+sqlite3, q5 post 1234: n=20 median 1.678 ms, min 1.640, max 1.755, mean 1.685
+duckdb, q5 post 1234: n=20 median 41.884 ms, min 40.918, max 43.201, mean 41.913
+psql, q5 post 1234: n=20 median 32.926 ms, min 32.088, max 34.297, mean 33.016
+sqlite3, q6 Q1: n=20 median 642.051 ms, min 639.129, max 672.833, mean 645.086
+duckdb, q6 Q1: n=20 median 69.213 ms, min 68.280, max 71.966, mean 69.244
+psql, q6 Q1: n=20 median 267.670 ms, min 263.722, max 271.723, mean 267.550
+sqlite3, q7 Q6: n=20 median 77.989 ms, min 77.235, max 82.440, mean 78.389
+duckdb, q7 Q6: n=20 median 54.297 ms, min 53.406, max 55.157, mean 54.243
+psql, q7 Q6: n=20 median 104.978 ms, min 102.477, max 109.582, mean 105.222
+sqlite3 .timer, q1 text = 'match today': n=20 median 14.268 ms, min 14.191, max 14.369
+duckdb .timer, q1 text = 'match today': n=20 median 2.000 ms, min 2.000, max 2.000
+psql \timing, q1 text = 'match today': n=20 median 13.465 ms, min 13.414, max 13.727
+sqlite3 .timer, q2 the week's count and sum: n=20 median 16.623 ms, min 16.490, max 16.865
+duckdb .timer, q2 the week's count and sum: n=20 median 1.000 ms, min 1.000, max 1.000
+psql \timing, q2 the week's count and sum: n=20 median 13.831 ms, min 13.721, max 14.390
+sqlite3 .timer, q3 author >= 90000: n=20 median 2.219 ms, min 2.205, max 4.751
+duckdb .timer, q3 author >= 90000: n=20 median 1.000 ms, min 1.000, max 1.000
+psql \timing, q3 author >= 90000: n=20 median 3.234 ms, min 3.207, max 3.280
+sqlite3 .timer, q4 top three texts of the week: n=20 median 44.212 ms, min 44.079, max 51.436
+duckdb .timer, q4 top three texts of the week: n=20 median 2.000 ms, min 2.000, max 3.000
+psql \timing, q4 top three texts of the week: n=20 median 22.672 ms, min 22.496, max 23.837
+sqlite3 .timer, q5 post 1234: n=20 median 0.035 ms, min 0.025, max 0.081
+duckdb .timer, q5 post 1234: n=20 median 1.000 ms, min 1.000, max 1.000
+psql \timing, q5 post 1234: n=20 median 0.131 ms, min 0.126, max 0.145
+sqlite3 .timer, q6 Q1: n=20 median 640.099 ms, min 635.485, max 689.352
+duckdb .timer, q6 Q1: n=20 median 18.000 ms, min 18.000, max 21.000
+psql \timing, q6 Q1: n=20 median 209.950 ms, min 204.450, max 227.491
+sqlite3 .timer, q7 Q6: n=20 median 74.673 ms, min 74.163, max 84.085
+duckdb .timer, q7 Q6: n=20 median 6.000 ms, min 6.000, max 6.000
+psql \timing, q7 Q6: n=20 median 52.680 ms, min 49.903, max 55.844
+PostgreSQL 19 buffers (EXPLAIN (ANALYZE, BUFFERS), warm): q1, q2 shared hit=1856 (Seq Scan on posts); q3 hit=234 (Index Scan using posts_author); q4 hit=1862 (scan 1856); q5 hit=4 (posts_pkey); Q1 hit=11425 read=234 (scan 11422 + 234, HashAggregate); Q6 hit=11478 read=178
+#### the verifier's scripts for passes 1 and 2
+# VM dbv14, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 11:35 UTC
+$ cat v19.sh
+#!/bin/bash
+# Verifier's pass 1 for chapter 19 on dbv14: fmt, clippy (native and
+# wasm32-wasip2), build.sh, the tests summed, the column tests and the
+# suite on column copies, run.sh with SQLite 3.54.1 and DuckDB 2.0.1,
+# its output against results/raw/ch19-run-mac.txt, chapter 11's verdicts
+# on both builds, and the commands of results/raw/ch19-extras-mac.txt.
+# Every step prints its command and exit.
+cd ~/code/platodb
+P=$HOME/code/platodb/target/release/platodb
+DUCK=$HOME/duckdb/duckdb
+step() { echo "== $1"; }
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+F='grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^running\|^$"'
+step machine
+r 'nproc; free -g | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code'
+step tools
+r "cd ~/code/platodb && rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; sqlite3 --version | cut -d' ' -f1-2; psql --version; $DUCK -no-agent --version"
+step 'cargo fmt --all --check'
+r 'cargo fmt --all --check'
+step 'cargo clippy (native)'
+r 'cargo clippy --workspace --all-targets --locked -- -D warnings'
+step 'cargo clippy (wasm32-wasip2)'
+r 'cargo clippy --workspace --all-targets --locked --target wasm32-wasip2 -- -D warnings'
+step './build.sh (cargo build + cargo test)'
+r 'cd ../ch19-columns && ./build.sh'
+step 'tests passed, summed'
+r 'cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6} END {print p\" passed, \"f\" failed\"}"'
+step 'the column tests and the suite on column copies'
+r "cargo test --locked -p platodb --test columns -- --nocapture 2>&1 | $F"
+r "cargo test --locked -p platodb-conformance --test suite column_copies -- --nocapture 2>&1 | $F"
+step './run.sh (SQLITE3 and DUCKDB set, wasmtime on the PATH)'
+r "cd ../ch19-columns && SQLITE3=sqlite3 DUCKDB=$DUCK ./run.sh > ~/run19.txt 2>&1; s=\$?; cat ~/run19.txt; exit \$s"
+step 'run.sh output against results/raw/ch19-run-mac.txt (its header, command and exit lines left out)'
+r 'tail -n +3 ~/ch19-run-mac.txt | sed "\$d" > ~/run19-mac.txt; diff ~/run19-mac.txt ~/run19.txt; wc -l ~/run19-mac.txt ~/run19.txt'
+step 'story and suite files'
+W=$HOME/code/ch19-columns/work
+r "wc -l $W/story-native.txt $W/story-wasm.txt $W/suite-native.txt $W/suite-wasm.txt; cksum $W/story-native.txt $W/story-wasm.txt $W/suite-native.txt $W/suite-wasm.txt; for f in posts.tsv lineitem.tsv social-sqlite.sql; do cksum $W/native/\$f $W/wasm/\$f; done"
+step 'chapter 11 verdicts on this build (native)'
+r "rm -rf ~/vd && mkdir -p ~/vd && cd ~/code/ch09-bytecode && $HOME/code/platodb/target/release/platodb-conformance --verdicts ~/vd/verdicts.txt insert.pasm rotate.pasm scan.pasm"
+step 'the same, wasm32-wasip2'
+r "cd ~/code/ch09-bytecode && wasmtime run --dir . --dir ~/vd::out $HOME/code/platodb/target/wasm32-wasip2/release/platodb-conformance.wasm --verdicts out/verdicts-wasm.txt insert.pasm rotate.pasm scan.pasm"
+step 'verdict files'
+r 'cmp ~/vd/verdicts.txt ~/vd/verdicts-wasm.txt && echo identical; wc -l ~/vd/verdicts.txt; cksum ~/vd/verdicts.txt'
+step 'extras (results/raw/ch19-extras-mac.txt), in work/native after run.sh'
+cd "$W/native"
+S1="SELECT l_returnflag, l_linestatus, sum(l_extendedprice) FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY ALL ORDER BY ALL"
+echo "-- DuckDB, default threads (2 on this VM), 5 runs, first line of each"
+for i in 1 2 3 4 5; do $DUCK -no-agent -list -noheader posts.duckdb "$S1" | head -1; done
+echo "-- DuckDB, SET threads = 1, 3 runs"
+for i in 1 2 3; do $DUCK -no-agent -list -noheader posts.duckdb "SET threads = 1; $S1" | head -1; done
+S2="SELECT l_returnflag, l_linestatus, sum(l_extendedprice) FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus"
+r "$P sql lineitem.db \"$S2\" | head -2"
+r "PLATODB_COLUMNS=off $P sql lineitem.db \"$S2\" | head -2"
+r "sqlite3 $W/social.sqlite \"SELECT sum(l_extendedprice) FROM lineitem WHERE l_returnflag = 'A' AND l_linestatus = 'F' AND l_shipdate <= '1998-09-02 00:00:00'\""
+r "$P sql social.db \"EXPLAIN ANALYZE SELECT count(*), sum(author) FROM posts WHERE at >= TIMESTAMP '2026-12-07 00:00:00'\""
+step 'the week sum on the rows again, with the copy present (PLATODB_COLUMNS=off)'
+r "PLATODB_COLUMNS=off PLATODB_PAGES=1 $P sql social.db \"SELECT count(*), sum(author) FROM posts WHERE at >= TIMESTAMP '2026-12-07 00:00:00'\""
+step 'platodb check on the story databases'
+r "$P check social.db; $P check lineitem.db"
+step done
+$ cat pg19.sh
+#!/bin/bash
+# Verifier's pass 2: code/ch19-columns/pg.sql on this VM's PostgreSQL
+# 19, a new database g (as pg.sql's header says; dropped afterwards),
+# run in run.sh's work/native folder, which holds posts.tsv and
+# lineitem.tsv (its \copy reads them from the current folder).
+set -e
+sudo -u postgres psql -X -q -c "DO \$\$BEGIN CREATE ROLE \"$USER\" SUPERUSER LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END\$\$"
+sudo -u postgres dropdb --if-exists g
+sudo -u postgres createdb -O "$USER" g
+cd ~/code/ch19-columns/work/native
+ls -l posts.tsv lineitem.tsv
+cp ../../pg.sql .
+echo "\$ psql -X -a -d g -f pg.sql   (in work/native, pg.sql copied there)"
+psql -X -a -d g -f pg.sql 2>&1
+echo '-- table sizes in 8 KiB pages'
+psql -X -d g -c "SELECT relname, pg_relation_size(oid) / 8192 AS pages FROM pg_class WHERE relname IN ('posts', 'posts_pkey', 'posts_author', 'lineitem', 'lineitem_pkey') ORDER BY relname"
+sudo -u postgres dropdb g
+echo "== done"
+#### check-listings (Mac, worktree of tag ch19)
+$ python3 code/tools/check-listings.py ch19-columns.md
+1 chapter(s), 0 listing problem(s)

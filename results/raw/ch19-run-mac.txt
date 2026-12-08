@@ -1,0 +1,315 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25) (code/platodb/rust-toolchain.toml), wasmtime 51.0.0 (32656dc48 2026-11-20), SQLite 3.54.1, DuckDB v2.0.1, 2026-12-07 10:49 UTC. code/ch19-columns/run.sh with SQLITE3 and DUCKDB set and wasmtime on the PATH, WORK set to a scratch folder. Counts, no timings.
+$ SQLITE3=.../sqlite3 DUCKDB=.../duckdb ./run.sh
+== native build
+-- the social app
+created table users (int) -> (text, text, timestamp)
+created table posts (int) -> (int, timestamp, text)
+created index posts_author on posts, 0 entries
+created table follows (int, int) -> (timestamp)
+created table profiles (int) -> (json)
+100000 users, 700300 instructions
+548601 follows, 3293253 instructions
+249840 posts, 3002080 instructions
+100000 profiles, 500300 instructions
+10000 sessions, 60400 instructions in batches
+created property graph social, index follows_dst on follows (548601 entries)
+analyzed follows (548601 rows), platodb_graph (1 rows), posts (249840 rows), profiles (100000 rows), users (100000 rows)
+-- one post inserted: the pages its commit wrote
+txn: commit, 7 wal frames
+-- the questions, on the rows
+1 scan posts, filter text = 'match today' (est 3904 rows, cost 749520)
+then aggregate
+columns: count int, min timestamp, max timestamp
+(3928, ts:1795392000000000, ts:1797202800000000)
+1 row, 0 changes, 1288509 instructions, 755983 page fetches
+1 scan posts, filter at >= ts:1796601600000000 (est 82790 rows, cost 749520)
+then aggregate
+columns: count int, sum int
+(83153, 4162613101)
+1 row, 0 changes, 1748134 instructions, 755983 page fetches
+1 range of posts by index posts_author (author >= 90000) (est 25187 rows, cost 201502)
+then aggregate
+columns: count int, max timestamp
+(25189, ts:1797202800000000)
+1 row, 0 changes, 251909 instructions, 227118 page fetches
+1 scan posts, filter at >= ts:1796601600000000 (est 82790 rows, cost 749520)
+then group by, in a sorter
+then order by, in a sorter
+columns: text text, count int
+('release new', 1370)
+('new today', 1359)
+('notes release', 1350)
+3 rows, 0 changes, 2165337 instructions, 755983 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read)
+1 seek posts by its key (id = 1234) (est 1 row, cost 5)
+columns: id int, author int, at timestamp, text text
+(1234, 507, ts:1795921200000000, 'notes release')
+1 row, 0 changes, 13 instructions, 61 page fetches
+-- the posts get a column copy, in the same file
+table posts: layout columnar, built its column copy posts_columns (249841 rows in 244 groups)
+posts (int) -> (int, timestamp, text), root page 3
+posts_author (int, int) -> (bytes), root page 4
+posts_columns (int, bytes) -> (bytes), root page 14254
+posts: 249841 rows, 7657526 bytes of keys and rows, 2138 pages
+posts_columns: 244 groups, 18487 bytes of headers, 1732020 bytes of chunks, 752 pages
+  id     int           2431 bytes for 249841 values (0 NULL): delta 244
+  author int          91628 bytes for 249841 values (0 NULL): run-length 1, delta 243
+  at     timestamp  1245620 bytes for 249841 values (0 NULL): dictionary 241, frame 3
+  text   text        392341 bytes for 249841 values (0 NULL): dictionary 244
+-- the same questions, on the column copy
+1 scan posts by its column copy posts_columns (at, text), batch filter text = 'match today', aggregates folded per group (est 3904 rows, cost 1464)
+then aggregate
+columns: count int, min timestamp, max timestamp
+(3928, ts:1795392000000000, ts:1797202800000000)
+1 row, 0 changes, 1234 instructions, 3919 page fetches, 244 groups (488 chunks read, 0 filters skipped by zone maps, 257697 values)
+1 scan posts by its column copy posts_columns (author, at), batch filter at >= ts:1796601600000000, aggregates folded per group (est 82790 rows, cost 1464)
+then aggregate
+columns: count int, sum int
+(83153, 4162613101)
+1 row, 0 changes, 988 instructions, 3676 page fetches, 244 groups (488 chunks read, 0 filters skipped by zone maps, 332994 values)
+1 scan posts by its column copy posts_columns (author, at), batch filter author >= 90000, aggregates folded per group (est 25187 rows, cost 1464)
+then aggregate
+columns: count int, max timestamp
+(25189, ts:1797202800000000)
+1 row, 0 changes, 988 instructions, 1921 page fetches, 244 groups (27 chunks read, 242 filters skipped by zone maps, 27222 values)
+1 scan posts by its column copy posts_columns (at, text), batch filter at >= ts:1796601600000000 (est 82790 rows, cost 1464)
+then group by, in a sorter
+then order by, in a sorter
+columns: text text, count int
+('release new', 1370)
+('new today', 1359)
+('notes release', 1350)
+3 rows, 0 changes, 1000017 instructions, 3919 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read), 244 groups (488 chunks read, 0 filters skipped by zone maps, 332994 values)
+1 seek posts by its key (id = 1234) (est 1 row, cost 5)
+columns: id int, author int, at timestamp, text text
+(1234, 507, ts:1795921200000000, 'notes release')
+1 row, 0 changes, 13 instructions, 64 page fetches
+-- one of them as a program: assembly, verified, run
+.program select.posts
+.const k0 ts:1796601600000000
+.const k1 0
+.const k2 1
+.cursor c0 posts_columns columns
+.result count int
+.result sum int
+
+        load r3, k0                  ; 0
+        begin read                   ; 1
+        open c0                      ; 2
+        load r4, k1                  ; 3
+        load r5, k2                  ; 4
+        move r7, r4                  ; 5
+        move r9, r10                 ; 6
+        first c0, L12                ; 7
+L8:     sel_ge c0, 2, r3             ; 8
+        sel_count r7, c0             ; 9
+        col_sum r9, c0, 1            ; 10
+        next c0, L8                  ; 11
+L12:    move r0, r7                  ; 12
+        move r1, r9                  ; 13
+        emit r0..r1                  ; 14
+        halt                         ; 15
+count.pasm: verified, 16 instructions; loop 8..11: next c0; bound: none, fuel meters every run
+(83153, 4162613101)
+1 row, 0 changes, 988 instructions
+-- one post inserted, with the copy
+txn: commit, 11 wal frames
+posts_columns: 244 groups, 18487 bytes of headers, 1732031 bytes of chunks, 752 pages
+-- the layout policy: users
+columns: city text, count int
+('Austin', 12489)
+('Cork', 12518)
+('Lisbon', 12493)
+('Nairobi', 12537)
+('Osaka', 12650)
+('Pune', 12466)
+('Recife', 12516)
+('Tartu', 12331)
+8 rows, 0 changes, 1300147 instructions, 302329 page fetches, 100008 pairs sorted in 2 runs (458 pages written, 458 pages read)
+columns: count int
+(9001)
+1 row, 0 changes, 509011 instructions, 302329 page fetches
+platodb: users was scanned whole 3 times (0 writes): built its column copy users_columns (100000 rows in 98 groups)
+columns: city text, count int
+('Austin', 12489)
+('Cork', 12518)
+('Lisbon', 12493)
+('Nairobi', 12537)
+('Osaka', 12650)
+('Pune', 12466)
+('Recife', 12516)
+('Tartu', 12331)
+8 rows, 0 changes, 1200343 instructions, 1108 page fetches, 100008 pairs sorted in 2 runs (458 pages written, 458 pages read), 98 groups (98 chunks read, 0 filters skipped by zone maps, 100000 values)
+columns: count int
+(9001)
+1 row, 0 changes, 304 instructions, 1151 page fetches, 98 groups (98 chunks read, 0 filters skipped by zone maps, 100000 values)
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+0 rows, 1 change, 21 instructions, 134 page fetches
+platodb: users was written 8 times (1 scan): dropped its column copy users_columns
+0 rows, 1 change, 19 instructions, 128 page fetches
+0 rows, 1 change, 19 instructions, 70 page fetches
+columns: count int
+(9001)
+1 row, 0 changes, 509011 instructions, 302329 page fetches
+social.db: wal empty (seq 31, scan stopped: end of file)
+social.db: index follows_dst on follows: ok, 548601 entries for 548601 rows
+social.db: index posts_author on posts: ok, 249842 entries for 249842 rows
+social.db: column copy posts_columns of posts: ok, 249842 rows in 244 groups
+social.db: ok, 1818133 keys, height 3; pages: 14346 tree, 659 overflow, 223 free
+-- lineitem: Q1 and Q6 derived from TPC-H, on the rows
+created table lineitem (int, int) -> (int, int, float, float, float, float, text, text, timestamp, timestamp, timestamp, text, text, text)
+150000 orders, 599749 lines, 11398831 instructions
+analyzed lineitem (599749 rows)
+1 scan lineitem, filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 1799247)
+then group by, in a sorter
+then order by, in a sorter
+columns: l_returnflag text, l_linestatus text, sum_qty float, sum_base_price float, sum_disc_price float, sum_charge float, avg_qty float, avg_price float, avg_disc float, count_order int
+('A', 'F', 3790435.0, 5345870014.560011, 5078702008.467264, 5281658051.968627, 25.49271288007694, 35953.84945933411, 0.04997377040365341, 148687)
+('N', 'F', 96445.0, 135256465.8799999, 128376536.18829963, 133621263.404602, 25.623007438894792, 35934.236418703484, 0.05075717321997898, 3764)
+('N', 'O', 7403621.0, 10437108238.400122, 9914563048.050932, 10311224516.949566, 25.494826048478462, 35940.82665592317, 0.05002827164200096, 290397)
+('R', 'F', 3792145.0, 5344039982.880072, 5076606804.831667, 5280009431.237636, 25.51021849689207, 35950.003921104806, 0.050022737669241236, 148652)
+4 rows, 0 changes, 42037958 instructions, 1860217 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+1 scan lineitem, filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 1799247)
+then aggregate
+columns: revenue float
+(11496620.141800048)
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches
+-- the same on a column copy
+table lineitem: layout columnar, built its column copy lineitem_columns (599749 rows in 586 groups)
+lineitem: 599749 rows, 78622324 bytes of keys and rows, 20319 pages
+lineitem_columns: 586 groups, 172131 bytes of headers, 37864196 bytes of chunks, 12356 pages
+  l_orderkey      int         380693 bytes for 599749 values (0 NULL): delta 586
+  l_linenumber    int         229008 bytes for 599749 values (0 NULL): frame 586
+  l_partkey       int        1128650 bytes for 599749 values (0 NULL): frame 586
+  l_suppkey       int         753789 bytes for 599749 values (0 NULL): frame 586
+  l_quantity      float       718200 bytes for 599749 values (0 NULL): dictionary 586
+  l_extendedprice float      5402429 bytes for 599749 values (0 NULL): plain 586
+  l_discount      float       361991 bytes for 599749 values (0 NULL): dictionary 586
+  l_tax           float       351443 bytes for 599749 values (0 NULL): dictionary 586
+  l_returnflag    text        159314 bytes for 599749 values (0 NULL): dictionary 586
+  l_linestatus    text         82587 bytes for 599749 values (0 NULL): dictionary 586
+  l_shipdate      timestamp  3606698 bytes for 599749 values (0 NULL): frame 586
+  l_commitdate    timestamp  3606698 bytes for 599749 values (0 NULL): frame 586
+  l_receiptdate   timestamp  3606698 bytes for 599749 values (0 NULL): frame 586
+  l_shipinstruct  text        186856 bytes for 599749 values (0 NULL): dictionary 586
+  l_shipmode      text        254792 bytes for 599749 values (0 NULL): dictionary 586
+  l_comment       text      17034350 bytes for 599749 values (0 NULL): plain 586
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_tax, l_returnflag, l_linestatus, l_shipdate), batch filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 9376)
+then group by, in a sorter
+then order by, in a sorter
+columns: l_returnflag text, l_linestatus text, sum_qty float, sum_base_price float, sum_disc_price float, sum_charge float, avg_qty float, avg_price float, avg_disc float, count_order int
+('A', 'F', 3790435.0, 5345870014.560011, 5078702008.467264, 5281658051.968627, 25.49271288007694, 35953.84945933411, 0.04997377040365341, 148687)
+('N', 'F', 96445.0, 135256465.8799999, 128376536.18829963, 133621263.404602, 25.623007438894792, 35934.236418703484, 0.05075717321997898, 3764)
+('N', 'O', 7403621.0, 10437108238.400122, 9914563048.050932, 10311224516.949566, 25.494826048478462, 35940.82665592317, 0.05002827164200096, 290397)
+('R', 'F', 3792145.0, 5344039982.880072, 5076606804.831667, 5280009431.237636, 25.51021849689207, 35950.003921104806, 0.050022737669241236, 148652)
+4 rows, 0 changes, 39632471 instructions, 24944 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read), 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values)
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_shipdate), batch filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 5860)
+then aggregate
+columns: revenue float
+(11496620.141800048)
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values)
+lineitem.db: wal empty (seq 26, scan stopped: end of file)
+lineitem.db: column copy lineitem_columns of lineitem: ok, 599749 rows in 586 groups
+lineitem.db: ok, 609730 keys, height 3; pages: 21516 tree, 11161 overflow, 0 free
+== wasm32-wasip2 build under wasmtime
+the wasm32-wasip2 build printed the same 214 lines
+== native only: kill -9, 100 times, a table with a column copy
+100 kills, 580 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+statements on disk but not yet reported: 20
+most rows in the table at a kill: 4462
+crash.db: wal empty (seq 94, scan stopped: frame 0 has an old salt)
+crash.db: index t_a on t: ok, 4462 entries for 4462 rows
+crash.db: index t_b on t: ok, 4462 entries for 4462 rows
+crash.db: column copy t_columns of t: ok, 4462 rows in 7 groups
+crash.db: ok, 13418 keys, height 3; pages: 380 tree, 78 overflow, 0 free
+t: 4462 rows, 329881 bytes of keys and rows, 189 pages
+t_columns: 7 groups, 1678 bytes of headers, 309935 bytes of chunks, 83 pages
+  id int           5162 bytes for 4462 values (0 NULL): delta 7
+  a  int           2692 bytes for 4462 values (0 NULL): dictionary 5, frame 2
+  b  text        302081 bytes for 4462 values (1660 NULL): plain 7
+== the conformance suite
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+== the same, wasm32-wasip2 build
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+suite: native and wasm identical, 3315 lines
+== the same questions in SQLite (rows only)
+3.54.1 2026-10-16 14
+3928|2026-11-23 00:00:00|2026-12-13 23:00:00
+VM-steps: 777029
+83153|4162613101
+VM-steps: 998991
+25189|2026-12-13 23:00:00
+VM-steps: 151147
+release new|1370
+new today|1359
+notes release|1350
+VM-steps: 1665348
+1234|507|2026-11-29 03:00:00|notes release
+VM-steps: 12
+-- Q1 and Q6, derived from TPC-H
+A|F|3790435.0|5345870014.56|5078702008.4672995|5281658051.968626|25.49271288007694|35953.849459334037|0.049973770403599509|148687
+N|F|96445.0|135256465.88|128376536.1883|133621263.40460201|25.623007438894792|35934.236418703506|0.050757173219978746|3764
+N|O|7403621.0|10437108238.4|9914563048.0511|10311224516.949711|25.494826048478462|35940.826655922756|0.050028271641924672|290397
+R|F|3792145.0|5344039982.88|5076606804.8317003|5280009431.2376375|25.510218496892069|35950.003921104326|0.050022737669187099|148652
+VM-steps: 33740358
+11496620.141800001
+VM-steps: 3226096
+-- the plans
+QUERY PLAN
+`--SEARCH posts USING INDEX posts_author (author>?)
+QUERY PLAN
+`--SCAN posts
+== the same questions in DuckDB (columns only)
+v2.0.1 (Cyanoptera) 8d78114e90
+Success
+row_groups|segments
+3|28
+column_name|compression|segments|rows_
+id|BitPacking|3|249840
+author|BitPacking|3|249840
+at|BitPacking|7|249840
+text|DICT_FSST|3|249840
+count_star()|min("at")|max("at")
+3928|2026-11-23 00:00:00|2026-12-13 23:00:00
+count_star()|sum(author)
+83153|4162613101
+count_star()|max("at")
+25189|2026-12-13 23:00:00
+text|count_star()
+release new|1370
+new today|1359
+notes release|1350
+id|author|at|text
+1234|507|2026-11-29 03:00:00|notes release
+Success
+column_name|compression|segments
+l_orderkey|BitPacking|5
+l_partkey|BitPacking|5
+l_suppkey|BitPacking|5
+l_linenumber|BitPacking|5
+l_quantity|ALP|5
+l_extendedprice|ALP|10
+l_discount|ALP|5
+l_tax|ALP|5
+l_returnflag|DICT_FSST|5
+l_linestatus|DICT_FSST|5
+l_shipdate|BitPacking|15
+l_commitdate|BitPacking|15
+l_receiptdate|BitPacking|15
+l_shipinstruct|DICT_FSST|5
+l_shipmode|DICT_FSST|5
+l_comment|DICT_FSST|19
+l_returnflag|l_linestatus|sum_qty|sum_base_price|sum_disc_price|sum_charge|avg_qty|avg_price|avg_disc|count_order
+A|F|3790435.0|5345870014.560003|5078702008.467295|5281658051.96862|25.49271288007694|35953.84945933406|0.049973770403583265|148687
+N|F|96445.0|135256465.87999994|128376536.18830001|133621263.40460207|25.623007438894792|35934.23641870349|0.050757173219978795|3764
+N|O|7403621.0|10437108238.400051|9914563048.051115|10311224516.94973|25.494826048478462|35940.82665592293|0.05002827164192459|290397
+R|F|3792145.0|5344039982.879984|5076606804.831705|5280009431.237635|25.51021849689207|35950.00392110422|0.050022737669170876|148652
+revenue
+11496620.1418
+(exit 0)

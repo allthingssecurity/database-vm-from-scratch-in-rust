@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>platodb: the social app in a tab</title>
+<style>
+  body { font: 14px system-ui, sans-serif; max-width: 52rem; margin: 1rem auto; padding: 0 1rem; }
+  textarea, pre { width: 100%; box-sizing: border-box; font: 13px ui-monospace, monospace; }
+  pre { background: #f2f5f8; padding: .5rem; white-space: pre-wrap; min-height: 6rem; }
+  #status { color: #2b5c8a; }
+  button { margin: .2rem .2rem .2rem 0; }
+</style>
+<h1>platodb: the social app in a tab</h1>
+<p id="status">starting...</p>
+<p>
+  <button id="load">Load social.db</button>
+  <button id="signature">Signature query</button>
+  <button id="signup">Nova signs up</button>
+  <button id="check">Check the file</button>
+  <button id="export">Export</button>
+  <label>Import <input id="import" type="file"></label>
+</p>
+<textarea id="sql" rows="6">SELECT name, city FROM users WHERE id = 4242</textarea>
+<p><button id="run">Run</button></p>
+<pre id="out"></pre>
+<script type="module" src="./app.js"></script>

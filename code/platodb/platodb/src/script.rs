@@ -24,10 +24,18 @@
 //!
 //! Chapter 19: `sql` prints what the layout policy did before a run
 //! (`platodb: ... built its column copy ...`), above the run's output.
+//!
+//! Chapter 20: what `platodb sql FILE` prints for a text of statements
+//! (`statements`) and what `platodb check FILE` prints (`check`) move
+//! here from the command line, so that the browser build prints the
+//! same lines for the same file.
 
 use crate::{Database, Error, Result, Source, Stats, Type, Value, kv};
 use platodb_format::literal::parse_value;
+use platodb_store::check::check as check_pages;
+use platodb_store::{Options, Pager, Vfs};
 use std::fmt::Write;
+use std::path::Path;
 
 /// What a command printed: lines, and the counts of a run, if it ran a
 /// program.
@@ -230,4 +238,187 @@ pub fn command(
         }
     }
     Ok(out)
+}
+
+/// `n` and the word, plural unless `n` is 1: `1 row`, `2 rows`.
+pub fn count(n: u64, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
+}
+
+/// The line of counts under a run: rows, changes, instructions, then
+/// (chapter 14) the page fetches if `pages` gives them, and whatever
+/// else the run did: items from paths, pairs sorted and their runs,
+/// edges expanded, groups of column copies, pairs hashed.
+pub fn counts_line(s: &Stats, pages: Option<u64>) -> String {
+    let mut line = format!(
+        "{}, {}, {}",
+        count(s.rows, "row"),
+        count(s.changes, "change"),
+        count(s.steps, "instruction")
+    );
+    if let Some(n) = pages {
+        let w = if n == 1 { "fetch" } else { "fetches" };
+        let _ = write!(line, ", {n} page {w}");
+    }
+    if s.json_items > 0 {
+        let _ = write!(line, ", {} from paths", count(s.json_items, "item"));
+    }
+    if s.sorted > 0 {
+        let _ = write!(line, ", {} sorted", count(s.sorted, "pair"));
+    }
+    if s.sort_runs > 0 {
+        let _ = write!(
+            line,
+            " in {} ({} written, {} read)",
+            count(s.sort_runs, "run"),
+            count(s.sort_pages_written, "page"),
+            count(s.sort_pages_read, "page")
+        );
+    }
+    if s.edges > 0 {
+        let _ = write!(line, ", {} expanded", count(s.edges, "edge"));
+    }
+    if s.groups > 0 {
+        let _ = write!(
+            line,
+            ", {} ({} read, {} skipped by zone maps, {})",
+            count(s.groups, "group"),
+            count(s.chunks, "chunk"),
+            count(s.zone_skips, "filter"),
+            count(s.values, "value")
+        );
+    }
+    if s.hashed > 0 {
+        let _ = write!(line, ", {} hashed", count(s.hashed, "pair"));
+    }
+    if s.hash_batches > 1 {
+        let _ = write!(
+            line,
+            " in {} batches ({} written, {} read)",
+            s.hash_batches,
+            count(s.hash_pages_written, "page"),
+            count(s.hash_pages_read, "page")
+        );
+    }
+    line
+}
+
+/// Chapter 20: the statements of `text`, run one after the other as
+/// `platodb sql FILE` runs them, each line of output handed to `emit`
+/// (with `true` for an error and its caret, which the command line
+/// prints on standard error). Statements end at a `;` outside quotes;
+/// if the lexer cannot read the text, it goes in whole, so the error is
+/// reported in place. With `pages`, the counts add the page fetches.
+/// Returns how many statements failed.
+pub fn statements(
+    db: &Database,
+    text: &str,
+    pages: bool,
+    emit: &mut dyn FnMut(&str, bool),
+) -> usize {
+    let stmts: Vec<String> = match platodb_sql::split(text) {
+        Ok(s) => s.into_iter().map(|(_, t)| t.to_string()).collect(),
+        Err(_) => vec![text.trim().to_string()],
+    };
+    let mut failed = 0;
+    for st in &stmts {
+        // Chapter 19: the pages a policy build or drop took are not the
+        // statement's.
+        let before = db.page_fetches() - db.policy_page_fetches();
+        let mut out = Out::default();
+        let r = sql(db, st, &mut out);
+        for l in &out.lines {
+            emit(l, false);
+        }
+        match r {
+            Ok(()) => {
+                if let Some(s) = out.stats {
+                    let n = db.page_fetches() - db.policy_page_fetches();
+                    let p = pages.then_some(n - before);
+                    emit(&counts_line(&s, p), false);
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                emit(&e.to_string(), true);
+                if let Some(c) = e.caret(st) {
+                    emit(&c, true);
+                }
+            }
+        }
+    }
+    failed
+}
+
+/// What recovery found in a pager's WAL, as `platodb check` and
+/// `platodb inspect` print it.
+pub fn wal_line(pager: &Pager) -> String {
+    let (h, frames, _) = pager.wal_state();
+    let r = pager.recovery();
+    if frames == 0 {
+        return format!("empty (seq {}, scan stopped: {})", h.seq, r.stop);
+    }
+    format!(
+        "{} committed by {}, seq {} (scan stopped: {})",
+        count(frames as u64, "frame"),
+        count(r.commits as u64, "commit"),
+        h.seq,
+        r.stop
+    )
+}
+
+/// Chapter 20: `platodb check FILE` on any Vfs. Recovery, then spec 4.4
+/// to 4.6 on every page, read through the WAL; then (chapter 14) every
+/// index against its table, through a `Database` opened with `host`.
+/// Each line is handed to `emit` behind `name: `; the error says what
+/// was wrong. The file must not be open in this process.
+pub fn check(
+    vfs: &dyn Vfs,
+    path: &Path,
+    name: &str,
+    opts: Options,
+    host: Box<dyn crate::Host>,
+    emit: &mut dyn FnMut(&str),
+) -> std::result::Result<(), String> {
+    let pager =
+        Pager::open(vfs, path, opts).map_err(|e| format!("{name}: {e}"))?;
+    emit(&format!("{name}: wal {}", wal_line(&pager)));
+    // The catalog (stored programs, chapter 11), the key-value tree, and
+    // every keyspace the catalog names (chapter 12).
+    let roots =
+        platodb_store::catalog::roots(&pager).map_err(|e| e.to_string())?;
+    let r = check_pages(&pager, &roots);
+    if !r.problems.is_empty() {
+        for p in r.problems.iter().take(20) {
+            emit(&format!("{name}: {p}"));
+        }
+        return Err(format!("{name}: {} problems", r.problems.len()));
+    }
+    pager.close().map_err(|e| e.to_string())?;
+    let db = Database::open_with(vfs, path, opts, host)
+        .map_err(|e| format!("{name}: {e}"))?;
+    let lines = db.check_indexes().map_err(|e| e.to_string());
+    db.close().map_err(|e| e.to_string())?;
+    let lines = lines?;
+    let bad = lines.iter().filter(|l| !l.1).count();
+    for (l, _) in &lines {
+        emit(&format!("{name}: {l}"));
+    }
+    if bad > 0 {
+        let what = if bad == 1 { "index" } else { "indexes" };
+        return Err(format!("{name}: {bad} {what} wrong"));
+    }
+    let tree: u64 = r.levels.iter().map(|l| l.pages).sum();
+    emit(&format!(
+        "{name}: ok, {}, height {}; pages: {tree} tree, {} overflow, {} free",
+        count(r.keys(), "key"),
+        r.levels.len(),
+        r.overflow_pages,
+        r.free_pages
+    ));
+    Ok(())
 }

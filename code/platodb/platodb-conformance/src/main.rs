@@ -31,13 +31,7 @@ use std::process::ExitCode;
 /// The CPU and system this build was compiled for: what may differ
 /// between builds, while the transcript may not.
 fn build() -> String {
-    // std names no OS for WASI (consts::OS is empty there).
-    let os = match std::env::consts::OS {
-        "" if cfg!(target_os = "wasi") => "wasi",
-        "" => "none",
-        os => os,
-    };
-    format!("{}-{os}", std::env::consts::ARCH)
+    platodb_conformance::build_name()
 }
 
 fn main() -> ExitCode {
@@ -90,34 +84,7 @@ fn suite(args: &[String]) -> Result<bool, String> {
         }
     }
     let r = run_suite(Path::new(&dir))?;
-    println!(
-        "platodb-conformance {}: build {}",
-        env!("CARGO_PKG_VERSION"),
-        build()
-    );
-    for f in &r.files {
-        let verdict = match &f.failure {
-            None => "pass".to_string(),
-            Some(why) => format!("FAIL: {why}"),
-        };
-        println!("  {:<20} {:>3} {:<9} {verdict}", f.name, f.cases, f.unit);
-    }
-    let failed = r.files.iter().filter(|f| f.failure.is_some()).count();
-    println!(
-        "{} files, {} cases: {}",
-        r.files.len(),
-        r.cases(),
-        if failed == 0 {
-            "all pass".to_string()
-        } else {
-            format!("{failed} files FAIL")
-        }
-    );
-    println!(
-        "transcript: {} lines, crc32c {:08x}",
-        r.transcript.lines().count(),
-        crc32c::checksum(r.transcript.as_bytes())
-    );
+    print!("{}", platodb_conformance::summary(&r, &build()));
     if let Some(path) = transcript {
         std::fs::write(&path, &r.transcript)
             .map_err(|e| format!("{path}: {e}"))?;

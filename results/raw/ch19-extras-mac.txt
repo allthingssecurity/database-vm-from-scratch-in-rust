@@ -1,0 +1,25 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), DuckDB v2.0.1, SQLite 3.54.1, 2026-12-07 10:52 UTC. Commands of chapter 19 not in run.sh, in code/ch19-columns/work/native after run.sh (posts.duckdb, lineitem.db with its column copy, social.db). Counts, no timings.
+-- one float sum, five runs of DuckDB with its default threads, then three with one thread
+$ duckdb -no-agent -list -noheader posts.duckdb "SELECT l_returnflag, l_linestatus, sum(l_extendedprice) FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY ALL ORDER BY ALL"   (5 times; first line of each)
+A|F|5345870014.560001
+A|F|5345870014.560002
+A|F|5345870014.560002
+A|F|5345870014.560002
+A|F|5345870014.560002
+$ duckdb -no-agent -list -noheader posts.duckdb "SET threads = 1; SELECT l_returnflag, l_linestatus, sum(l_extendedprice) FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY ALL ORDER BY ALL"   (3 times)
+A|F|5345870014.560011
+A|F|5345870014.560011
+A|F|5345870014.560011
+-- the same sum in platodb, on the copy and on the rows (PLATODB_COLUMNS=off)
+$ platodb sql lineitem.db "SELECT l_returnflag, l_linestatus, sum(l_extendedprice) FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus"
+('A', 'F', 5345870014.560011)
+$ PLATODB_COLUMNS=off platodb sql lineitem.db "..."
+('A', 'F', 5345870014.560011)
+-- SQLite 3.54.1: the same sum (its sum() adds floats with Kahan-Babushka-Neumaier compensation, src/func.c; research/notes-ch19.md)
+$ sqlite3 social.sqlite "SELECT sum(l_extendedprice) FROM lineitem WHERE l_returnflag = 'A' AND l_linestatus = 'F' AND l_shipdate <= '1998-09-02 00:00:00'"
+5345870014.56
+-- EXPLAIN ANALYZE of a folded scan: its loop counted in groups
+$ platodb sql social.db "EXPLAIN ANALYZE SELECT count(*), sum(author) FROM posts WHERE at >= TIMESTAMP '2026-12-07 00:00:00'"
+1 scan posts by its column copy posts_columns (author, at), batch filter at >= ts:1796601600000000, aggregates folded per group (est 82790 rows, cost 1464; actual 244 groups)
+then aggregate
+run: 1 row, 988 instructions, 3620 page fetches, 244 groups (488 chunks read, 0 filters skipped by zone maps, 332995 values)

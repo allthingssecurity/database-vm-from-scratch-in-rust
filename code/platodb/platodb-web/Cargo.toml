@@ -1,0 +1,23 @@
+[package]
+name = "platodb-web"
+description = "platodb in a browser: the WebAssembly module a worker runs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# A cdylib is what a browser loads (target/wasm32-unknown-unknown/web/
+# platodb_web.wasm); the rlib lets the tests use the shell natively.
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The conformance suite as one more export (`pdb_suite`), for the page
+# that runs it in a browser; off in the database's own module.
+suite = ["dep:platodb-conformance"]
+
+[dependencies]
+platodb = { path = "../platodb" }
+platodb-format = { path = "../platodb-format" }
+platodb-store = { path = "../platodb-store" }
+platodb-conformance = { path = "../platodb-conformance", optional = true }

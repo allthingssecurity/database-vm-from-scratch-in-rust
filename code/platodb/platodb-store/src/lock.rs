@@ -43,12 +43,16 @@ pub fn take(
     timeout: Duration,
     what: &'static str,
 ) -> Result<(), StoreError> {
+    // Chapter 20: the first try comes before the clock is read. Where no
+    // handle ever holds a conflicting lock (one connection per file, as
+    // in the browser) the clock is never needed, and wasm32-unknown-
+    // unknown has none: there Instant::now() panics.
+    if file.try_lock(start, 1, kind)? {
+        return Ok(());
+    }
     let begun = Instant::now();
     let mut i = 0;
     loop {
-        if file.try_lock(start, 1, kind)? {
-            return Ok(());
-        }
         let waited = begun.elapsed();
         if waited >= timeout {
             return Err(StoreError::Busy { what });
@@ -56,6 +60,9 @@ pub fn take(
         let step = Duration::from_millis(DELAYS[i.min(DELAYS.len() - 1)]);
         std::thread::sleep(step.min(timeout - waited));
         i += 1;
+        if file.try_lock(start, 1, kind)? {
+            return Ok(());
+        }
     }
 }
 

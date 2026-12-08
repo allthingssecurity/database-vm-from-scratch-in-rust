@@ -1,0 +1,9 @@
+{
+  "name": "platodb-ch20-browser",
+  "private": true,
+  "description": "Chapter 20: platodb in Chromium, Firefox and WebKit, driven by Playwright",
+  "type": "module",
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

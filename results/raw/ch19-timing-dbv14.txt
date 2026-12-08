@@ -1,0 +1,609 @@
+# Chapter 19 timings (the two LINUX-TIMING markers), verifier's run on lab VM dbv14: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up with setup-vm.sh as in chapter 2; files on the SSD (/mnt/ssd, ext4). Tag ch19 (24032cc), release build, in run.sh's work/native folder after the run of results/verify/ch19-dbv14.txt (social.db and lineitem.db with their column copies, posts.duckdb; SQLite's file work/social.sqlite as run.sh loads it). Seven questions: the five of analytics.sql and Q1 and Q6 of tpch.sql, in each system's text (sqlite.sql, duckdb.sql, pg.sql). Each timed command is one process (platodb sql, sqlite3, duckdb or psql: start, open or connect, compile, run, close), timed by hyperfine 1.18.0 with -N (no shell), output to /dev/null, 3 warm-ups then 20 runs (SELECT 1: 5 and 100); median, min and max computed from hyperfine's JSON; warm page cache. 19.5: platodb with PLATODB_COLUMNS=off (rows) and without (the column copy). 19.10: SQLite 3.54.1, DuckDB 2.0.1 (default threads, 2 on this VM) and PostgreSQL 19.0 (the tables pg.sql loads, max_parallel_workers_per_gather = 0 as pg.sql sets it, default shared_buffers 16384 pages), one process per run as above, and inside one session (sqlite3 and duckdb .timer on, psql 	iming; 3 warm-ups then 20 runs; DuckDB's .timer prints whole milliseconds); then PostgreSQL's EXPLAIN (ANALYZE, BUFFERS) of each question, warm. The files' checksums are the same before and after.
+# VM dbv14, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 11:36 UTC
+$ bash t19.sh   (the script, then its log)
+#!/bin/bash
+# Verifier's timings for chapter 19's two LINUX-TIMING markers on dbv14
+# (n2-standard-2, files on the Local SSD at /mnt/ssd, ext4), release
+# build of the ch19 tag, warm page cache, in run.sh's work/native folder
+# after a run (social.db and lineitem.db with their column copies,
+# posts.duckdb, posts.tsv, lineitem.tsv; SQLite's file is work/social.sqlite).
+# Seven questions: the five of analytics.sql (q1 text = 'match today',
+# q2 the week's sum, q3 author >= 90000, q4 the top three texts, q5 post
+# 1234) and the two of tpch.sql (q6 = Q1, q7 = Q6).
+# Timing 1 (19.5): platodb, each question with PLATODB_COLUMNS=off (rows)
+# and without (the column copy): one process per run (`platodb sql`:
+# start, open, compile, run, close), hyperfine -N, 3 warm-ups, 20 runs.
+# Timing 2 (19.10): the same questions in SQLite 3.54.1 (sqlite.sql's
+# text, on the file run.sh loads with sqlite-load.sql), DuckDB 2.0.1
+# (duckdb.sql's text, on posts.duckdb, default threads = 2 vCPUs) and
+# PostgreSQL 19 (pg.sql's text and tables, max_parallel_workers_per_gather
+# = 0 as in pg.sql): one process per run as above (sqlite3, duckdb,
+# psql), 3 warm-ups, 20 runs; and inside one session (.timer on in
+# sqlite3 and duckdb, \timing in psql), 3 warm-ups, then 20 runs each.
+# PostgreSQL's buffer counts: EXPLAIN (ANALYZE, BUFFERS) of each question
+# after the timings (warm shared buffers).
+set -e
+C=$HOME/code/platodb
+P=$C/target/release/platodb
+DUCK=$HOME/duckdb/duckdb
+W=$HOME/code/ch19-columns/work
+N=$W/native
+SQ=$W/social.sqlite
+DB=ch19t
+export PGOPTIONS='-c max_parallel_workers_per_gather=0'
+PSQL="psql -X -q -At -d $DB"
+Q=$HOME/q19
+rm -rf "$Q"; mkdir -p "$Q"
+echo "== machine"
+nproc; lscpu | grep 'Model name'; free -m | head -2
+findmnt -no SOURCE,TARGET,FSTYPE --target "$N"
+hyperfine --version; sqlite3 --version | cut -d' ' -f1-2; psql --version
+$DUCK -no-agent --version
+cd "$N"
+
+# The questions, one file per system and question.
+grep -v '^--' "$HOME/code/ch19-columns/analytics.sql" > "$Q/p.txt"
+grep -v '^--' "$HOME/code/ch19-columns/tpch.sql" >> "$Q/p.txt"
+pq() { sed -n "${1}p" "$Q/p.txt"; }
+cat > "$Q/s.txt" <<'EOF'
+SELECT count(*), min(at), max(at) FROM posts WHERE text = 'match today';
+SELECT count(*), sum(author) FROM posts WHERE at >= '2026-12-07 00:00:00';
+SELECT count(*), max(at) FROM posts WHERE author >= 90000;
+SELECT text, count(*) FROM posts WHERE at >= '2026-12-07 00:00:00' GROUP BY text ORDER BY count(*) DESC, text LIMIT 3;
+SELECT * FROM posts WHERE id = 1234;
+SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price, sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order FROM lineitem WHERE l_shipdate <= '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus;
+SELECT sum(l_extendedprice * l_discount) AS revenue FROM lineitem WHERE l_shipdate >= '1994-01-01 00:00:00' AND l_shipdate < '1995-01-01 00:00:00' AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0;
+EOF
+cat > "$Q/d.txt" <<'EOF'
+SELECT count(*), min("at"), max("at") FROM posts WHERE text = 'match today';
+SELECT count(*), sum(author) FROM posts WHERE "at" >= TIMESTAMP '2026-12-07 00:00:00';
+SELECT count(*), max("at") FROM posts WHERE author >= 90000;
+SELECT text, count(*) FROM posts WHERE "at" >= TIMESTAMP '2026-12-07 00:00:00' GROUP BY text ORDER BY count(*) DESC, text LIMIT 3;
+SELECT * FROM posts WHERE id = 1234;
+SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price, sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus;
+SELECT sum(l_extendedprice * l_discount) AS revenue FROM lineitem WHERE l_shipdate >= TIMESTAMP '1994-01-01 00:00:00' AND l_shipdate < TIMESTAMP '1995-01-01 00:00:00' AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0;
+EOF
+# PostgreSQL takes SQLite's text (strings compared with timestamps).
+cp "$Q/s.txt" "$Q/g.txt"
+for i in 1 2 3 4 5 6 7; do
+  sed -n "${i}p" "$Q/s.txt" > "$Q/s$i.sql"
+  sed -n "${i}p" "$Q/d.txt" > "$Q/d$i.sql"
+  sed -n "${i}p" "$Q/g.txt" > "$Q/g$i.sql"
+done
+DBOF=(x social.db social.db social.db social.db social.db lineitem.db lineitem.db)
+NAME=(x "q1 text = 'match today'" "q2 the week's count and sum" "q3 author >= 90000" "q4 top three texts of the week" "q5 post 1234" "q6 Q1" "q7 Q6")
+
+echo "== PostgreSQL: pg.sql's tables, loaded by pg.sql itself into a new database $DB"
+sudo -u postgres psql -X -q -c "DO \$\$BEGIN CREATE ROLE \"$USER\" SUPERUSER LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END\$\$"
+sudo -u postgres dropdb --if-exists $DB
+sudo -u postgres createdb -O "$USER" $DB
+psql -X -q -d $DB -f "$HOME/code/ch19-columns/pg.sql" > "$Q/pg-load.txt" 2>&1
+grep -c . "$Q/pg-load.txt"
+$PSQL -c "SELECT version()"
+$PSQL -c "SELECT name, setting FROM pg_settings WHERE name IN ('shared_buffers', 'work_mem', 'jit', 'max_parallel_workers_per_gather') ORDER BY 1"
+$PSQL -c "SELECT relname, pg_relation_size(oid) / 8192 FROM pg_class WHERE relname IN ('posts', 'lineitem') ORDER BY 1"
+
+echo "== the files before timing"
+cksum social.db* lineitem.db* posts.duckdb "$SQ"
+
+echo "== the answers and counts before timing"
+for i in 1 2 3 4 5 6 7; do
+  echo "-- ${NAME[$i]}"
+  echo "platodb rows: $(PLATODB_COLUMNS=off PLATODB_PAGES=1 $P sql ${DBOF[$i]} "$(pq $i)" 2>&1 | tr '\n' ' ')"
+  echo "platodb copy: $(PLATODB_PAGES=1 $P sql ${DBOF[$i]} "$(pq $i)" 2>&1 | tr '\n' ' ')"
+  echo "sqlite3: $(sqlite3 "$SQ" ".read $Q/s$i.sql" | tr '\n' ' ')"
+  echo "duckdb: $($DUCK -no-agent -list -noheader posts.duckdb ".read $Q/d$i.sql" | tr '\n' ' ')"
+  echo "psql: $($PSQL -f "$Q/g$i.sql" | tr '\n' ' ')"
+done
+
+summ() {
+  python3 - "$1" <<'PY'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}, mean {statistics.mean(t):.3f}")
+PY
+}
+hf() {
+  name=$1; warm=$2; runs=$3; shift 3
+  hyperfine -N --warmup "$warm" --runs "$runs" --style basic \
+    --export-json "$Q/$name.json" "$@" 2>&1
+  summ "$Q/$name.json"
+}
+
+echo "== timing 0: process start and open (SELECT 1), 100 runs each"
+hf start 5 100 -n "platodb SELECT 1" "$P sql social.db 'SELECT 1'" \
+  -n "sqlite3 SELECT 1" "sqlite3 $SQ 'SELECT 1'" \
+  -n "duckdb SELECT 1" "$DUCK -no-agent posts.duckdb 'SELECT 1'" \
+  -n "psql SELECT 1" "$PSQL -c 'SELECT 1'"
+
+echo "== timing 1 (19.5): platodb on the rows (PLATODB_COLUMNS=off), 20 runs each after 3 warm-ups"
+A=()
+for i in 1 2 3 4 5 6 7; do
+  A+=(-n "platodb rows, ${NAME[$i]}" "$P sql ${DBOF[$i]} \"$(pq $i)\"")
+done
+PLATODB_COLUMNS=off hf rows 3 20 "${A[@]}"
+echo "== timing 1 (19.5): platodb on the column copy, 20 runs each after 3 warm-ups"
+A=()
+for i in 1 2 3 4 5 6 7; do
+  A+=(-n "platodb copy, ${NAME[$i]}" "$P sql ${DBOF[$i]} \"$(pq $i)\"")
+done
+hf copy 3 20 "${A[@]}"
+
+echo "== timing 2 (19.10): one process per run, 20 runs each after 3 warm-ups"
+A=()
+for i in 1 2 3 4 5 6 7; do
+  A+=(-n "sqlite3, ${NAME[$i]}" "sqlite3 $SQ '.read $Q/s$i.sql'")
+  A+=(-n "duckdb, ${NAME[$i]}" "$DUCK -no-agent posts.duckdb '.read $Q/d$i.sql'")
+  A+=(-n "psql, ${NAME[$i]}" "$PSQL -f $Q/g$i.sql")
+done
+hf others 3 20 "${A[@]}"
+
+# The session's timer lines, the first 3 (warm-ups) left out.
+cat > "$Q/med.py" <<'PY'
+import re, statistics, sys
+label, scale, pat = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+t = [float(m.group(1)) * scale for m in map(re.compile(pat).search, sys.stdin) if m]
+t = t[3:]
+print(f"{label}: n={len(t)} median {statistics.median(t):.3f} ms, min {min(t):.3f}, max {max(t):.3f}")
+PY
+med() { python3 "$Q/med.py" "$@"; }
+echo "== timing 2 (19.10): inside one session, 3 warm-ups then 20 runs each"
+for i in 1 2 3 4 5 6 7; do
+  { echo ".timer on"; for k in $(seq 23); do cat "$Q/s$i.sql"; done; } |
+    sqlite3 "$SQ" | med "sqlite3 .timer, ${NAME[$i]}" 1000 '^Run Time: real ([0-9.]+)'
+  { echo ".timer on"; for k in $(seq 23); do cat "$Q/d$i.sql"; done; } |
+    $DUCK -no-agent -list posts.duckdb | med "duckdb .timer, ${NAME[$i]}" 1000 '^Run Time \(s\): real ([0-9.]+)'
+  { echo "\\timing on"; for k in $(seq 23); do cat "$Q/g$i.sql"; done; } |
+    psql -X -d $DB | med "psql \\timing, ${NAME[$i]}" 1 '^Time: ([0-9.]+) ms'
+done
+
+echo "== PostgreSQL's buffer counts (EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, COSTS OFF), warm)"
+for i in 1 2 3 4 5 6 7; do
+  echo "-- ${NAME[$i]}"
+  $PSQL -c "EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, COSTS OFF, SUMMARY OFF) $(sed 's/;$//' "$Q/g$i.sql")"
+done
+
+echo "== the files after timing (unchanged by the SELECTs?)"
+cksum social.db* lineitem.db* posts.duckdb "$SQ"
+sudo -u postgres dropdb $DB
+echo "== done"
+#### log
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         751        1884          89        5695        7183
+/dev/nvme0n1 /mnt/ssd ext4
+hyperfine 1.18.0
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+v2.0.1 (Cyanoptera) 8d78114e90
+== PostgreSQL: pg.sql's tables, loaded by pg.sql itself into a new database ch19t
+NOTICE:  database "ch19t" does not exist, skipping
+84
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+jit|off
+max_parallel_workers_per_gather|0
+shared_buffers|16384
+work_mem|4096
+lineitem|11656
+posts|1856
+== the files before timing
+2098014694 62377984 social.db
+1563476262 32 social.db-wal
+1497177737 133849088 lineitem.db
+1506121799 32 lineitem.db-wal
+2670772168 47460352 posts.duckdb
+2079392054 160681984 /home/user/code/ch19-columns/work/social.sqlite
+== the answers and counts before timing
+-- q1 text = 'match today'
+platodb rows: columns: count int, min timestamp, max timestamp (3928, ts:1795392000000000, ts:1797202800000000) 1 row, 0 changes, 1288514 instructions, 755989 page fetches 
+platodb copy: columns: count int, min timestamp, max timestamp (3928, ts:1795392000000000, ts:1797202800000000) 1 row, 0 changes, 1234 instructions, 3919 page fetches, 244 groups (488 chunks read, 0 filters skipped by zone maps, 257698 values) 
+sqlite3: 3928|2026-11-23 00:00:00|2026-12-13 23:00:00 
+duckdb: 3928|2026-11-23 00:00:00|2026-12-13 23:00:00 
+psql: 3928|2026-11-23 00:00:00|2026-12-13 23:00:00 
+-- q2 the week's count and sum
+platodb rows: columns: count int, sum int (83153, 4162613101) 1 row, 0 changes, 1748139 instructions, 755989 page fetches 
+platodb copy: columns: count int, sum int (83153, 4162613101) 1 row, 0 changes, 988 instructions, 3676 page fetches, 244 groups (488 chunks read, 0 filters skipped by zone maps, 332995 values) 
+sqlite3: 83153|4162613101 
+duckdb: 83153|4162613101 
+psql: 83153|4162613101 
+-- q3 author >= 90000
+platodb rows: columns: count int, max timestamp (25189, ts:1797202800000000) 1 row, 0 changes, 251909 instructions, 227121 page fetches 
+platodb copy: columns: count int, max timestamp (25189, ts:1797202800000000) 1 row, 0 changes, 988 instructions, 1921 page fetches, 244 groups (27 chunks read, 242 filters skipped by zone maps, 27223 values) 
+sqlite3: 25189|2026-12-13 23:00:00 
+duckdb: 25189|2026-12-13 23:00:00 
+psql: 25189|2026-12-13 23:00:00 
+-- q4 top three texts of the week
+platodb rows: columns: text text, count int ('release new', 1370) ('new today', 1359) ('notes release', 1350) 3 rows, 0 changes, 2165342 instructions, 755989 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read) 
+platodb copy: columns: text text, count int ('release new', 1370) ('new today', 1359) ('notes release', 1350) 3 rows, 0 changes, 1000017 instructions, 3919 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read), 244 groups (488 chunks read, 0 filters skipped by zone maps, 332995 values) 
+sqlite3: release new|1370 new today|1359 notes release|1350 
+duckdb: release new|1370 new today|1359 notes release|1350 
+psql: release new|1370 new today|1359 notes release|1350 
+-- q5 post 1234
+platodb rows: columns: id int, author int, at timestamp, text text (1234, 507, ts:1795921200000000, 'notes release') 1 row, 0 changes, 13 instructions, 64 page fetches 
+platodb copy: columns: id int, author int, at timestamp, text text (1234, 507, ts:1795921200000000, 'notes release') 1 row, 0 changes, 13 instructions, 64 page fetches 
+sqlite3: 1234|507|2026-11-29 03:00:00|notes release 
+duckdb: 1234|507|2026-11-29 03:00:00|notes release 
+psql: 1234|507|2026-11-29 03:00:00|notes release 
+-- q6 Q1
+platodb rows: columns: l_returnflag text, l_linestatus text, sum_qty float, sum_base_price float, sum_disc_price float, sum_charge float, avg_qty float, avg_price float, avg_disc float, count_order int ('A', 'F', 3790435.0, 5345870014.560011, 5078702008.467264, 5281658051.968627, 25.49271288007694, 35953.84945933411, 0.04997377040365341, 148687) ('N', 'F', 96445.0, 135256465.8799999, 128376536.18829963, 133621263.404602, 25.623007438894792, 35934.236418703484, 0.05075717321997898, 3764) ('N', 'O', 7403621.0, 10437108238.400122, 9914563048.050932, 10311224516.949566, 25.494826048478462, 35940.82665592317, 0.05002827164200096, 290397) ('R', 'F', 3792145.0, 5344039982.880072, 5076606804.831667, 5280009431.237636, 25.51021849689207, 35950.003921104806, 0.050022737669241236, 148652) 4 rows, 0 changes, 42037958 instructions, 1860220 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read) 
+platodb copy: columns: l_returnflag text, l_linestatus text, sum_qty float, sum_base_price float, sum_disc_price float, sum_charge float, avg_qty float, avg_price float, avg_disc float, count_order int ('A', 'F', 3790435.0, 5345870014.560011, 5078702008.467264, 5281658051.968627, 25.49271288007694, 35953.84945933411, 0.04997377040365341, 148687) ('N', 'F', 96445.0, 135256465.8799999, 128376536.18829963, 133621263.404602, 25.623007438894792, 35934.236418703484, 0.05075717321997898, 3764) ('N', 'O', 7403621.0, 10437108238.400122, 9914563048.050932, 10311224516.949566, 25.494826048478462, 35940.82665592317, 0.05002827164200096, 290397) ('R', 'F', 3792145.0, 5344039982.880072, 5076606804.831667, 5280009431.237636, 25.51021849689207, 35950.003921104806, 0.050022737669241236, 148652) 4 rows, 0 changes, 39632471 instructions, 24944 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read), 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values) 
+sqlite3: A|F|3790435.0|5345870014.56|5078702008.4672995|5281658051.968626|25.49271288007694|35953.849459334037|0.049973770403599509|148687 N|F|96445.0|135256465.88|128376536.1883|133621263.40460201|25.623007438894792|35934.236418703506|0.050757173219978746|3764 N|O|7403621.0|10437108238.4|9914563048.0511|10311224516.949711|25.494826048478462|35940.826655922756|0.050028271641924672|290397 R|F|3792145.0|5344039982.88|5076606804.8317003|5280009431.2376375|25.510218496892069|35950.003921104326|0.050022737669187099|148652 
+duckdb: A|F|3790435.0|5345870014.559982|5078702008.467306|5281658051.968562|25.49271288007694|35953.84945933392|0.049973770403613775|148687 N|F|96445.0|135256465.87999982|128376536.18829983|133621263.40460195|25.623007438894792|35934.236418703455|0.0507571732199788|3764 N|O|7403621.0|10437108238.400085|9914563048.051132|10311224516.94976|25.494826048478462|35940.82665592305|0.050028271641977255|290397 R|F|3792145.0|5344039982.879993|5076606804.831705|5280009431.237635|25.51021849689207|35950.00392110428|0.05002273766920164|148652 
+psql: A|F|3790435|5345870014.560011|5078702008.467264|5281658051.968626|25.49271288007694|35953.84945933411|0.04997377040365341|148687 N|F|96445|135256465.8799999|128376536.18829963|133621263.404602|25.623007438894792|35934.236418703484|0.05075717321997898|3764 N|O|7403621|10437108238.400122|9914563048.050932|10311224516.94957|25.494826048478462|35940.82665592317|0.05002827164200096|290397 R|F|3792145|5344039982.880072|5076606804.831667|5280009431.237636|25.51021849689207|35950.003921104806|0.050022737669241236|148652 
+-- q7 Q6
+platodb rows: columns: revenue float (11496620.141800048) 1 row, 0 changes, 5459808 instructions, 1860220 page fetches 
+platodb copy: columns: revenue float (11496620.141800048) 1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values) 
+sqlite3: 11496620.141800001 
+duckdb: 11496620.141800003 
+psql: 11496620.141800048 
+== timing 0: process start and open (SELECT 1), 100 runs each
+Benchmark 1: platodb SELECT 1
+  Time (mean ± σ):       1.8 ms ±   0.1 ms    [User: 0.5 ms, System: 1.2 ms]
+  Range (min … max):     1.7 ms …   2.1 ms    100 runs
+ 
+Benchmark 2: sqlite3 SELECT 1
+  Time (mean ± σ):       1.6 ms ±   0.0 ms    [User: 0.7 ms, System: 0.9 ms]
+  Range (min … max):     1.6 ms …   1.9 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: duckdb SELECT 1
+  Time (mean ± σ):      39.4 ms ±   0.5 ms    [User: 32.6 ms, System: 7.4 ms]
+  Range (min … max):    38.7 ms …  40.8 ms    100 runs
+ 
+Benchmark 4: psql SELECT 1
+  Time (mean ± σ):      32.4 ms ±   1.0 ms    [User: 24.1 ms, System: 5.9 ms]
+  Range (min … max):    31.7 ms …  40.1 ms    100 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  sqlite3 SELECT 1 ran
+    1.09 ± 0.05 times faster than platodb SELECT 1
+   19.71 ± 0.80 times faster than psql SELECT 1
+   23.95 ± 0.67 times faster than duckdb SELECT 1
+platodb SELECT 1: n=100 median 1.774 ms, min 1.718, max 2.058, mean 1.792
+sqlite3 SELECT 1: n=100 median 1.637 ms, min 1.589, max 1.926, mean 1.644
+duckdb SELECT 1: n=100 median 39.200 ms, min 38.695, max 40.752, mean 39.367
+psql SELECT 1: n=100 median 32.221 ms, min 31.742, max 40.148, mean 32.406
+== timing 1 (19.5): platodb on the rows (PLATODB_COLUMNS=off), 20 runs each after 3 warm-ups
+Benchmark 1: platodb rows, q1 text = 'match today'
+  Time (mean ± σ):     130.6 ms ±   0.7 ms    [User: 127.7 ms, System: 2.7 ms]
+  Range (min … max):   130.0 ms … 133.2 ms    20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 2: platodb rows, q2 the week's count and sum
+  Time (mean ± σ):     163.8 ms ±  33.0 ms    [User: 160.3 ms, System: 3.3 ms]
+  Range (min … max):   151.2 ms … 281.6 ms    20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 3: platodb rows, q3 author >= 90000
+  Time (mean ± σ):      44.6 ms ±   0.3 ms    [User: 43.1 ms, System: 1.4 ms]
+  Range (min … max):    44.3 ms …  45.2 ms    20 runs
+ 
+Benchmark 4: platodb rows, q4 top three texts of the week
+  Time (mean ± σ):     238.7 ms ±   1.9 ms    [User: 230.1 ms, System: 8.4 ms]
+  Range (min … max):   236.6 ms … 242.9 ms    20 runs
+ 
+Benchmark 5: platodb rows, q5 post 1234
+  Time (mean ± σ):       2.1 ms ±   0.0 ms    [User: 0.6 ms, System: 1.4 ms]
+  Range (min … max):     2.0 ms …   2.2 ms    20 runs
+ 
+Benchmark 6: platodb rows, q6 Q1
+  Time (mean ± σ):      4.083 s ±  0.071 s    [User: 4.018 s, System: 0.064 s]
+  Range (min … max):    4.017 s …  4.294 s    20 runs
+ 
+Benchmark 7: platodb rows, q7 Q6
+  Time (mean ± σ):      1.020 s ±  0.008 s    [User: 1.000 s, System: 0.020 s]
+  Range (min … max):    1.015 s …  1.050 s    20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Summary
+  platodb rows, q5 post 1234 ran
+   21.51 ± 0.53 times faster than platodb rows, q3 author >= 90000
+   63.05 ± 1.53 times faster than platodb rows, q1 text = 'match today'
+   79.05 ± 16.06 times faster than platodb rows, q2 the week's count and sum
+  115.22 ± 2.88 times faster than platodb rows, q4 top three texts of the week
+  492.20 ± 12.27 times faster than platodb rows, q7 Q6
+ 1970.93 ± 57.79 times faster than platodb rows, q6 Q1
+platodb rows, q1 text = 'match today': n=20 median 130.332 ms, min 130.013, max 133.222, mean 130.608
+platodb rows, q2 the week's count and sum: n=20 median 152.232 ms, min 151.229, max 281.558, mean 163.761
+platodb rows, q3 author >= 90000: n=20 median 44.506 ms, min 44.254, max 45.154, mean 44.570
+platodb rows, q4 top three texts of the week: n=20 median 237.654 ms, min 236.609, max 242.868, mean 238.684
+platodb rows, q5 post 1234: n=20 median 2.054 ms, min 2.031, max 2.188, mean 2.072
+platodb rows, q6 Q1: n=20 median 4054.068 ms, min 4017.296, max 4293.636, mean 4082.958
+platodb rows, q7 Q6: n=20 median 1016.907 ms, min 1014.937, max 1050.339, mean 1019.631
+== timing 1 (19.5): platodb on the column copy, 20 runs each after 3 warm-ups
+Benchmark 1: platodb copy, q1 text = 'match today'
+  Time (mean ± σ):      12.1 ms ±   0.1 ms    [User: 10.2 ms, System: 1.9 ms]
+  Range (min … max):    12.1 ms …  12.3 ms    20 runs
+ 
+Benchmark 2: platodb copy, q2 the week's count and sum
+  Time (mean ± σ):      14.0 ms ±   0.0 ms    [User: 12.5 ms, System: 1.4 ms]
+  Range (min … max):    14.0 ms …  14.1 ms    20 runs
+ 
+Benchmark 3: platodb copy, q3 author >= 90000
+  Time (mean ± σ):       3.5 ms ±   0.1 ms    [User: 2.3 ms, System: 1.2 ms]
+  Range (min … max):     3.5 ms …   4.0 ms    20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 4: platodb copy, q4 top three texts of the week
+  Time (mean ± σ):     117.6 ms ±   1.4 ms    [User: 108.7 ms, System: 8.7 ms]
+  Range (min … max):   115.7 ms … 120.6 ms    20 runs
+ 
+Benchmark 5: platodb copy, q5 post 1234
+  Time (mean ± σ):       2.1 ms ±   0.1 ms    [User: 0.6 ms, System: 1.4 ms]
+  Range (min … max):     2.0 ms …   2.5 ms    20 runs
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (2.5 ms). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--warmup' option which helps to fill these caches before the actual benchmark. You can either try to increase the warmup count further or re-run this benchmark on a quiet system in case it was a random outlier. Alternatively, consider using the '--prepare' option to clear the caches before each timing run.
+ 
+Benchmark 6: platodb copy, q6 Q1
+  Time (mean ± σ):      2.507 s ±  0.056 s    [User: 2.453 s, System: 0.053 s]
+  Range (min … max):    2.487 s …  2.746 s    20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 7: platodb copy, q7 Q6
+  Time (mean ± σ):      60.1 ms ±   0.3 ms    [User: 56.5 ms, System: 3.5 ms]
+  Range (min … max):    59.8 ms …  61.1 ms    20 runs
+ 
+Summary
+  platodb copy, q5 post 1234 ran
+    1.68 ± 0.10 times faster than platodb copy, q3 author >= 90000
+    5.79 ± 0.28 times faster than platodb copy, q1 text = 'match today'
+    6.68 ± 0.33 times faster than platodb copy, q2 the week's count and sum
+   28.62 ± 1.41 times faster than platodb copy, q7 Q6
+   56.01 ± 2.82 times faster than platodb copy, q4 top three texts of the week
+ 1194.22 ± 64.19 times faster than platodb copy, q6 Q1
+platodb copy, q1 text = 'match today': n=20 median 12.126 ms, min 12.079, max 12.274, mean 12.147
+platodb copy, q2 the week's count and sum: n=20 median 14.014 ms, min 13.950, max 14.102, mean 14.014
+platodb copy, q3 author >= 90000: n=20 median 3.498 ms, min 3.463, max 3.954, mean 3.528
+platodb copy, q4 top three texts of the week: n=20 median 117.289 ms, min 115.720, max 120.579, mean 117.579
+platodb copy, q5 post 1234: n=20 median 2.069 ms, min 2.021, max 2.462, mean 2.099
+platodb copy, q6 Q1: n=20 median 2493.982 ms, min 2487.247, max 2745.712, mean 2507.177
+platodb copy, q7 Q6: n=20 median 59.962 ms, min 59.767, max 61.050, mean 60.076
+== timing 2 (19.10): one process per run, 20 runs each after 3 warm-ups
+Benchmark 1: sqlite3, q1 text = 'match today'
+  Time (mean ± σ):      17.0 ms ±   0.1 ms    [User: 13.9 ms, System: 3.0 ms]
+  Range (min … max):    16.9 ms …  17.4 ms    20 runs
+ 
+Benchmark 2: duckdb, q1 text = 'match today'
+  Time (mean ± σ):      45.6 ms ±   0.7 ms    [User: 39.5 ms, System: 8.8 ms]
+  Range (min … max):    44.8 ms …  47.5 ms    20 runs
+ 
+Benchmark 3: psql, q1 text = 'match today'
+  Time (mean ± σ):      48.2 ms ±   0.5 ms    [User: 23.8 ms, System: 6.7 ms]
+  Range (min … max):    47.3 ms …  49.6 ms    20 runs
+ 
+Benchmark 4: sqlite3, q2 the week's count and sum
+  Time (mean ± σ):      19.4 ms ±   0.2 ms    [User: 16.3 ms, System: 3.0 ms]
+  Range (min … max):    19.1 ms …  20.2 ms    20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+ 
+Benchmark 5: duckdb, q2 the week's count and sum
+  Time (mean ± σ):      45.1 ms ±   0.7 ms    [User: 39.0 ms, System: 8.4 ms]
+  Range (min … max):    44.3 ms …  47.5 ms    20 runs
+ 
+Benchmark 6: psql, q2 the week's count and sum
+  Time (mean ± σ):      48.3 ms ±   0.3 ms    [User: 24.9 ms, System: 5.6 ms]
+  Range (min … max):    47.6 ms …  49.2 ms    20 runs
+ 
+Benchmark 7: sqlite3, q3 author >= 90000
+  Time (mean ± σ):       4.8 ms ±   0.0 ms    [User: 3.1 ms, System: 1.6 ms]
+  Range (min … max):     4.8 ms …   4.9 ms    20 runs
+ 
+Benchmark 8: duckdb, q3 author >= 90000
+  Time (mean ± σ):      43.9 ms ±   1.1 ms    [User: 36.3 ms, System: 8.4 ms]
+  Range (min … max):    42.8 ms …  46.5 ms    20 runs
+ 
+Benchmark 9: psql, q3 author >= 90000
+  Time (mean ± σ):      36.5 ms ±   0.6 ms    [User: 24.9 ms, System: 5.2 ms]
+  Range (min … max):    35.5 ms …  38.2 ms    20 runs
+ 
+Benchmark 10: sqlite3, q4 top three texts of the week
+  Time (mean ± σ):      47.9 ms ±   0.4 ms    [User: 43.2 ms, System: 4.6 ms]
+  Range (min … max):    47.6 ms …  48.7 ms    20 runs
+ 
+Benchmark 11: duckdb, q4 top three texts of the week
+  Time (mean ± σ):      48.6 ms ±   0.9 ms    [User: 41.4 ms, System: 11.8 ms]
+  Range (min … max):    47.7 ms …  51.6 ms    20 runs
+ 
+Benchmark 12: psql, q4 top three texts of the week
+  Time (mean ± σ):      57.9 ms ±   0.4 ms    [User: 24.3 ms, System: 6.5 ms]
+  Range (min … max):    57.1 ms …  59.0 ms    20 runs
+ 
+Benchmark 13: sqlite3, q5 post 1234
+  Time (mean ± σ):       1.7 ms ±   0.0 ms    [User: 0.7 ms, System: 0.9 ms]
+  Range (min … max):     1.6 ms …   1.8 ms    20 runs
+ 
+Benchmark 14: duckdb, q5 post 1234
+  Time (mean ± σ):      41.9 ms ±   0.7 ms    [User: 33.4 ms, System: 9.1 ms]
+  Range (min … max):    40.9 ms …  43.2 ms    20 runs
+ 
+Benchmark 15: psql, q5 post 1234
+  Time (mean ± σ):      33.0 ms ±   0.6 ms    [User: 23.8 ms, System: 6.0 ms]
+  Range (min … max):    32.1 ms …  34.3 ms    20 runs
+ 
+Benchmark 16: sqlite3, q6 Q1
+  Time (mean ± σ):     645.1 ms ±   7.6 ms    [User: 592.8 ms, System: 51.7 ms]
+  Range (min … max):   639.1 ms … 672.8 ms    20 runs
+ 
+Benchmark 17: duckdb, q6 Q1
+  Time (mean ± σ):      69.2 ms ±   0.8 ms    [User: 70.2 ms, System: 15.4 ms]
+  Range (min … max):    68.3 ms …  72.0 ms    20 runs
+ 
+Benchmark 18: psql, q6 Q1
+  Time (mean ± σ):     267.5 ms ±   2.2 ms    [User: 25.4 ms, System: 6.5 ms]
+  Range (min … max):   263.7 ms … 271.7 ms    20 runs
+ 
+Benchmark 19: sqlite3, q7 Q6
+  Time (mean ± σ):      78.4 ms ±   1.3 ms    [User: 56.6 ms, System: 21.6 ms]
+  Range (min … max):    77.2 ms …  82.4 ms    20 runs
+ 
+Benchmark 20: duckdb, q7 Q6
+  Time (mean ± σ):      54.2 ms ±   0.4 ms    [User: 48.4 ms, System: 13.0 ms]
+  Range (min … max):    53.4 ms …  55.2 ms    20 runs
+ 
+Benchmark 21: psql, q7 Q6
+  Time (mean ± σ):     105.2 ms ±   1.8 ms    [User: 25.3 ms, System: 6.4 ms]
+  Range (min … max):   102.5 ms … 109.6 ms    20 runs
+ 
+Summary
+  sqlite3, q5 post 1234 ran
+    2.86 ± 0.06 times faster than sqlite3, q3 author >= 90000
+   10.11 ± 0.21 times faster than sqlite3, q1 text = 'match today'
+   11.51 ± 0.26 times faster than sqlite3, q2 the week's count and sum
+   19.59 ± 0.54 times faster than psql, q5 post 1234
+   21.65 ± 0.54 times faster than psql, q3 author >= 90000
+   24.87 ± 0.62 times faster than duckdb, q5 post 1234
+   26.06 ± 0.84 times faster than duckdb, q3 author >= 90000
+   26.79 ± 0.66 times faster than duckdb, q2 the week's count and sum
+   27.06 ± 0.66 times faster than duckdb, q1 text = 'match today'
+   28.44 ± 0.59 times faster than sqlite3, q4 top three texts of the week
+   28.60 ± 0.64 times faster than psql, q1 text = 'match today'
+   28.65 ± 0.58 times faster than psql, q2 the week's count and sum
+   28.87 ± 0.77 times faster than duckdb, q4 top three texts of the week
+   32.19 ± 0.67 times faster than duckdb, q7 Q6
+   34.39 ± 0.71 times faster than psql, q4 top three texts of the week
+   41.09 ± 0.93 times faster than duckdb, q6 Q1
+   46.52 ± 1.19 times faster than sqlite3, q7 Q6
+   62.45 ± 1.61 times faster than psql, q7 Q6
+  158.78 ± 3.33 times faster than psql, q6 Q1
+  382.84 ± 8.67 times faster than sqlite3, q6 Q1
+sqlite3, q1 text = 'match today': n=20 median 16.987 ms, min 16.891, max 17.364, mean 17.035
+duckdb, q1 text = 'match today': n=20 median 45.380 ms, min 44.810, max 47.530, mean 45.596
+psql, q1 text = 'match today': n=20 median 48.038 ms, min 47.290, max 49.574, mean 48.188
+sqlite3, q2 the week's count and sum: n=20 median 19.287 ms, min 19.147, max 20.187, mean 19.386
+duckdb, q2 the week's count and sum: n=20 median 45.127 ms, min 44.263, max 47.546, mean 45.138
+psql, q2 the week's count and sum: n=20 median 48.288 ms, min 47.623, max 49.193, mean 48.271
+sqlite3, q3 author >= 90000: n=20 median 4.824 ms, min 4.776, max 4.878, mean 4.823
+duckdb, q3 author >= 90000: n=20 median 43.506 ms, min 42.773, max 46.512, mean 43.915
+psql, q3 author >= 90000: n=20 median 36.338 ms, min 35.545, max 38.224, mean 36.476
+sqlite3, q4 top three texts of the week: n=20 median 47.768 ms, min 47.570, max 48.729, mean 47.926
+duckdb, q4 top three texts of the week: n=20 median 48.433 ms, min 47.732, max 51.635, mean 48.648
+psql, q4 top three texts of the week: n=20 median 58.016 ms, min 57.107, max 58.966, mean 57.948
+sqlite3, q5 post 1234: n=20 median 1.678 ms, min 1.640, max 1.755, mean 1.685
+duckdb, q5 post 1234: n=20 median 41.884 ms, min 40.918, max 43.201, mean 41.913
+psql, q5 post 1234: n=20 median 32.926 ms, min 32.088, max 34.297, mean 33.016
+sqlite3, q6 Q1: n=20 median 642.051 ms, min 639.129, max 672.833, mean 645.086
+duckdb, q6 Q1: n=20 median 69.213 ms, min 68.280, max 71.966, mean 69.244
+psql, q6 Q1: n=20 median 267.670 ms, min 263.722, max 271.723, mean 267.550
+sqlite3, q7 Q6: n=20 median 77.989 ms, min 77.235, max 82.440, mean 78.389
+duckdb, q7 Q6: n=20 median 54.297 ms, min 53.406, max 55.157, mean 54.243
+psql, q7 Q6: n=20 median 104.978 ms, min 102.477, max 109.582, mean 105.222
+== timing 2 (19.10): inside one session, 3 warm-ups then 20 runs each
+sqlite3 .timer, q1 text = 'match today': n=20 median 14.268 ms, min 14.191, max 14.369
+duckdb .timer, q1 text = 'match today': n=20 median 2.000 ms, min 2.000, max 2.000
+psql \timing, q1 text = 'match today': n=20 median 13.465 ms, min 13.414, max 13.727
+sqlite3 .timer, q2 the week's count and sum: n=20 median 16.623 ms, min 16.490, max 16.865
+duckdb .timer, q2 the week's count and sum: n=20 median 1.000 ms, min 1.000, max 1.000
+psql \timing, q2 the week's count and sum: n=20 median 13.831 ms, min 13.721, max 14.390
+sqlite3 .timer, q3 author >= 90000: n=20 median 2.219 ms, min 2.205, max 4.751
+duckdb .timer, q3 author >= 90000: n=20 median 1.000 ms, min 1.000, max 1.000
+psql \timing, q3 author >= 90000: n=20 median 3.234 ms, min 3.207, max 3.280
+sqlite3 .timer, q4 top three texts of the week: n=20 median 44.212 ms, min 44.079, max 51.436
+duckdb .timer, q4 top three texts of the week: n=20 median 2.000 ms, min 2.000, max 3.000
+psql \timing, q4 top three texts of the week: n=20 median 22.672 ms, min 22.496, max 23.837
+sqlite3 .timer, q5 post 1234: n=20 median 0.035 ms, min 0.025, max 0.081
+duckdb .timer, q5 post 1234: n=20 median 1.000 ms, min 1.000, max 1.000
+psql \timing, q5 post 1234: n=20 median 0.131 ms, min 0.126, max 0.145
+sqlite3 .timer, q6 Q1: n=20 median 640.099 ms, min 635.485, max 689.352
+duckdb .timer, q6 Q1: n=20 median 18.000 ms, min 18.000, max 21.000
+psql \timing, q6 Q1: n=20 median 209.950 ms, min 204.450, max 227.491
+sqlite3 .timer, q7 Q6: n=20 median 74.673 ms, min 74.163, max 84.085
+duckdb .timer, q7 Q6: n=20 median 6.000 ms, min 6.000, max 6.000
+psql \timing, q7 Q6: n=20 median 52.680 ms, min 49.903, max 55.844
+== PostgreSQL's buffer counts (EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, COSTS OFF), warm)
+-- q1 text = 'match today'
+Aggregate (actual rows=1.00 loops=1)
+  Buffers: shared hit=1856
+  ->  Seq Scan on posts (actual rows=3928.00 loops=1)
+        Filter: (text = 'match today'::text)
+        Rows Removed by Filter: 245912
+        Buffers: shared hit=1856
+Planning:
+  Buffers: shared hit=85
+-- q2 the week's count and sum
+Aggregate (actual rows=1.00 loops=1)
+  Buffers: shared hit=1856
+  ->  Seq Scan on posts (actual rows=83153.00 loops=1)
+        Filter: (at >= '2026-12-07 00:00:00'::timestamp without time zone)
+        Rows Removed by Filter: 166687
+        Buffers: shared hit=1856
+Planning:
+  Buffers: shared hit=81
+-- q3 author >= 90000
+Aggregate (actual rows=1.00 loops=1)
+  Buffers: shared hit=234
+  ->  Index Scan using posts_author on posts (actual rows=25189.00 loops=1)
+        Index Cond: (author >= 90000)
+        Index Searches: 1
+        Buffers: shared hit=234
+Planning:
+  Buffers: shared hit=88
+-- q4 top three texts of the week
+Limit (actual rows=3.00 loops=1)
+  Buffers: shared hit=1862
+  ->  Sort (actual rows=3.00 loops=1)
+        Sort Key: (count(*)) DESC, text
+        Sort Method: top-N heapsort  Memory: 25kB
+        Buffers: shared hit=1862
+        ->  HashAggregate (actual rows=64.00 loops=1)
+              Group Key: text
+              Batches: 1  Memory Usage: 32kB
+              Buffers: shared hit=1856
+              ->  Seq Scan on posts (actual rows=83153.00 loops=1)
+                    Filter: (at >= '2026-12-07 00:00:00'::timestamp without time zone)
+                    Rows Removed by Filter: 166687
+                    Buffers: shared hit=1856
+Planning:
+  Buffers: shared hit=116
+-- q5 post 1234
+Index Scan using posts_pkey on posts (actual rows=1.00 loops=1)
+  Index Cond: (id = 1234)
+  Index Searches: 1
+  Buffers: shared hit=4
+Planning:
+  Buffers: shared hit=83
+-- q6 Q1
+Sort (actual rows=4.00 loops=1)
+  Sort Key: l_returnflag, l_linestatus
+  Sort Method: quicksort  Memory: 25kB
+  Buffers: shared hit=11425 read=234
+  ->  HashAggregate (actual rows=4.00 loops=1)
+        Group Key: l_returnflag, l_linestatus
+        Batches: 1  Memory Usage: 32kB
+        Buffers: shared hit=11422 read=234
+        ->  Seq Scan on lineitem (actual rows=591500.00 loops=1)
+              Filter: (l_shipdate <= '1998-09-02 00:00:00'::timestamp without time zone)
+              Rows Removed by Filter: 8249
+              Buffers: shared hit=11422 read=234
+Planning:
+  Buffers: shared hit=121
+-- q7 Q6
+Aggregate (actual rows=1.00 loops=1)
+  Buffers: shared hit=11478 read=178 written=2
+  ->  Seq Scan on lineitem (actual rows=11411.00 loops=1)
+        Filter: ((l_shipdate >= '1994-01-01 00:00:00'::timestamp without time zone) AND (l_shipdate < '1995-01-01 00:00:00'::timestamp without time zone) AND (l_discount >= '0.05'::double precision) AND (l_discount <= '0.07'::double precision) AND (l_quantity < '24'::double precision))
+        Rows Removed by Filter: 588338
+        Buffers: shared hit=11478 read=178 written=2
+Planning:
+  Buffers: shared hit=74
+== the files after timing (unchanged by the SELECTs?)
+2098014694 62377984 social.db
+1563476262 32 social.db-wal
+1497177737 133849088 lineitem.db
+1506121799 32 lineitem.db-wal
+2670772168 47460352 posts.duckdb
+2079392054 160681984 /home/user/code/ch19-columns/work/social.sqlite
+== done
+ALLDONE
