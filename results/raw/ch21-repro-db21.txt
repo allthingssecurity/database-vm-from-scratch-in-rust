@@ -1,0 +1,11 @@
+# VM db21, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-07 13:05 UTC
+$ ./repro.sh
+== built as cargo does by default, here and elsewhere
+platodb: different bytes (c66e2d76c5756612 here, 7737f5f23d67d7d9 elsewhere)
+libplatodb.so: same bytes (c0c27d78728b1557)
+libplatodb.a: same bytes (171f531b033e0702)
+== built as package.sh builds a release
+platodb: same bytes (e4c43a8e022adce8)
+libplatodb.so: same bytes (c0c27d78728b1557)
+libplatodb.a: same bytes (2c4d8c745be5234a)
+(exit 0)

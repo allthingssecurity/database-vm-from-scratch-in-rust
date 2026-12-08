@@ -1,0 +1,44 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), 2026-12-07 12:55 UTC. The shell on a copy of run.sh's social.db, with session.txt typed into it on a pseudo-terminal by test/typed.py (in the folder of the copy, with cities.csv; PLATODB_HISTORY in that folder). The first line is the command.
+$ platodb shell shared.db
+platodb 0.1.0 shell on shared.db. .help for commands, .quit to leave.
+platodb> .tables
+follows  posts  profiles  users
+platodb> .schema users
+CREATE TABLE users (id int, name text, city text, joined timestamp, PRIMARY KEY (id));
+platodb> SELECT id, name, city
+   ...>   FROM users WHERE id < 4;
++----+------+-------+
+| id | name | city  |
++----+------+-------+
+|  1 | Mira | Pune  |
+|  2 | Kazu | Tartu |
+|  3 | Milo | Tartu |
++----+------+-------+
+platodb> CREATE TABLE cities (id int, name text, country text, PRIMARY KEY (id));
+created table cities (int) -> (text, text)
+platodb> .import cities.csv cities
+imported 4 rows
+platodb> .mode csv
+platodb> SELECT * FROM cities;
+id,name,country
+1,Pune,India
+2,Tartu,Estonia
+3,Lisbon,Portugal
+4,"Saint-Denis, Réunion",
+platodb> .mode line
+platodb> SELECT count(*) FROM follows;
+count = 55535
+platodb> .quit
+$ cat $PLATODB_HISTORY
+#V2
+.tables
+.schema users
+SELECT id, name, city
+  FROM users WHERE id < 4;
+CREATE TABLE cities (id int, name text, country text, PRIMARY KEY (id));
+.import cities.csv cities
+.mode csv
+SELECT * FROM cities;
+.mode line
+SELECT count(*) FROM follows;
+.quit

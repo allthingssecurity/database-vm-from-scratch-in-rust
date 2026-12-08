@@ -1,0 +1,25 @@
+# VM db21, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-07 13:03 UTC
+$ ./package.sh
+== dist/
+200 SHA256SUMS
+10525699 platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+446034 platodb-web-0.1.0.tgz
+645 platodb.rb
+dd13d2dbf2af5bb2928b9b612a1f7a04f85cfba85f3e531e540f3eafe558810c  platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+07f08f5c6fb39e16ed13b59316f1e6078777499f1ed23b37d9a5a9a4d4c8f245  platodb-web-0.1.0.tgz
+platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz: OK
+platodb-web-0.1.0.tgz: OK
+== the archive, unpacked and used
+platodb 0.1.0
+created table t (int) -> (text)
+0 rows, 1 change, 8 instructions
+1|from the archive
+0.1.0 try/platodb-0.1.0-x86_64-unknown-linux-gnu/python/../lib/libplatodb.so
+== cargo install, from the source
+platodb 0.1.0
+$ ./package.sh  (again)
+dd13d2dbf2af5bb2928b9b612a1f7a04f85cfba85f3e531e540f3eafe558810c  dist/platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+07f08f5c6fb39e16ed13b59316f1e6078777499f1ed23b37d9a5a9a4d4c8f245  dist/platodb-web-0.1.0.tgz
+dd13d2dbf2af5bb2928b9b612a1f7a04f85cfba85f3e531e540f3eafe558810c  ~/dist1/platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+07f08f5c6fb39e16ed13b59316f1e6078777499f1ed23b37d9a5a9a4d4c8f245  ~/dist1/platodb-web-0.1.0.tgz
+(exit 0)

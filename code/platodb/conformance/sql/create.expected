@@ -17,10 +17,10 @@ columns: id int, Score float, ok bool, raw bytes, label text
 error 42P07: table "users" already exists
 LINE 1: CREATE TABLE users (id int PRIMARY KEY)
                      ^
-> CREATE TABLE t (a int, b text)
-error 42P16: table "t" has no primary key
-LINE 1: CREATE TABLE t (a int, b text)
-                     ^
+> CREATE TABLE t (a int, b text, rowid int)
+error 42701: column "rowid" is the hidden key of a table without a primary key: declare a primary key
+LINE 1: CREATE TABLE t (a int, b text, rowid int)
+                                       ^
 > CREATE TABLE t (a int PRIMARY KEY, b text PRIMARY KEY)
 error 42P16: multiple primary keys for table "t" are not allowed
 LINE 1: CREATE TABLE t (a int PRIMARY KEY, b text PRIMARY KEY)

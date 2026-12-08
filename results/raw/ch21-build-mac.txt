@@ -1,0 +1,464 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), cbindgen 0.29.4, 2026-12-07 12:52 UTC. code/ch21-cli/build.sh (cargo's progress lines and empty test binaries removed), then cargo fmt --check and cargo clippy -D warnings for the workspace (native, wasm32-wasip2, wasm32-unknown-unknown, x86_64-pc-windows-msvc, x86_64-apple-darwin) and for the platodb crate with the feature capi (native, x86_64-pc-windows-msvc), then the conformance suite natively and under wasmtime 51.0.0.
+$ ./build.sh
+
+running 4 tests
+test script::tests::plain_and_sql_text ... ok
+test script::tests::timestamp_text_reads_back ... ok
+test files::tests::import_refuses_what_it_cannot_read ... ok
+test files::tests::export_is_the_checkpointed_file ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+
+running 8 tests
+test a_limited_scan_has_a_static_bound ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test the_text_form_runs_commands ... ok
+test every_program_the_front_end_makes_is_verified ... ok
+test prepare_bind_step_column ... ok
+test put_get_delete_through_the_api ... ok
+test errors_name_the_keyspace ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+running 4 tests
+test the_verifier_keeps_column_cursors_to_their_instructions ... ok
+test layouts_are_kept_built_and_dropped ... ok
+test the_policy_builds_a_copy_for_scans_and_drops_it_for_writes ... ok
+test a_column_copy_answers_as_the_rows_do ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.19s
+
+running 5 tests
+test what_cannot_be_linked ... ok
+test a_driven_walk_seeks_its_start ... ok
+test a_linked_transaction_writes_all_or_nothing ... ok
+test walks_among_joins_give_the_rows_of_their_joins ... ok
+test a_paused_statement_reads_one_snapshot_of_every_model ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.31s
+
+running 2 tests
+test a_walk_pays_fuel_for_every_edge ... ok
+test patterns_give_the_rows_of_their_joins ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.10s
+
+running 2 tests
+test analyze_writes_platodb_stat ... ok
+test every_join_method_gives_the_same_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.47s
+
+running 7 tests
+test errors_point_into_the_text ... ok
+test a_failed_insert_changes_nothing ... ok
+test parameters_take_their_types_from_where_they_stand ... ok
+test a_statement_in_its_run_holds_the_database ... ok
+test prepared_statements_see_a_new_index_and_indexes_stay_in_step ... ok
+test step_stops_at_each_row ... ok
+test a_spilled_sort_gives_the_same_rows ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+
+running 10 tests
+test tests::no_arguments_is_help ... ok
+test dump::tests::csv_fields ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+test dump::tests::index_names_its_table ... ok
+test tests::file_commands ... ok
+test xcrash::tests::the_model_skips_every_seventh ... ok
+test shell::tests::statements_end_at_a_semicolon_outside_quotes ... ok
+test shell::tests::modes_print_like_sqlite3 ... ok
+test shell::tests::a_session_in_memory ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+
+running 1 test
+test keyspaces_requests_and_check ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+running 2 tests
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+running 3 tests
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test kv_put_get_scan_delete ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+running 1 test
+test hermitage_in_separate_processes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.63s
+
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+running 1 test
+test scan_insert_rotate ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+running 1 test
+test slt::tests::md5_of_rfc_1321_examples ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+
+running 4 tests
+test intrinsics_agree_with_their_reference_programs ... ok
+test column_copies_give_the_same_results ... ok
+test every_case_gives_the_expected_bytes ... ok
+test vm_programs_agree_with_their_reference_programs ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+running 28 tests
+test chunk::tests::zone_maps ... ok
+test crc32c::tests::check_value ... ok
+test header::tests::round_trip ... ok
+test json::tests::layout_of_a_small_object ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::versions ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test json::tests::text_round_trip_and_canonical_form ... ok
+test json::tests::depth_is_limited ... ok
+test literal::tests::key_parts ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test chunk::tests::nulls_mixed_types_and_edges ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test json::tests::validate_refuses_what_encode_never_writes ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+test chunk::tests::each_encoding_wins_somewhere ... ok
+test chunk::tests::damaged_chunks_are_errors_never_panics ... ok
+
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test single_terminator_breaks_descending ... ok
+test byte_exact_vectors ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+running 1 test
+test round_trip_keeps_every_bit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+running 8 tests
+test lexer::tests::a_select_in_tokens ... ok
+test lexer::tests::longest_symbol_quotes_and_comments ... ok
+test parser::tests::statements_split_at_semicolons_outside_strings ... ok
+test lexer::tests::errors_point_at_the_token ... ok
+test parser::tests::a_bare_alias_moves_the_error ... ok
+test parser::tests::comparisons_do_not_chain ... ok
+test parser::tests::precedence_and_associativity ... ok
+test codegen::tests::konst_pools_each_encoding_once_in_first_order ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+running 6 tests
+test printed_graph_statements_parse_back_to_the_same_tree ... ok
+test printed_json_statements_parse_back_to_the_same_tree ... ok
+test damaged_json_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_statements_parse_back_to_the_same_tree ... ok
+test damaged_graph_text_is_parsed_or_refused_and_programs_verify ... ok
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+running 13 tests
+test node::tests::spill_rule ... ok
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test node::tests::bad_slots_are_errors ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test node::tests::insert_remove_and_compact ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+running 2 tests
+test a_copy_refuses_rows_of_another_shape ... ok
+test a_copy_keeps_the_rows_of_its_keyspace ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.66s
+
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.76s
+
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.24s
+
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.87s
+
+running 7 tests
+test page_numbers_are_checked ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test pages_survive_close_and_reopen ... ok
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test a_real_file ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+running 4 tests
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.26s
+
+running 8 tests
+test begin_twice_is_an_error ... ok
+test a_stale_snapshot_cannot_write ... ok
+test one_writer_at_a_time ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.13s
+
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+running 13 tests
+test host::tests::splitmix64_reference_values ... ok
+test jsonpath::tests::ints_and_floats_compare_exactly ... ok
+test colscan::tests::the_zone_map_answers_only_when_it_knows ... ok
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test input::tests::timestamps_from_text ... ok
+test asm::tests::errors_name_the_line ... ok
+test op::tests::table_is_consistent ... ok
+test jsonpath::tests::canonical_text ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+test jsonpath::tests::strict_mode_errors ... ok
+test jsonpath::tests::members_elements_and_filters ... ok
+test sort::tests::spilling_changes_nothing_but_the_counts ... ok
+test hash::tests::batches_change_nothing_but_the_passes ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+running 1 test
+test conformance_cases ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s
+
+running 2 tests
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
+
+running 3 tests
+test shell::tests::errors_are_answers_not_panics ... ok
+test shell::tests::kv_and_linked_transactions ... ok
+test shell::tests::a_database_lives_through_close_and_open ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+
+
+
+
+
+
+
+
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+
+
+
+
+running 2 tests
+test capi::tests::failures_without_a_handle ... ok
+test capi::tests::open_prepare_bind_step_close ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.04s
+-rw-r--r--@ 1 user  staff  22917192  7 Dec 17:59 target/release/libplatodb.a
+-rw-r--r--@ 1 user  staff      4968  7 Dec 18:23 target/release/libplatodb.d
+-rwxr-xr-x@ 1 user  staff   2358032  7 Dec 17:59 target/release/libplatodb.dylib
+include/platodb.h: what cbindgen writes
+(exit 0)
+$ cargo fmt --check
+(exit 0)
+$ cargo clippy --locked --workspace --all-targets -- -D warnings
+(exit 0)
+$ cargo clippy --locked --workspace --all-targets --target wasm32-wasip2 -- -D warnings
+(exit 0)
+$ cargo clippy --locked --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings
+(exit 0)
+$ cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+(exit 0)
+$ cargo clippy --locked --workspace --all-targets --target x86_64-apple-darwin -- -D warnings
+(exit 0)
+$ cargo clippy --locked -p platodb --features capi --all-targets -- -D warnings
+(exit 0)
+$ cargo clippy --locked -p platodb --features capi --target x86_64-pc-windows-msvc -- -D warnings
+(exit 0)
+$ target/release/platodb-conformance conformance --transcript t-native.txt
+platodb-conformance 0.1.0: build aarch64-macos
+  format/keys.txt       34 vectors   pass
+  format/rows.txt        9 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/columns.pasm        8 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  pass
+  vm/graph.pasm         10 programs  pass
+  vm/hash.pasm           5 programs  pass
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/json.pasm          17 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/sorter.pasm        11 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+  vm/verify.pasm        16 programs  pass
+  kv/keyspaces.kv       30 commands  pass
+  kv/programs.kv        16 commands  pass
+  kv/requests.kv        29 commands  pass
+  kv/txn.kv             27 commands  pass
+  sql/analyze.sql       26 statements pass
+  sql/columns.sql       33 statements pass
+  sql/constraints.sql   23 statements pass
+  sql/create.sql        16 statements pass
+  sql/crossmodel.sql    25 statements pass
+  sql/errors.sql        27 statements pass
+  sql/explain.sql       11 statements pass
+  sql/graph.sql         56 statements pass
+  sql/index.sql         30 statements pass
+  sql/insert.sql        25 statements pass
+  sql/join.sql          30 statements pass
+  sql/json.sql          59 statements pass
+  sql/order.sql         27 statements pass
+  sql/select.sql        22 statements pass
+  sql/text.sql          21 statements pass
+  sql/update.sql        23 statements pass
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+$ wasmtime run --dir conformance::conformance --dir .::work target/wasm32-wasip2/release/platodb-conformance.wasm conformance --transcript work/t-wasm.txt
+platodb-conformance 0.1.0: build wasm32-wasi
+  format/keys.txt       34 vectors   pass
+  format/rows.txt        9 vectors   pass
+  vm/arith.pasm          4 programs  pass
+  vm/casts.pasm          7 programs  pass
+  vm/columns.pasm        8 programs  pass
+  vm/compare.pasm        2 programs  pass
+  vm/cursors.pasm        6 programs  pass
+  vm/floats.pasm        10 programs  pass
+  vm/graph.pasm         10 programs  pass
+  vm/hash.pasm           5 programs  pass
+  vm/host.pasm           3 programs  pass
+  vm/integers.pasm       7 programs  pass
+  vm/json.pasm          17 programs  pass
+  vm/logic.pasm          4 programs  pass
+  vm/sorter.pasm        11 programs  pass
+  vm/text.pasm           5 programs  pass
+  vm/txn.pasm            9 programs  pass
+  vm/types.pasm          4 programs  pass
+  vm/verify.pasm        16 programs  pass
+  kv/keyspaces.kv       30 commands  pass
+  kv/programs.kv        16 commands  pass
+  kv/requests.kv        29 commands  pass
+  kv/txn.kv             27 commands  pass
+  sql/analyze.sql       26 statements pass
+  sql/columns.sql       33 statements pass
+  sql/constraints.sql   23 statements pass
+  sql/create.sql        16 statements pass
+  sql/crossmodel.sql    25 statements pass
+  sql/errors.sql        27 statements pass
+  sql/explain.sql       11 statements pass
+  sql/graph.sql         56 statements pass
+  sql/index.sql         30 statements pass
+  sql/insert.sql        25 statements pass
+  sql/join.sql          30 statements pass
+  sql/json.sql          59 statements pass
+  sql/order.sql         27 statements pass
+  sql/select.sql        22 statements pass
+  sql/text.sql          21 statements pass
+  sql/update.sql        23 statements pass
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+$ cmp t-native.txt t-wasm.txt
+same transcript

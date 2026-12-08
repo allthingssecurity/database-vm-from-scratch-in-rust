@@ -205,6 +205,15 @@ impl Parser {
                 self.next();
                 self.word("table")?;
                 let t = self.ident()?;
+                // Chapter 22: pgbench's `ALTER TABLE t ADD PRIMARY KEY (c)`.
+                if self.eat_word("add") {
+                    self.word("primary")?;
+                    self.word("key")?;
+                    self.sym("(")?;
+                    let cs = self.list(Self::ident)?;
+                    self.sym(")")?;
+                    return Ok(Stmt::AddPrimaryKey(t, cs));
+                }
                 self.word("set")?;
                 self.sym("(")?;
                 self.word("layout")?;
@@ -227,7 +236,42 @@ impl Parser {
                 if !index {
                     self.word("table")?;
                 }
-                Ok(Stmt::Drop(self.ident()?, index))
+                // Chapter 22: `IF EXISTS` and several names (pgbench).
+                let if_exists = self.is_word("if") && {
+                    self.next();
+                    self.word("exists")?;
+                    true
+                };
+                let names = self.list(Self::ident)?;
+                Ok(Stmt::Drop(names, index, if_exists))
+            }
+            // Chapter 22: TRUNCATE, and the transaction block's three
+            // statements, in PostgreSQL's spellings.
+            Tok::Word(w) if w == "truncate" => {
+                self.next();
+                self.eat_word("table");
+                Ok(Stmt::Truncate(self.list(Self::ident)?))
+            }
+            Tok::Word(w) if w == "begin" || w == "start" => {
+                if self.eat_word("start") {
+                    self.word("transaction")?;
+                } else {
+                    self.next();
+                    let _ =
+                        self.eat_word("transaction") || self.eat_word("work");
+                }
+                self.isolation()?;
+                Ok(Stmt::Txn(TxnStmt::Begin))
+            }
+            Tok::Word(w) if w == "commit" || w == "end" => {
+                self.next();
+                let _ = self.eat_word("transaction") || self.eat_word("work");
+                Ok(Stmt::Txn(TxnStmt::Commit))
+            }
+            Tok::Word(w) if w == "rollback" || w == "abort" => {
+                self.next();
+                let _ = self.eat_word("transaction") || self.eat_word("work");
+                Ok(Stmt::Txn(TxnStmt::Rollback))
             }
             _ => Err(self.unexpected()),
         }
@@ -278,12 +322,32 @@ impl Parser {
         }
         self.sym(")")?;
         // Chapter 19: PostgreSQL's place for a table's options.
+        // Chapter 22: and `fillfactor`, which pgbench writes. platodb
+        // accepts it and keeps nothing of it: a B+tree page splits when
+        // it is full, whatever the factor.
         let mut layout = None;
         if self.eat_word("with") {
             self.sym("(")?;
-            self.word("layout")?;
-            self.sym("=")?;
-            layout = Some(self.ident()?);
+            loop {
+                if self.eat_word("fillfactor") {
+                    self.sym("=")?;
+                    match self.peek() {
+                        Tok::Number(n)
+                            if n.bytes().all(|b| b.is_ascii_digit()) =>
+                        {
+                            self.next();
+                        }
+                        _ => return Err(self.unexpected()),
+                    }
+                } else {
+                    self.word("layout")?;
+                    self.sym("=")?;
+                    layout = Some(self.ident()?);
+                }
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
             self.sym(")")?;
         }
         Ok(CreateTable {
@@ -365,10 +429,17 @@ impl Parser {
         } else {
             w
         };
+        // Chapter 22: `char(n)`, `character(n)`, `character varying(n)`,
+        // as pgbench declares its filler columns: text, like varchar.
+        let name = match name.as_str() {
+            "character" if self.eat_word("varying") => "varchar".to_string(),
+            "char" | "character" | "bpchar" => "char".to_string(),
+            _ => name,
+        };
         // Chapter 15: `varchar(40)`, as sqllogictest's tables declare
         // their text. platodb keeps the type, text, and not the length,
         // which it does not check (spec 13.1).
-        if name == "varchar" && self.eat_sym("(") {
+        if (name == "varchar" || name == "char") && self.eat_sym("(") {
             match self.peek() {
                 Tok::Number(n) if n.bytes().all(|b| b.is_ascii_digit()) => {
                     self.next();
@@ -550,6 +621,7 @@ impl Parser {
                 alias,
                 json: None,
                 graph: Some(Box::new(g)),
+                series: None,
             });
         }
         if self.is_word("json_table") && at_call {
@@ -565,6 +637,29 @@ impl Parser {
                 alias,
                 json: Some(Box::new(j)),
                 graph: None,
+                series: None,
+            });
+        }
+        // Chapter 22: pgbench's `generate_series(1, n) AS aid`, whose one
+        // column is named by the alias, as in PostgreSQL.
+        if self.is_word("generate_series") && at_call {
+            let pos = self.pos();
+            self.next();
+            self.sym("(")?;
+            let start = self.expr(0)?;
+            self.sym(",")?;
+            let stop = self.expr(0)?;
+            self.sym(")")?;
+            let alias = self.alias()?;
+            return Ok(TableRef {
+                name: Ident {
+                    name: "generate_series".into(),
+                    pos,
+                },
+                alias,
+                json: None,
+                graph: None,
+                series: Some(Box::new((start, stop))),
             });
         }
         let name = self.ident()?;
@@ -574,7 +669,29 @@ impl Parser {
             alias,
             json: None,
             graph: None,
+            series: None,
         })
+    }
+
+    /// Chapter 22: `ISOLATION LEVEL ...` after BEGIN, read and accepted:
+    /// platodb runs every transaction at one level (spec 12.3), and the
+    /// standard lets a database give a stronger level than asked for.
+    fn isolation(&mut self) -> Result<(), SqlError> {
+        if !self.eat_word("isolation") {
+            return Ok(());
+        }
+        self.word("level")?;
+        if self.eat_word("serializable") {
+            return Ok(());
+        }
+        if self.eat_word("repeatable") {
+            return self.word("read");
+        }
+        self.word("read")?;
+        if !self.eat_word("committed") {
+            self.word("uncommitted")?;
+        }
+        Ok(())
     }
 
     /// Chapter 17. `CREATE PROPERTY GRAPH ...` or `CREATE GRAPH ...`.
@@ -1179,6 +1296,15 @@ impl Parser {
                     self.sym(")")?;
                     at(Kind::Cast(Box::new(e), ty, false))
                 }
+                // Chapter 22: SQL's CURRENT_TIMESTAMP, which pgbench's
+                // script writes: now(), the host's clock (spec 13.2).
+                "current_timestamp" => at(Kind::Call(
+                    Ident {
+                        name: "now".into(),
+                        pos,
+                    },
+                    Vec::new(),
+                )),
                 // A typed literal: TIMESTAMP '2026-01-05 10:00:00', or
                 // (chapter 16) JSON '{"a": 1}'.
                 "timestamp" | "json" | "jsonb"

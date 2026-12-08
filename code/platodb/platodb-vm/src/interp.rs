@@ -97,6 +97,11 @@ pub struct Stats {
     pub chunks: u64,
     pub zone_skips: u64,
     pub values: u64,
+    /// Chapter 22: the changes made through the program's first write
+    /// cursor: for a SQL INSERT, UPDATE or DELETE, whose first write
+    /// cursor is its table's, the rows it wrote (the server's command
+    /// tag, `UPDATE 1`), without the index entries `changes` counts.
+    pub written: u64,
 }
 
 /// An error a program can see: a SQLSTATE where one fits, the message,
@@ -400,6 +405,16 @@ impl Run {
             })?;
         }
         Ok(())
+    }
+
+    /// Chapter 22: ends a run before its program did, leaving its
+    /// transaction to its owner: inside a transaction block (spec
+    /// 12.6) the snapshot and the writes are the block's, not the
+    /// statement's, and a query closed early must not roll them back.
+    pub fn forget(&mut self) {
+        self.ended = true;
+        self.parked.clear();
+        self.temps.clear();
     }
 
     /// The counts so far: final once the run has ended.
@@ -1291,7 +1306,13 @@ impl<'p, 'h> Machine<'p, 'h> {
                 // `begin write` made sure the tree exists.
                 let t = tree(a).expect("write transactions have a tree");
                 let ks = &self.p.cursors[a].keyspace;
+                let before = self.stats.changes;
                 self.write(ins.op, t, ks, b, c)?;
+                let first =
+                    self.p.cursors.iter().position(|c| c.mode == Mode::Write);
+                if first == Some(a) {
+                    self.stats.written += self.stats.changes - before;
+                }
             }
             Op::Begin => {
                 if self.rule() && self.txn.is_some() {

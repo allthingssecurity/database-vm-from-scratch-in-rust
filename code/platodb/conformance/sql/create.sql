@@ -8,7 +8,9 @@ EXPLAIN CREATE TABLE posts (id int PRIMARY KEY, author int, body text);
 SELECT * FROM mixed;
 -- What a table needs, and the errors when it lacks it.
 CREATE TABLE users (id int PRIMARY KEY);
-CREATE TABLE t (a int, b text);
+-- Chapter 22: a table without a primary key gets a hidden rowid key
+-- (spec 5.2), so a column may not take that name.
+CREATE TABLE t (a int, b text, rowid int);
 CREATE TABLE t (a int PRIMARY KEY, b text PRIMARY KEY);
 CREATE TABLE t (a int PRIMARY KEY, a text);
 CREATE TABLE t (a int, PRIMARY KEY (b));

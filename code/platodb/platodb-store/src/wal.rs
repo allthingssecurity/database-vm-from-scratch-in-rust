@@ -94,6 +94,9 @@ pub struct WalStats {
     pub rescans: u64,
     /// Times the file grew by `WAL_GROW` frames of zeros.
     pub grown: u64,
+    /// Chapter 22: commits made durable by another connection's sync
+    /// (group commit), so without a sync of their own.
+    pub shared: u64,
 }
 
 /// The WAL grows by this many frames of zeros at a time (about 1 MiB),
@@ -133,6 +136,10 @@ pub struct Wal {
     sync: SyncMode,
     /// Bytes of the file known to be written (frames or zeros).
     written: u64,
+    /// Chapter 22: a commit leaves its sync to the caller (group commit).
+    defer: bool,
+    /// A commit frame written and not yet synced (with `defer`).
+    unsynced: bool,
 }
 
 /// The next salt: SplitMix64, so a restart never repeats the previous
@@ -173,6 +180,8 @@ impl Wal {
             trace,
             sync,
             written: 0,
+            defer: false,
+            unsynced: false,
         };
         let r = wal.scan()?;
         if wal.trace {
@@ -548,16 +557,56 @@ impl Wal {
         self.start()?;
         self.rechain()?;
         self.append(pgno, page, db_pages)?;
-        sync(self.file()?, self.sync, "WAL")?;
-        self.stats.syncs += 1;
+        if self.defer {
+            self.unsynced = true;
+        } else {
+            sync(self.file()?, self.sync, "WAL")?;
+            self.stats.syncs += 1;
+        }
         self.stats.commits += 1;
         self.committed = self.frames;
         self.db_pages = db_pages;
         self.commits.push((self.committed, db_pages));
         if self.trace {
+            if self.defer {
+                eprintln!("wal: commit: {} frames, sync later", self.committed);
+            } else {
+                eprintln!("wal: sync: {} frames committed", self.committed);
+            }
+        }
+        Ok(())
+    }
+
+    /// Chapter 22: commits leave their sync to the caller while `on`.
+    pub fn set_deferred(&mut self, on: bool) {
+        self.defer = on;
+    }
+
+    /// Chapter 22: whether a commit frame waits for its sync.
+    pub fn unsynced(&self) -> bool {
+        self.unsynced
+    }
+
+    /// Chapter 22: the generation, for group commit: (sequence, salt).
+    pub fn generation(&self) -> (u32, u64) {
+        (self.hdr.seq, self.hdr.salt)
+    }
+
+    /// Chapter 22: the sync a deferred commit left.
+    pub fn sync_now(&mut self) -> Result<(), StoreError> {
+        sync(self.file()?, self.sync, "WAL")?;
+        self.stats.syncs += 1;
+        self.unsynced = false;
+        if self.trace {
             eprintln!("wal: sync: {} frames committed", self.committed);
         }
         Ok(())
+    }
+
+    /// Chapter 22: another connection's sync made the commit durable.
+    pub fn synced_by_another(&mut self) {
+        self.unsynced = false;
+        self.stats.shared += 1;
     }
 
     /// Frames copied to the database file by this connection so far.

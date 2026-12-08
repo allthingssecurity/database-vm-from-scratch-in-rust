@@ -1,0 +1,18 @@
+[package]
+name = "platodb-server"
+description = "platodb over the PostgreSQL wire protocol, version 3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Chapter 22. The standard library's TCP sockets and threads: no other
+# dependency.
+[dependencies]
+platodb = { path = "../platodb" }
+platodb-format = { path = "../platodb-format" }
+platodb-sql = { path = "../platodb-sql" }
+platodb-vm = { path = "../platodb-vm" }
+
+[dev-dependencies]
+platodb-store = { path = "../platodb-store" }

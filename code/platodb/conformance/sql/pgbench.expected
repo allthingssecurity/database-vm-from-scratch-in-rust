@@ -1,0 +1,133 @@
+> DROP TABLE IF EXISTS pgbench_accounts, pgbench_branches, pgbench_history, pgbench_tellers
+table "pgbench_accounts" does not exist, skipping
+table "pgbench_branches" does not exist, skipping
+table "pgbench_history" does not exist, skipping
+table "pgbench_tellers" does not exist, skipping
+> CREATE TABLE pgbench_history (tid int, bid int, aid int, delta int, mtime timestamp, filler char(22))
+created table pgbench_history (int) -> (int, int, int, int, timestamp, text)
+> CREATE TABLE pgbench_tellers (tid int not null, bid int, tbalance int, filler char(84)) WITH (fillfactor=100)
+created table pgbench_tellers (int) -> (int, int, int, text)
+> CREATE TABLE pgbench_branches (bid int not null, bbalance int, filler character varying(88)) WITH (fillfactor = 100, layout = rows)
+created table pgbench_branches (int) -> (int, int, text)
+> TRUNCATE TABLE pgbench_branches, pgbench_history, pgbench_tellers
+truncated table pgbench_branches, pgbench_history, pgbench_tellers
+> INSERT INTO pgbench_branches (bid, bbalance) SELECT bid, 0 FROM generate_series(1, 2) AS bid
+0 rows, 2 changes
+> INSERT INTO pgbench_tellers (tid, bid, tbalance) SELECT tid, (tid - 1) / 10 + 1, 0 FROM generate_series(1, 20) AS tid
+0 rows, 20 changes
+> SELECT count(*), sum(bid), min(tid), max(tid) FROM pgbench_tellers
+columns: count int, sum int, min int, max int
+(20, 30, 1, 20)
+1 row, 0 changes
+> EXPLAIN QUERY PLAN SELECT g FROM generate_series(3, 5) g
+1 generate_series g: the integers 3 to 5
+> SELECT g FROM generate_series(3, 5) g
+columns: g int
+(3)
+(4)
+(5)
+3 rows, 0 changes
+> SELECT g FROM generate_series(5, 3) g
+columns: g int
+0 rows, 0 changes
+> SELECT a, b FROM generate_series(1, 2) a, generate_series(1, 2) b ORDER BY b, a
+columns: a int, b int
+(1, 1)
+(2, 1)
+(1, 2)
+(2, 2)
+4 rows, 0 changes
+> SELECT g FROM generate_series(1, 3 + 1) g
+error 0A000: generate_series takes two integer constants in platodb
+LINE 1: SELECT g FROM generate_series(1, 3 + 1) g
+                                           ^
+> ALTER TABLE pgbench_branches ADD PRIMARY KEY (bid)
+table pgbench_branches: primary key (bid), 2 rows
+> EXPLAIN ALTER TABLE pgbench_tellers ADD PRIMARY KEY (tid)
+; ALTER TABLE is a host operation, not a program:
+; copy every row of pgbench_tellers into a new keyspace (int) -> (int, int, text), keyed by (tid), then drop the old one
+; definition: CREATE TABLE pgbench_tellers (tid int, bid int, tbalance int, filler text, PRIMARY KEY (tid))
+> ALTER TABLE pgbench_tellers ADD PRIMARY KEY (tid)
+table pgbench_tellers: primary key (tid), 20 rows
+> ALTER TABLE pgbench_tellers ADD PRIMARY KEY (tid)
+error 42P16: multiple primary keys for table "pgbench_tellers" are not allowed
+LINE 1: ALTER TABLE pgbench_tellers ADD PRIMARY KEY (tid)
+                    ^
+> UPDATE pgbench_tellers SET tbalance = tbalance + -359 WHERE tid = 8
+0 rows, 1 change
+> INSERT INTO pgbench_history (tid, bid, aid, delta, mtime) VALUES (8, 1, 21761, -359, CURRENT_TIMESTAMP)
+0 rows, 1 change
+> INSERT INTO pgbench_history (tid, bid, aid, delta, mtime) VALUES (9, 1, 5, 7, now())
+0 rows, 1 change
+> SELECT rowid, tid, delta, mtime FROM pgbench_history
+columns: rowid int, tid int, delta int, mtime timestamp
+(1, 8, -359, ts:1796169600000000)
+(2, 9, 7, ts:1796169600000000)
+2 rows, 0 changes
+> SELECT * FROM pgbench_history
+columns: tid int, bid int, aid int, delta int, mtime timestamp, filler text
+(8, 1, 21761, -359, ts:1796169600000000, NULL)
+(9, 1, 5, 7, ts:1796169600000000, NULL)
+2 rows, 0 changes
+> INSERT INTO pgbench_history (rowid, tid) VALUES (7, 1)
+error 428C9: column "rowid" is the hidden key of a table without a primary key: only INSERT gives it a value
+LINE 1: INSERT INTO pgbench_history (rowid, tid) VALUES (7, 1)
+                                     ^
+> UPDATE pgbench_history SET rowid = 5
+error 428C9: column "rowid" is the hidden key of a table without a primary key: only INSERT gives it a value
+LINE 1: UPDATE pgbench_history SET rowid = 5
+                                   ^
+> DELETE FROM pgbench_history WHERE rowid = 1
+0 rows, 1 change
+> INSERT INTO pgbench_history (tid) VALUES (10)
+0 rows, 1 change
+> SELECT rowid, tid FROM pgbench_history
+columns: rowid int, tid int
+(2, 9)
+(3, 10)
+2 rows, 0 changes
+> ALTER TABLE pgbench_history ADD PRIMARY KEY (aid)
+error 23502: column "aid" of relation "pgbench_history" contains null values
+> ALTER TABLE pgbench_history ADD PRIMARY KEY (bid)
+error 23502: column "bid" of relation "pgbench_history" contains null values
+> CREATE TABLE twice (a int, b int)
+created table twice (int) -> (int, int)
+> INSERT INTO twice VALUES (1, 1), (2, 1), (2, 2)
+0 rows, 3 changes
+> ALTER TABLE twice ADD PRIMARY KEY (a)
+error 23505: could not create unique index "twice_pkey": key (2) is duplicated
+> ALTER TABLE twice ADD PRIMARY KEY (a, b)
+table twice: primary key (a, b), 3 rows
+> SELECT * FROM twice
+columns: a int, b int
+(1, 1)
+(2, 1)
+(2, 2)
+3 rows, 0 changes
+> CREATE INDEX twice_b ON twice (b)
+created index twice_b on twice, 3 entries
+> CREATE TABLE indexed (a int, b int)
+created table indexed (int) -> (int, int)
+> CREATE INDEX indexed_b ON indexed (b)
+created index indexed_b on indexed, 0 entries
+> ALTER TABLE indexed ADD PRIMARY KEY (a)
+error 0A000: ADD PRIMARY KEY on a table with indexes ("indexed") is not supported in platodb
+LINE 1: ALTER TABLE indexed ADD PRIMARY KEY (a)
+                    ^
+> TRUNCATE pgbench_tellers
+truncated table pgbench_tellers
+> SELECT count(*) FROM pgbench_tellers
+columns: count int
+(0)
+1 row, 0 changes
+> TRUNCATE nowhere
+error 42P01: table "nowhere" does not exist
+LINE 1: TRUNCATE nowhere
+                 ^
+> DROP TABLE nowhere
+error 42P01: table "nowhere" does not exist
+LINE 1: DROP TABLE nowhere
+                   ^
+> DROP TABLE IF EXISTS nowhere, twice
+table "nowhere" does not exist, skipping
+dropped table twice

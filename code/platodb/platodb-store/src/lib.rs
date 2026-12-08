@@ -29,6 +29,7 @@ pub mod columns;
 pub mod cursor;
 mod error;
 pub mod evict;
+mod group;
 pub mod lock;
 pub mod node;
 pub mod os;

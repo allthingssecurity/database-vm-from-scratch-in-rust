@@ -1,0 +1,932 @@
+# Verification of chapter 21 on lab VM dbv16 (fresh n2-standard-2 + one Local SSD, x86-64, made with code/lab/ssd-vm.sh dbv16 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f, as inside-vm-setup.sh expects), and copied to the VM first with copy-to.sh; setup ran clean). ~/code is a link to /mnt/ssd/code (Local SSD). Tag ch21 (10d8237) checked out in a worktree and pushed fresh with code/lab/push.sh dbv16 platodb ch21-cli. What the chapter and code/ch21-cli/README.md ask of a fresh machine: a C compiler and Python 3 (Ubuntu's gcc 13.3.0 from chapter 2's build-essential, Python 3.12.3 as Ubuntu ships it; nothing to add) and chapter 20's browsers: ../ch20-browser/install.sh on the VM, which had no node: it fetched Node.js v26.14.0, ran npm ci (Playwright 1.65.2) and npx playwright install --with-deps (Chromium 159.0.8154.6, Firefox 159.0, WebKit 27.2, 293 system packages with sudo); clean. For the clippy targets the chapter names, rustup target add x86_64-pc-windows-msvc x86_64-apple-darwin (verifier's addition; the reader needs neither). Then the script ~/v21.sh (listed at the end of pass 1) under flock on the VM's lock (setsid nohup, log ~/ch21.log), saved with record.sh. Result: fmt clean; clippy -D warnings clean for the workspace natively and for wasm32-wasip2, wasm32-unknown-unknown, x86_64-pc-windows-msvc and x86_64-apple-darwin, and for platodb with the feature capi natively and for x86_64-pc-windows-msvc; build.sh: 177 tests pass (0 failed, 0 ignored) plus the 2 of the C ABI; the suite natively and on wasm32-wasip2 under wasmtime: 39 files, 727 cases, all pass, transcript 3315 lines, crc32c 4a7a9d9a, the same transcript. run.sh with Chromium, Firefox and WebKit: its 95 output lines identical, line for line, to results/raw/ch21-run-db21.txt (libplatodb.a 29531970 and libplatodb.so 2796112 bytes, C ABI 1 0.1.0; the six questions from the shell, C and Python byte for byte; C '2 changes', Python '6 changes'; later.sql the same from three doors; to-browser.db 1376 pages, 5636096 bytes; in each browser the import, 'platodb sql's answers, byte for byte', check ok 183568 keys, the shell, C and Python agreeing on its file; SHA-256 7549952bd8bc...4282 for moved.db and all three exports; future.db refused with the same sentence by the shell, C, Python and import, fresh.db not made; readonly.db counted 10000 and refused with 25006 by the shell and C; dump.sql 228 lines, the restored file dumps the same script and gives the same answers, 5636096 vs 5611520 bytes, check ok). The C query binary is 8066304 bytes and loads only libgcc_s and libc (ldd). The section 21.6 session typed by test/typed.py on a pseudo-terminal: identical to results/raw/ch21-shell-mac.txt, history file included. package.sh twice: identical output; archive SHA-256 dd13d2db...810c both times (results/raw/ch21-package-db21.txt has the same), npm package 07f08f5c...f245, the Mac's (results/raw/ch21-package-mac.txt). repro.sh: built the default way the binary differs between the two folders, libplatodb.so and libplatodb.a are the same bytes; built as package.sh builds, all three are the same bytes (the same here-hashes as ch21-repro-db21.txt). The default release binary holds 18 paths under ~/.cargo/registry (12 rustyline, 3 nix, 2 unicode-segmentation, 1 unicode-width; the Mac's has 22, the number section 21.12 quotes; the text now says the 22 are the Mac's and gives the VM's 18), the package.sh one none under the home folder. Interchange: the Mac's shared.db (from a niced -j4 run.sh with BROWSERS=none of the same tag on the Mac, exported there: SHA-256 afca1557...4d4f, as the book says) copied to the VM checks ok and answers later.sql and questions.sql as the VM's own file does from the shell, C and Python; the VM's shared.db exported is afca1557...4d4f too, and on the Mac it checks ok, answers the same and is identical to the Mac's export (cmp). README: every command of 'More commands' ran as written on Linux except the Python one, which names libplatodb.dylib (OSError on Linux); with libplatodb.so it works: fixed in code/ch21-cli/README.md (one clause), as a commit on top of tag ch21 (tag moved to 19d37b5) and on main. cbindgen 0.29.4 installed as the README says: build.sh prints 'include/platodb.h: what cbindgen writes', and the same check fails, with the diff, when one line is added to the header. On Linux `cargo rustc ... -- --print native-static-libs` prints -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc: section 21.3 left out the last, -lc (fixed in the text; run.sh links the list without -lc, which cc links anyway). check-listings.py on the Mac: ch21-cli.md against the ch21 tree, 1 chapter(s), 0 listing problem(s). Timings: results/raw/ch21-timing-dbv16.txt. Every What we learned bullet backed by this run. No platodb fix needed.
+#### setup: code/lab/setup-vm.sh dbv16 (its output; the sqlite.org zip copied first)
+dbv16 is up
+kernel 7.0.0-1021-gcp
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+3.54.1 2026-10-16
+psycopg 3.1.17
+fio-3.36
+perf version 7.0.14
+exit 0
+#### setup: ./install.sh in ~/code/ch20-browser on the fresh VM, then the two clippy targets (record.sh; download progress bars and apt's per-package lines left out)
+# VM dbv16, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 13:15 UTC
+no node on this VM
+v26.14.0
+
+added 2 packages in 801ms
+npm notice
+npm notice New major version of npm available! 11.21.3 -> 12.2.3
+npm notice Changelog: https://github.com/npm/cli/releases/tag/v12.2.3
+npm notice To update run: npm install -g npm@12.2.3
+npm notice
+Installing dependencies...
+Switching to root user to install dependencies...
+Hit:1 http://us-central1.gce.archive.ubuntu.com/ubuntu noble InRelease
+Hit:2 http://us-central1.gce.archive.ubuntu.com/ubuntu noble-updates InRelease
+Hit:3 http://us-central1.gce.archive.ubuntu.com/ubuntu noble-backports InRelease
+Hit:4 https://apt.postgresql.org/pub/repos/apt noble-pgdg InRelease
+Hit:5 http://security.ubuntu.com/ubuntu noble-security InRelease
+Hit:6 https://ppa.launchpadcontent.net/cloud-images/google-cloud/ubuntu noble InRelease
+Reading package lists...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+libdbus-1-3 is already the newest version (1.14.10-4ubuntu4.1).
+libdbus-1-3 set to manually installed.
+libdrm2 is already the newest version (2.4.125-1ubuntu0.1~24.04.2).
+libdrm2 set to manually installed.
+libglib2.0-0t64 is already the newest version (2.80.0-6ubuntu3.10).
+libglib2.0-0t64 set to manually installed.
+libx11-6 is already the newest version (2:1.8.7-1ubuntu0.1).
+libx11-6 set to manually installed.
+libxcb1 is already the newest version (1.15-1ubuntu2).
+libxcb1 set to manually installed.
+libxext6 is already the newest version (2:1.3.4-1build2).
+libxext6 set to manually installed.
+libxkbcommon0 is already the newest version (1.6.0-1build1).
+libxkbcommon0 set to manually installed.
+libfontconfig1 is already the newest version (2.15.0-1.1ubuntu2).
+libfontconfig1 set to manually installed.
+libfreetype6 is already the newest version (2.13.2+dfsg-1ubuntu0.2).
+libfreetype6 set to manually installed.
+libicu74 is already the newest version (74.2-1ubuntu3.2).
+libicu74 set to manually installed.
+libatomic1 is already the newest version (14.2.0-4ubuntu2~24.04.1).
+libatomic1 set to manually installed.
+libgstreamer1.0-0 is already the newest version (1.24.2-1ubuntu0.2).
+libgstreamer1.0-0 set to manually installed.
+libjpeg-turbo8 is already the newest version (2.1.5-2ubuntu2).
+libjpeg-turbo8 set to manually installed.
+libpng16-16t64 is already the newest version (1.6.43-5ubuntu0.7).
+libpng16-16t64 set to manually installed.
+libwebp7 is already the newest version (1.3.2-0.4build3).
+libwebp7 set to manually installed.
+libxml2 is already the newest version (2.9.14+dfsg-1.3ubuntu3.10).
+libxml2 set to manually installed.
+libxslt1.1 is already the newest version (1.1.39-0exp1ubuntu0.24.04.3).
+libxslt1.1 set to manually installed.
+The following additional packages will be installed:
+Suggested packages:
+Recommended packages:
+  | aspell-dictionary | aspell6a-dictionary at-spi2-core libaacs0
+The following NEW packages will be installed:
+0 upgraded, 293 newly installed, 0 to remove and 0 not upgraded.
+Need to get 186 MB of archives.
+After this operation, 660 MB of additional disk space will be used.
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+dpkg-preconfigure: unable to re-open stdin: 
+Adding 'diversion of /usr/share/dict/words to /usr/share/dict/words.pre-dictionaries-common by dictionaries-common'
+Created symlink /etc/systemd/user/graphical-session-pre.target.wants/session-migration.service → /usr/lib/systemd/user/session-migration.service.
+Regenerating fonts cache... done.
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+update-alternatives: using /usr/lib/x86_64-linux-gnu/blas/libblas.so.3 to provide /usr/lib/x86_64-linux-gnu/libblas.so.3 (libblas.so.3-x86_64-linux-gnu) in auto mode
+update-alternatives: using /usr/share/fonts/opentype/ipafont-gothic/ipag.ttf to provide /usr/share/fonts/truetype/fonts-japanese-gothic.ttf (fonts-japanese-gothic.ttf) in auto mode
+update-alternatives: using /usr/share/sounds/sf2/TimGM6mb.sf2 to provide /usr/share/sounds/sf2/default-GM.sf2 (default-GM.sf2) in auto mode
+update-alternatives: using /usr/share/sounds/sf2/TimGM6mb.sf2 to provide /usr/share/sounds/sf3/default-GM.sf3 (default-GM.sf3) in auto mode
+update-alternatives: using /usr/lib/x86_64-linux-gnu/lapack/liblapack.so.3 to provide /usr/lib/x86_64-linux-gnu/liblapack.so.3 (liblapack.so.3-x86_64-linux-gnu) in auto mode
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+update-alternatives: using /usr/share/icons/Adwaita/cursor.theme to provide /usr/share/icons/default/index.theme (x-cursor-theme) in auto mode
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+Building PostgreSQL dictionaries from installed myspell/hunspell packages...
+Removing obsolete dictionary files:
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+debconf: unable to initialize frontend: Dialog
+debconf: (Dialog frontend will not work on a dumb terminal, an emacs shell buffer, or without a controlling terminal.)
+debconf: falling back to frontend: Readline
+debconf: unable to initialize frontend: Readline
+debconf: (This frontend requires a controlling tty.)
+debconf: falling back to frontend: Teletype
+
+Running kernel seems to be up-to-date.
+
+No services need to be restarted.
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+Downloading Chrome for Testing 159.0.8154.6 (playwright chromium v1255) from https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-linux64.zip
+Chrome for Testing 159.0.8154.6 (playwright chromium v1255) downloaded to /home/user/.cache/ms-playwright/chromium-1255
+Downloading FFmpeg (playwright ffmpeg v1013) from https://cdn.playwright.dev/dbazure/download/playwright/builds/ffmpeg/1013/ffmpeg-linux.zip
+FFmpeg (playwright ffmpeg v1013) downloaded to /home/user/.cache/ms-playwright/ffmpeg-1013
+Downloading Chrome Headless Shell 159.0.8154.6 (playwright chromium-headless-shell v1255) from https://cdn.playwright.dev/builds/cft/159.0.8154.6/linux64/chrome-headless-shell-linux64.zip
+Chrome Headless Shell 159.0.8154.6 (playwright chromium-headless-shell v1255) downloaded to /home/user/.cache/ms-playwright/chromium_headless_shell-1255
+Downloading Firefox 159.0 (playwright firefox v1572) from https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1572/firefox-ubuntu-24.04.zip
+Firefox 159.0 (playwright firefox v1572) downloaded to /home/user/.cache/ms-playwright/firefox-1572
+Downloading WebKit 27.2 (playwright webkit v2388) from https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-ubuntu-24.04.zip
+WebKit 27.2 (playwright webkit v2388) downloaded to /home/user/.cache/ms-playwright/webkit-2388
+Version 1.65.2
+[exit 0]
+info: downloading 2 components
+[exit 0]
+#### pass 1: ~/ch21.log (tag ch21 = 10d8237, the script ~/v21.sh, listed at the end; run 13:16-13:29 UTC)
+# VM dbv16, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 13:35 UTC
+== machine
+$ nproc; free -m | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+               total        used        free      shared  buff/cache   available
+Mem:            7934         687        2094          22        5481        7246
+Ubuntu 24.04.5 LTS
+x86_64
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+== tools
+$ rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; cc --version | head -1; python3 --version; node --version; npm --version; cd ~/code/ch20-browser && npx playwright --version; ls ~/.cache/ms-playwright; command -v cbindgen || echo 'cbindgen: not installed (optional, README)'
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0
+Python 3.12.3
+v26.14.0
+11.21.3
+Version 1.65.2
+chromium-1255
+chromium_headless_shell-1255
+ffmpeg-1013
+firefox-1572
+webkit-2388
+cbindgen: not installed (optional, README)
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy -D warnings, the targets the chapter names
+$ cargo clippy -q --locked --workspace --all-targets  -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target wasm32-wasip2 -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target x86_64-apple-darwin -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked -p platodb --features capi --all-targets -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked -p platodb --features capi --target x86_64-pc-windows-msvc -- -D warnings
+[exit 0]
+== ./build.sh (cargo build, cargo test, the C ABI tests, the C library)
+$ cd /home/user/code/ch21-cli && ./build.sh 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^ *Checking\|^ *Doc-tests\|^running 0 tests\|^test result: ok. 0 passed\|^$"
+running 4 tests
+test files::tests::import_refuses_what_it_cannot_read ... ok
+test script::tests::plain_and_sql_text ... ok
+test script::tests::timestamp_text_reads_back ... ok
+test files::tests::export_is_the_checkpointed_file ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+running 8 tests
+test a_limited_scan_has_a_static_bound ... ok
+test errors_name_the_keyspace ... ok
+test every_program_the_front_end_makes_is_verified ... ok
+test prepare_bind_step_column ... ok
+test put_get_delete_through_the_api ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test the_text_form_runs_commands ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+running 4 tests
+test layouts_are_kept_built_and_dropped ... ok
+test the_policy_builds_a_copy_for_scans_and_drops_it_for_writes ... ok
+test the_verifier_keeps_column_cursors_to_their_instructions ... ok
+test a_column_copy_answers_as_the_rows_do ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.64s
+running 5 tests
+test a_driven_walk_seeks_its_start ... ok
+test a_linked_transaction_writes_all_or_nothing ... ok
+test a_paused_statement_reads_one_snapshot_of_every_model ... ok
+test what_cannot_be_linked ... ok
+test walks_among_joins_give_the_rows_of_their_joins ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.00s
+running 2 tests
+test a_walk_pays_fuel_for_every_edge ... ok
+test patterns_give_the_rows_of_their_joins ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.31s
+running 2 tests
+test analyze_writes_platodb_stat ... ok
+test every_join_method_gives_the_same_rows ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.18s
+running 7 tests
+test a_failed_insert_changes_nothing ... ok
+test a_statement_in_its_run_holds_the_database ... ok
+test errors_point_into_the_text ... ok
+test parameters_take_their_types_from_where_they_stand ... ok
+test prepared_statements_see_a_new_index_and_indexes_stay_in_step ... ok
+test step_stops_at_each_row ... ok
+test a_spilled_sort_gives_the_same_rows ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+running 10 tests
+test dump::tests::csv_fields ... ok
+test dump::tests::index_names_its_table ... ok
+test shell::tests::modes_print_like_sqlite3 ... ok
+test shell::tests::statements_end_at_a_semicolon_outside_quotes ... ok
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+test xcrash::tests::the_model_skips_every_seventh ... ok
+test shell::tests::a_session_in_memory ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+running 1 test
+test keyspaces_requests_and_check ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+running 2 tests
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.89s
+running 1 test
+test hermitage_in_separate_processes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 1 test
+test scan_insert_rotate ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+running 1 test
+test slt::tests::md5_of_rfc_1321_examples ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 4 tests
+test column_copies_give_the_same_results ... ok
+test every_case_gives_the_expected_bytes ... ok
+test intrinsics_agree_with_their_reference_programs ... ok
+test vm_programs_agree_with_their_reference_programs ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.53s
+running 28 tests
+test chunk::tests::each_encoding_wins_somewhere ... ok
+test chunk::tests::nulls_mixed_types_and_edges ... ok
+test chunk::tests::zone_maps ... ok
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test json::tests::depth_is_limited ... ok
+test json::tests::layout_of_a_small_object ... ok
+test json::tests::text_round_trip_and_canonical_form ... ok
+test json::tests::validate_refuses_what_encode_never_writes ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test chunk::tests::damaged_chunks_are_errors_never_panics ... ok
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.76s
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+running 1 test
+test round_trip_keeps_every_bit ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+running 8 tests
+test lexer::tests::a_select_in_tokens ... ok
+test lexer::tests::errors_point_at_the_token ... ok
+test lexer::tests::longest_symbol_quotes_and_comments ... ok
+test parser::tests::a_bare_alias_moves_the_error ... ok
+test parser::tests::comparisons_do_not_chain ... ok
+test parser::tests::precedence_and_associativity ... ok
+test parser::tests::statements_split_at_semicolons_outside_strings ... ok
+test codegen::tests::konst_pools_each_encoding_once_in_first_order ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+running 6 tests
+test damaged_json_text_is_parsed_or_refused_and_programs_verify ... ok
+test damaged_graph_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_graph_statements_parse_back_to_the_same_tree ... ok
+test printed_json_statements_parse_back_to_the_same_tree ... ok
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_statements_parse_back_to_the_same_tree ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.86s
+running 13 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test node::tests::spill_rule ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+running 2 tests
+test a_copy_refuses_rows_of_another_shape ... ok
+test a_copy_keeps_the_rows_of_its_keyspace ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.71s
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.04s
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.02s
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.98s
+running 7 tests
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_damaged_read_names_the_page ... ok
+test a_failed_write_is_an_error ... ok
+test a_real_file ... ok
+test page_numbers_are_checked ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+running 4 tests
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.39s
+running 8 tests
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test a_stale_snapshot_cannot_write ... ok
+test begin_twice_is_an_error ... ok
+test one_writer_at_a_time ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+running 13 tests
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test asm::tests::errors_name_the_line ... ok
+test colscan::tests::the_zone_map_answers_only_when_it_knows ... ok
+test host::tests::splitmix64_reference_values ... ok
+test input::tests::timestamps_from_text ... ok
+test jsonpath::tests::canonical_text ... ok
+test jsonpath::tests::ints_and_floats_compare_exactly ... ok
+test jsonpath::tests::members_elements_and_filters ... ok
+test jsonpath::tests::strict_mode_errors ... ok
+test op::tests::table_is_consistent ... ok
+test sort::tests::spilling_changes_nothing_but_the_counts ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+test hash::tests::batches_change_nothing_but_the_passes ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+running 1 test
+test conformance_cases ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.83s
+running 2 tests
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+running 3 tests
+test shell::tests::errors_are_answers_not_panics ... ok
+test shell::tests::a_database_lives_through_close_and_open ... ok
+test shell::tests::kv_and_linked_transactions ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+running 2 tests
+test capi::tests::failures_without_a_handle ... ok
+test capi::tests::open_prepare_bind_step_close ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.02s
+-rw-rw-r-- 2 user user 29531970 Dec  7 13:20 target/release/libplatodb.a
+-rw-rw-r-- 1 user user     3120 Dec  7 13:20 target/release/libplatodb.d
+-rwxrwxr-x 2 user user  2796112 Dec  7 13:20 target/release/libplatodb.so
+[exit 0]
+== tests passed, summed (cargo test; then the C ABI tests)
+$ cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"
+177 passed, 0 failed, 0 ignored
+[exit 0]
+$ cargo test --locked -p platodb --features capi --lib capi 2>&1 | grep "^test result"
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.02s
+[exit 0]
+== the suite on the native and wasm32-wasip2 builds (wasmtime)
+$ cargo build -q --locked --release --target wasm32-wasip2 -p platodb-conformance && cargo build -q --locked --release -p platodb-conformance && rm -rf ~/s21 && mkdir -p ~/s21 && target/release/platodb-conformance conformance --transcript ~/s21/suite-native.txt | tail -2 && wasmtime run --dir conformance::conformance --dir ~/s21::work target/wasm32-wasip2/release/platodb-conformance.wasm conformance --transcript work/suite-wasm.txt | tail -2 && cmp ~/s21/suite-native.txt ~/s21/suite-wasm.txt && echo same transcript
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+39 files, 727 cases: all pass
+transcript: 3315 lines, crc32c 4a7a9d9a
+same transcript
+[exit 0]
+== ./run.sh (Chromium, Firefox, WebKit)
+$ cd /home/user/code/ch21-cli && ./run.sh > ~/run21.txt 2>&1; s=$?; cat ~/run21.txt; exit $s
+== the library
+29531970 libplatodb.a
+2796112 libplatodb.so
+C ABI version 1 0.1.0
+== social.db, and four doors on one copy
+analyzed follows (55535 rows), platodb_graph (1 rows), posts (25232 rows), profiles (10000 rows), users (10000 rows)
+10000|2026-01-01 00:00:00|2026-10-27 00:00:00
+4242|Lora|Lisbon
+3|2026-12-09 08:00:00
+20
+43
+62
+97
+793
+4482
+6937
+Rower who likes ml and bikes and go
+7960|Noel|Painter who likes hiking and chess|2026-12-13 23:00:00
+63|Ansu|Student who likes sql and hiking|2026-12-13 13:00:00
+9870|Valo|Cyclist who likes ml and bikes|2026-12-13 13:00:00
+2955|Orka|Baker who likes hiking and jazz and sql|2026-12-11 18:00:00
+2205|Vava|Rower who likes chess and go and ml|2026-12-07 18:00:00
+C and Python: the shell's answers, byte for byte
+== a post from C, a sign-up from Python
+2 changes
+committed the sign-up as one transaction: 6 changes
+('Ada', 'Lisbon', 'Pythonist who likes chess')
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
+C and Python: the shell's answers, byte for byte
+== the browser
+exported shared.db: 1376 pages, 5636096 bytes to to-browser.db
+== chromium 159.0.8154.6
+import: social.db: wal empty (seq 0, scan stopped: no header)
+opened social.db, sync full
+the browser's write: 0 rows, 1 change, 19 instructions
+exported 5636096 bytes
+== firefox 159.0
+import: social.db: wal empty (seq 0, scan stopped: no header)
+opened social.db, sync full
+the browser's write: 0 rows, 1 change, 19 instructions
+exported 5636096 bytes
+== webkit 27.2
+import: social.db: wal empty (seq 0, scan stopped: no header)
+opened social.db, sync full
+the browser's write: 0 rows, 1 change, 19 instructions
+exported 5636096 bytes
+chromium: platodb sql's answers, byte for byte
+chromium/from-browser.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+chromium: its file asked by the shell, C and Python: the same answers
+firefox: platodb sql's answers, byte for byte
+firefox/from-browser.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+firefox: its file asked by the shell, C and Python: the same answers
+webkit: platodb sql's answers, byte for byte
+webkit/from-browser.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+webkit: its file asked by the shell, C and Python: the same answers
+100002|Ada|Porto|Pythonist who likes chess
+0 rows, 1 change, 19 instructions
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  moved.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  chromium/from-browser.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  firefox/from-browser.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  webkit/from-browser.db
+== format versions: a file from a future platodb
+future.db: read version 2, write version 2
+readonly.db: read version 1, write version 2
+platodb: future.db: file needs read version 2; this platodb reads version 1
+future.db: file needs read version 2; this platodb reads version 1
+future.db: file needs read version 2; this platodb reads version 1
+platodb: future.db: file needs read version 2; this platodb reads version 1
+fresh.db: not made
+10000
+error 25006: instruction 2 (begin write): file is read-only for this platodb version
+platodb: 1 command failed
+error 25006: instruction 2 (begin write): file is read-only for this platodb version
+== .dump, and the dump read back
+228 lines in dump.sql
+-- platodb 0.1.0 dump
+.kv create sessions key=text value=int,timestamp
+.kv create user_sessions key=int,text
+CREATE TABLE follows (src int, dst int, since timestamp, PRIMARY KEY (src, dst));
+CREATE TABLE posts (id int, author int NOT NULL, at timestamp, text text, PRIMARY KEY (id));
+CREATE TABLE profiles (id int, doc json NOT NULL, PRIMARY KEY (id));
+CREATE TABLE users (id int, name text, city text, joined timestamp, PRIMARY KEY (id));
+CREATE INDEX follows_dst ON follows (dst);
+CREATE INDEX posts_author ON posts (author);
+CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id));
+ANALYZE;
+created index posts_author on posts, 25233 entries
+created property graph social
+analyzed follows (55536 rows), platodb_graph (1 rows), posts (25233 rows), profiles (10001 rows), users (10001 rows)
+the restored file dumps the same script
+and gives the same answers
+different bytes: shared.db 5636096, restored.db 5611520
+restored.db: ok, 183568 keys, height 3; pages: 1369 tree, 0 overflow, 0 free
+[exit 0]
+== run.sh against results/raw/ch21-run-db21.txt (its header, command and exit lines left out)
+$ sed -e 1,2d -e "\$d" ~/ch21-run-db21.txt > ~/run21-db21.txt; diff ~/run21-db21.txt ~/run21.txt && echo identical; wc -l ~/run21-db21.txt ~/run21.txt
+identical
+  95 /home/user/run21-db21.txt
+  95 /home/user/run21.txt
+ 190 total
+[exit 0]
+== the files: libraries, query binary, exports
+$ cd /home/user/code/ch21-cli/work && ls -l ~/code/platodb/target/release/libplatodb.a ~/code/platodb/target/release/libplatodb.so bin/query && ldd bin/query && sha256sum to-browser.db moved.db */from-browser.db && wc -l < dump.sql
+-rw-rw-r-- 2 user user 29531970 Dec  7 13:20 /home/user/code/platodb/target/release/libplatodb.a
+-rwxrwxr-x 2 user user  2796112 Dec  7 13:20 /home/user/code/platodb/target/release/libplatodb.so
+-rwxrwxr-x 1 user user  8066304 Dec  7 13:23 bin/query
+	linux-vdso.so.1 (0x00007ee3280c5000)
+	libgcc_s.so.1 => /lib/x86_64-linux-gnu/libgcc_s.so.1 (0x00007ee328083000)
+	libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007ee327800000)
+	/lib64/ld-linux-x86-64.so.2 (0x00007ee3280c7000)
+afca155734c35fc3d2a0de59a429230401906be93b11748d8a8150f407a49d4f  to-browser.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  moved.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  chromium/from-browser.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  firefox/from-browser.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  webkit/from-browser.db
+228
+[exit 0]
+== the section 21.6 session, typed on a pseudo-terminal, against results/raw/ch21-shell-mac.txt
+$ rm -rf ~/sess && mkdir ~/sess && cp /home/user/code/ch21-cli/work/social.db ~/sess/shared.db && cp /home/user/code/ch21-cli/cities.csv ~/sess/ && cd ~/sess && PLATODB_HISTORY=~/sess/history python3 /home/user/code/ch21-cli/test/typed.py /home/user/code/ch21-cli/session.txt ~/code/platodb/target/release/platodb shell shared.db > ~/shell21.txt; echo '$ platodb shell shared.db' | cat - ~/shell21.txt > ~/shell21b.txt; tail -n +2 ~/ch21-shell-mac.txt | diff - ~/shell21b.txt && echo identical to the Mac session; cat ~/shell21b.txt
+31,43d30
+< $ cat $PLATODB_HISTORY
+< #V2
+< .tables
+< .schema users
+< SELECT id, name, city
+<   FROM users WHERE id < 4;
+< CREATE TABLE cities (id int, name text, country text, PRIMARY KEY (id));
+< .import cities.csv cities
+< .mode csv
+< SELECT * FROM cities;
+< .mode line
+< SELECT count(*) FROM follows;
+< .quit
+$ platodb shell shared.db
+platodb 0.1.0 shell on shared.db. .help for commands, .quit to leave.
+platodb> .tables
+follows  posts  profiles  users
+platodb> .schema users
+CREATE TABLE users (id int, name text, city text, joined timestamp, PRIMARY KEY (id));
+platodb> SELECT id, name, city
+   ...>   FROM users WHERE id < 4;
++----+------+-------+
+| id | name | city  |
++----+------+-------+
+|  1 | Mira | Pune  |
+|  2 | Kazu | Tartu |
+|  3 | Milo | Tartu |
++----+------+-------+
+platodb> CREATE TABLE cities (id int, name text, country text, PRIMARY KEY (id));
+created table cities (int) -> (text, text)
+platodb> .import cities.csv cities
+imported 4 rows
+platodb> .mode csv
+platodb> SELECT * FROM cities;
+id,name,country
+1,Pune,India
+2,Tartu,Estonia
+3,Lisbon,Portugal
+4,"Saint-Denis, Réunion",
+platodb> .mode line
+platodb> SELECT count(*) FROM follows;
+count = 55535
+platodb> .quit
+[exit 0]
+== ./package.sh, twice
+$ cd /home/user/code/ch21-cli && ./package.sh > ~/pkg1.txt 2>&1; s=$?; cat ~/pkg1.txt; exit $s
+== dist/
+200 SHA256SUMS
+10525699 platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+446034 platodb-web-0.1.0.tgz
+637 platodb.rb
+dd13d2dbf2af5bb2928b9b612a1f7a04f85cfba85f3e531e540f3eafe558810c  platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+07f08f5c6fb39e16ed13b59316f1e6078777499f1ed23b37d9a5a9a4d4c8f245  platodb-web-0.1.0.tgz
+platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz: OK
+platodb-web-0.1.0.tgz: OK
+== the archive, unpacked and used
+platodb 0.1.0
+created table t (int) -> (text)
+0 rows, 1 change, 8 instructions
+1|from the archive
+0.1.0 try/platodb-0.1.0-x86_64-unknown-linux-gnu/python/../lib/libplatodb.so
+== cargo install, from the source
+platodb 0.1.0
+[exit 0]
+$ cd /home/user/code/ch21-cli && rm -rf ~/dist1 && cp -r dist ~/dist1 && ./package.sh > ~/pkg2.txt 2>&1; s=$?; diff ~/pkg1.txt ~/pkg2.txt && echo second run identical; sha256sum dist/*.tar.gz dist/*.tgz ~/dist1/*.tar.gz ~/dist1/*.tgz | sed s,$HOME,~,; exit $s
+second run identical
+dd13d2dbf2af5bb2928b9b612a1f7a04f85cfba85f3e531e540f3eafe558810c  dist/platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+07f08f5c6fb39e16ed13b59316f1e6078777499f1ed23b37d9a5a9a4d4c8f245  dist/platodb-web-0.1.0.tgz
+dd13d2dbf2af5bb2928b9b612a1f7a04f85cfba85f3e531e540f3eafe558810c  ~/dist1/platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz
+07f08f5c6fb39e16ed13b59316f1e6078777499f1ed23b37d9a5a9a4d4c8f245  ~/dist1/platodb-web-0.1.0.tgz
+[exit 0]
+$ cd /home/user/code/ch21-cli/dist && tar -tzvf platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz && tar -tzf platodb-web-0.1.0.tgz && cat platodb.rb | sed s,$HOME,~,
+drwxrwxr-x 0/0               0 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/
+-rw-rw-r-- 0/0             361 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/README.txt
+drwxrwxr-x 0/0               0 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/bin/
+-rwxrwxr-x 0/0         4154856 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/bin/platodb
+drwxrwxr-x 0/0               0 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/include/
+-rw-r--r-- 0/0            6985 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/include/platodb.h
+drwxrwxr-x 0/0               0 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/lib/
+-rw-rw-r-- 0/0        29531970 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/lib/libplatodb.a
+-rwxrwxr-x 0/0         2796112 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/lib/libplatodb.so
+drwxrwxr-x 0/0               0 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/python/
+-rw-r--r-- 0/0           10569 2026-12-07 00:00 platodb-0.1.0-x86_64-unknown-linux-gnu/python/platodb.py
+package/idb.js
+package/platodb.js
+package/worker.js
+package/package.json
+package/pkg/platodb.wasm
+# A Homebrew formula for platodb 0.1.0 (x86_64-unknown-linux-gnu), written by package.sh.
+class Platodb < Formula
+  desc "Database virtual machine: SQL, documents and graphs in one file"
+  homepage "https://github.com/OWNER/platodb"
+  url "file://~/code/ch21-cli/dist/platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz"
+  sha256 "dd13d2dbf2af5bb2928b9b612a1f7a04f85cfba85f3e531e540f3eafe558810c"
+  version "0.1.0"
+
+  def install
+    bin.install "bin/platodb"
+    lib.install Dir["lib/*"]
+    include.install "include/platodb.h"
+  end
+
+  test do
+    assert_match "platodb 0.1.0", shell_output("#{bin}/platodb --version")
+  end
+end
+[exit 0]
+== ./repro.sh
+$ cd /home/user/code/ch21-cli && ./repro.sh
+== built as cargo does by default, here and elsewhere
+platodb: different bytes (c66e2d76c5756612 here, dfefd99d6e28677b elsewhere)
+libplatodb.so: same bytes (c0c27d78728b1557)
+libplatodb.a: same bytes (171f531b033e0702)
+== built as package.sh builds a release
+platodb: same bytes (e4c43a8e022adce8)
+libplatodb.so: same bytes (c0c27d78728b1557)
+libplatodb.a: same bytes (2c4d8c745be5234a)
+[exit 0]
+$ cd ~/code/platodb && strings target/release/platodb | grep -c /.cargo/registry/; strings target/release/platodb | grep /.cargo/registry/ | sed 's|.*/src/index[^/]*/||; s|/.*||' | sort | uniq -c; strings target/dist/release/platodb | grep -c $HOME
+18
+      3 nix-0.31.4
+     12 rustyline-19.0.0
+      2 unicode-segmentation-1.13.3
+      1 unicode-width-0.2.3
+0
+[exit 1]
+== done
+$ cat v21.sh
+#!/bin/bash
+# Verifier's pass for chapter 21 on dbv16: fmt, clippy (native,
+# wasm32-wasip2, wasm32-unknown-unknown, x86_64-pc-windows-msvc,
+# x86_64-apple-darwin; platodb with the feature capi natively and for
+# x86_64-pc-windows-msvc), build.sh (cargo build + cargo test + the C
+# ABI's tests + the C library), the tests summed, the suite on the
+# native and wasm32-wasip2 builds, run.sh in Chromium, Firefox and
+# WebKit against results/raw/ch21-run-db21.txt, the shell session typed
+# on a pseudo-terminal against results/raw/ch21-shell-mac.txt,
+# package.sh twice, repro.sh. Every step prints its command and exit.
+cd ~/code/platodb
+step() { echo "== $1"; }
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+F='grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^ *Checking\|^ *Doc-tests\|^running 0 tests\|^test result: ok. 0 passed\|^$"'
+H=$HOME/code/ch21-cli
+step machine
+r 'nproc; free -m | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code'
+step tools
+r "rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; cc --version | head -1; python3 --version; node --version; npm --version; cd ~/code/ch20-browser && npx playwright --version; ls ~/.cache/ms-playwright; command -v cbindgen || echo 'cbindgen: not installed (optional, README)'"
+step 'cargo fmt --all --check'
+r 'cargo fmt --all --check'
+step 'cargo clippy -D warnings, the targets the chapter names'
+for t in '' '--target wasm32-wasip2' '--target wasm32-unknown-unknown' '--target x86_64-pc-windows-msvc' '--target x86_64-apple-darwin'; do
+  r "cargo clippy -q --locked --workspace --all-targets $t -- -D warnings"
+done
+r 'cargo clippy -q --locked -p platodb --features capi --all-targets -- -D warnings'
+r 'cargo clippy -q --locked -p platodb --features capi --target x86_64-pc-windows-msvc -- -D warnings'
+step './build.sh (cargo build, cargo test, the C ABI tests, the C library)'
+r "cd $H && ./build.sh 2>&1 | $F"
+step 'tests passed, summed (cargo test; then the C ABI tests)'
+r 'cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"'
+r 'cargo test --locked -p platodb --features capi --lib capi 2>&1 | grep "^test result"'
+step 'the suite on the native and wasm32-wasip2 builds (wasmtime)'
+r 'cargo build -q --locked --release --target wasm32-wasip2 -p platodb-conformance && cargo build -q --locked --release -p platodb-conformance && rm -rf ~/s21 && mkdir -p ~/s21 && target/release/platodb-conformance conformance --transcript ~/s21/suite-native.txt | tail -2 && wasmtime run --dir conformance::conformance --dir ~/s21::work target/wasm32-wasip2/release/platodb-conformance.wasm conformance --transcript work/suite-wasm.txt | tail -2 && cmp ~/s21/suite-native.txt ~/s21/suite-wasm.txt && echo same transcript'
+step './run.sh (Chromium, Firefox, WebKit)'
+r "cd $H && ./run.sh > ~/run21.txt 2>&1; s=\$?; cat ~/run21.txt; exit \$s"
+step 'run.sh against results/raw/ch21-run-db21.txt (its header, command and exit lines left out)'
+r 'sed -e 1,2d -e "\$d" ~/ch21-run-db21.txt > ~/run21-db21.txt; diff ~/run21-db21.txt ~/run21.txt && echo identical; wc -l ~/run21-db21.txt ~/run21.txt'
+step 'the files: libraries, query binary, exports'
+r "cd $H/work && ls -l ~/code/platodb/target/release/libplatodb.a ~/code/platodb/target/release/libplatodb.so bin/query && ldd bin/query && sha256sum to-browser.db moved.db */from-browser.db && wc -l < dump.sql"
+step 'the section 21.6 session, typed on a pseudo-terminal, against results/raw/ch21-shell-mac.txt'
+r "rm -rf ~/sess && mkdir ~/sess && cp $H/work/social.db ~/sess/shared.db && cp $H/cities.csv ~/sess/ && cd ~/sess && PLATODB_HISTORY=~/sess/history python3 $H/test/typed.py $H/session.txt ~/code/platodb/target/release/platodb shell shared.db > ~/shell21.txt; echo '\$ platodb shell shared.db' | cat - ~/shell21.txt > ~/shell21b.txt; tail -n +2 ~/ch21-shell-mac.txt | diff - ~/shell21b.txt && echo identical to the Mac session; cat ~/shell21b.txt"
+step './package.sh, twice'
+r "cd $H && ./package.sh > ~/pkg1.txt 2>&1; s=\$?; cat ~/pkg1.txt; exit \$s"
+r "cd $H && rm -rf ~/dist1 && cp -r dist ~/dist1 && ./package.sh > ~/pkg2.txt 2>&1; s=\$?; diff ~/pkg1.txt ~/pkg2.txt && echo second run identical; sha256sum dist/*.tar.gz dist/*.tgz ~/dist1/*.tar.gz ~/dist1/*.tgz | sed s,\$HOME,~,; exit \$s"
+r "cd $H/dist && tar -tzvf platodb-0.1.0-x86_64-unknown-linux-gnu.tar.gz && tar -tzf platodb-web-0.1.0.tgz && cat platodb.rb | sed s,\$HOME,~,"
+step './repro.sh'
+r "cd $H && ./repro.sh"
+r "cd ~/code/platodb && strings target/release/platodb | grep -c /.cargo/registry/; strings target/release/platodb | grep /.cargo/registry/ | sed 's|.*/src/index[^/]*/||; s|/.*||' | sort | uniq -c; strings target/dist/release/platodb | grep -c \$HOME"
+step done
+#### interchange on the VM: the Mac's exported shared.db (mac.db), and the VM's own export (record.sh, home folder shown as ~)
+# VM dbv16, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 13:30 UTC
++ sha256sum ~/mac.db
+afca155734c35fc3d2a0de59a429230401906be93b11748d8a8150f407a49d4f  ~/mac.db
++ ~/code/platodb/target/release/platodb check ~/mac.db
++ tail -1
+~/mac.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
++ ~/code/platodb/target/release/platodb shell --mode list ~/mac.db
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
++ ~/code/platodb/target/release/platodb shell --mode list work/shared.db
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
++ work/bin/query ~/mac.db
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
++ python3 python/query.py ~/mac.db
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
++ python3 python/query.py ~/mac.db
++ python3 python/query.py work/shared.db
++ wc -l ~/m.txt ~/l.txt
+ 16 ~/m.txt
+ 16 ~/l.txt
+ 32 total
++ cmp ~/m.txt ~/l.txt
++ echo same answers to questions.sql
+same answers to questions.sql
++ rm -f ~/linux.db
++ ~/code/platodb/target/release/platodb export work/shared.db ~/linux.db
+exported work/shared.db: 1376 pages, 5636096 bytes to ~/linux.db
++ sha256sum ~/linux.db
+afca155734c35fc3d2a0de59a429230401906be93b11748d8a8150f407a49d4f  ~/linux.db
+#### interchange on the Mac: the VM's export (linux.db)
+# macOS 27.2.1, Apple M4 Pro, 2026-12-07 13:30 UTC. linux.db: the Linux VM dbv16's work/shared.db after run.sh, exported there and copied to this Mac (verifier's run; the Mac build of tag ch21 in a scratch worktree, shown as ch21-cli/).
+$ shasum -a 256 linux.db
+afca155734c35fc3d2a0de59a429230401906be93b11748d8a8150f407a49d4f  linux.db
+$ platodb check linux.db
+linux.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+$ platodb shell --mode list linux.db < later.sql
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
+$ query linux.db < later.sql
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
+$ python3 python/query.py linux.db < questions.sql > l.txt; python3 python/query.py mac.db < questions.sql > m.txt; cmp l.txt m.txt && echo same; wc -l < l.txt
+same
+16
+$ cmp linux.db mac.db && echo identical
+identical
+#### README.md's More commands on Linux, and cbindgen 0.29.4 with build.sh's header check (~/r21.sh, record.sh)
+# VM dbv16, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 13:35 UTC
+== the section 21.6 session, as the README types it
+$ H=$PWD; rm -rf /tmp/s; mkdir -p /tmp/s && cp work/social.db /tmp/s/shared.db && cp cities.csv /tmp/s/
+cd /tmp/s && PLATODB_HISTORY=/tmp/s/history python3 "$H/test/typed.py" \
+  "$H/session.txt" "$H/../platodb/target/release/platodb" shell shared.db | tail -4
+platodb> .mode line
+platodb> SELECT count(*) FROM follows;
+count = 55535
+platodb> .quit
+[exit 0]
+== the C program by hand, with the Linux libraries the README names
+$ cc -O2 -I ../platodb/platodb/include c/query.c \
+  ../platodb/target/release/libplatodb.a -lgcc_s -lutil -lrt -lpthread -lm -ldl -o /tmp/query && echo "SELECT count(*) FROM users;" | /tmp/query work/shared.db
+10001
+[exit 0]
+== Python by hand, exactly as the README writes it
+$ PLATODB_LIB=../platodb/target/release/libplatodb.dylib python3 -c '
+import sys; sys.path.insert(0, "python"); import platodb
+with platodb.connect("work/shared.db") as db:
+    print(db.execute("SELECT name FROM users WHERE id = $1", [4242]).fetchall())' 2>&1 | tail -1
+OSError: ../platodb/target/release/libplatodb.dylib: cannot open shared object file: No such file or directory
+[exit 0]
+== the same with the Linux file name, libplatodb.so
+$ PLATODB_LIB=../platodb/target/release/libplatodb.so python3 -c '
+import sys; sys.path.insert(0, "python"); import platodb
+with platodb.connect("work/shared.db") as db:
+    print(db.execute("SELECT name FROM users WHERE id = $1", [4242]).fetchall())'
+[('Lora',)]
+[exit 0]
+== export, import and the versions
+$ rm -f /tmp/copy.db /tmp/new.db*; ../platodb/target/release/platodb export work/shared.db /tmp/copy.db
+../platodb/target/release/platodb import /tmp/new.db /tmp/copy.db
+../platodb/target/release/platodb debug version /tmp/new.db 1 2   # read-only
+exported work/shared.db: 1376 pages, 5636096 bytes to /tmp/copy.db
+imported /tmp/copy.db: 1376 pages, 5636096 bytes into /tmp/new.db
+/tmp/new.db: read version 1, write version 2
+[exit 0]
+== cbindgen 0.29.4, as the README installs it, then build.sh (its last step compares the header)
+$ cargo install -q cbindgen --version 0.29.4 --locked 2>&1 | tail -3; sudo ln -sf ~/.cargo/bin/cbindgen /usr/local/bin/; cbindgen --version
+cbindgen 0.29.4
+[exit 0]
+$ ./build.sh 2>&1 | tail -2
+-rwxrwxr-x 2 user user  2796112 Dec  7 13:20 target/release/libplatodb.so
+include/platodb.h: what cbindgen writes
+[exit 0]
+== the same check with one line added to the committed header (restored after)
+$ cd ../platodb/platodb && cp include/platodb.h /tmp/h.orig && echo "// stale" >> include/platodb.h && cbindgen --config cbindgen.toml --output target-platodb.h src/capi.rs && if cmp -s target-platodb.h include/platodb.h; then echo same; else echo "include/platodb.h differs from cbindgen's output:"; diff include/platodb.h target-platodb.h; fi; cp /tmp/h.orig include/platodb.h; rm -f target-platodb.h; cmp include/platodb.h /tmp/h.orig && echo restored
+include/platodb.h differs from cbindgen's output:
+238d237
+< // stale
+restored
+[exit 0]
+$ cat r21.sh
+#!/bin/bash
+# Verifier: code/ch21-cli/README.md's "More commands" on Linux, as
+# written, then cbindgen 0.29.4 installed as the README says and
+# build.sh's header check (and that check with a changed header).
+cd ~/code/ch21-cli
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+echo "== the section 21.6 session, as the README types it"
+r 'H=$PWD; rm -rf /tmp/s; mkdir -p /tmp/s && cp work/social.db /tmp/s/shared.db && cp cities.csv /tmp/s/
+cd /tmp/s && PLATODB_HISTORY=/tmp/s/history python3 "$H/test/typed.py" \
+  "$H/session.txt" "$H/../platodb/target/release/platodb" shell shared.db | tail -4'
+echo "== the C program by hand, with the Linux libraries the README names"
+r 'cc -O2 -I ../platodb/platodb/include c/query.c \
+  ../platodb/target/release/libplatodb.a -lgcc_s -lutil -lrt -lpthread -lm -ldl -o /tmp/query && echo "SELECT count(*) FROM users;" | /tmp/query work/shared.db'
+echo "== Python by hand, exactly as the README writes it"
+r 'PLATODB_LIB=../platodb/target/release/libplatodb.dylib python3 -c '"'"'
+import sys; sys.path.insert(0, "python"); import platodb
+with platodb.connect("work/shared.db") as db:
+    print(db.execute("SELECT name FROM users WHERE id = $1", [4242]).fetchall())'"'"' 2>&1 | tail -1'
+echo "== the same with the Linux file name, libplatodb.so"
+r 'PLATODB_LIB=../platodb/target/release/libplatodb.so python3 -c '"'"'
+import sys; sys.path.insert(0, "python"); import platodb
+with platodb.connect("work/shared.db") as db:
+    print(db.execute("SELECT name FROM users WHERE id = $1", [4242]).fetchall())'"'"''
+echo "== export, import and the versions"
+r 'rm -f /tmp/copy.db /tmp/new.db*; ../platodb/target/release/platodb export work/shared.db /tmp/copy.db
+../platodb/target/release/platodb import /tmp/new.db /tmp/copy.db
+../platodb/target/release/platodb debug version /tmp/new.db 1 2   # read-only'
+echo "== cbindgen 0.29.4, as the README installs it, then build.sh (its last step compares the header)"
+r 'cargo install -q cbindgen --version 0.29.4 --locked 2>&1 | tail -3; sudo ln -sf ~/.cargo/bin/cbindgen /usr/local/bin/; cbindgen --version'
+r './build.sh 2>&1 | tail -2'
+echo "== the same check with one line added to the committed header (restored after)"
+r 'cd ../platodb/platodb && cp include/platodb.h /tmp/h.orig && echo "// stale" >> include/platodb.h && cbindgen --config cbindgen.toml --output target-platodb.h src/capi.rs && if cmp -s target-platodb.h include/platodb.h; then echo same; else echo "include/platodb.h differs from cbindgen'"'"'s output:"; diff include/platodb.h target-platodb.h; fi; cp /tmp/h.orig include/platodb.h; rm -f target-platodb.h; cmp include/platodb.h /tmp/h.orig && echo restored'
+#### Mac: python3 code/tools/check-listings.py ch21-cli.md (worktree of tag ch21)
+1 chapter(s), 0 listing problem(s)
+#### the system libraries the static library needs on Linux (section 21.3), record.sh
+# VM dbv16, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 13:40 UTC
+note: link against the following native artifacts when linking against this static library. The order and any duplication can be significant on some platforms
+
+note: native-static-libs: -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc
+

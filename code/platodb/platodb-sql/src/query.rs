@@ -148,6 +148,9 @@ pub struct Scan {
     /// starts, and the jumps that wait for the next group.
     pub group: Option<u32>,
     pub to_group: Vec<usize>,
+    /// Chapter 22: a counted loop (generate_series): its counter and
+    /// the register of its value, if the query reads it.
+    pub counted: Option<(u32, Option<u32>)>,
 }
 
 /// Declares the scan's cursors; `write` makes the table's (and an
@@ -197,6 +200,7 @@ pub fn start(
         covering: None,
         group: None,
         to_group: Vec::new(),
+        counted: None,
     };
     match access {
         // Chapter 19: a loop over the groups, each narrowed by the batch
@@ -527,6 +531,18 @@ pub fn tests(g: &mut Gen, sc: &mut Scan, rest: &[TExpr]) {
 /// instruction after the loop.
 pub fn finish(g: &mut Gen, sc: Scan) -> u32 {
     let next = match sc.step {
+        _ if sc.counted.is_some() => {
+            let (ctr, value) = sc.counted.expect("counted");
+            let at = g.here();
+            if let Some(v) = value {
+                let one = g.reg(Type::Int);
+                let k = g.konst(Value::Int(1));
+                g.op(Op::Load, [one, k, 0]);
+                g.op(Op::Add, [v, v, one]);
+            }
+            g.op(Op::Loop, [ctr, sc.top, 0]);
+            at
+        }
         Some(c) if sc.group.is_some() => {
             g.op(Op::RowNext, [c, sc.top, 0]) as u32
         }
@@ -595,6 +611,9 @@ pub struct JtBound {
     pub cols: Vec<Option<crate::bind::JsonExpr>>,
     /// The conditions that read its columns: tested inside its loop.
     pub tests: Vec<TExpr>,
+    /// Chapter 22: not a JSON_TABLE but `generate_series(start, stop)`:
+    /// a counted loop (`loop`, spec 8.2.1) over the integers.
+    pub series: Option<(i64, i64)>,
 }
 
 fn err(code: &'static str, msg: impl Into<String>, at: ast::Pos) -> SqlError {
@@ -614,12 +633,14 @@ pub fn bind(
     // the planner's tables are the first ones; `from_order` keeps
     // FROM's order for `*`.
     // Chapter 17: so does a GRAPH_TABLE, after them all.
-    let pseudo =
-        |f: &&ast::FromItem| f.table.json.is_some() || f.table.graph.is_some();
+    // Chapter 22: a generate_series is a loop of its own like a
+    // JSON_TABLE's, and goes with them.
+    let looped =
+        |f: &&ast::FromItem| f.table.json.is_some() || f.table.series.is_some();
+    let pseudo = |f: &&ast::FromItem| looped(f) || f.table.graph.is_some();
     let stored: Vec<&ast::FromItem> =
         s.from.iter().filter(|f| !pseudo(f)).collect();
-    let jt_items: Vec<&ast::FromItem> =
-        s.from.iter().filter(|f| f.table.json.is_some()).collect();
+    let jt_items: Vec<&ast::FromItem> = s.from.iter().filter(looped).collect();
     let graph_items: Vec<&ast::FromItem> =
         s.from.iter().filter(|f| f.table.graph.is_some()).collect();
     if let Some(f) = graph_items.get(1).or(if jt_items.is_empty() {
@@ -638,7 +659,7 @@ pub fn bind(
     for f in &s.from {
         if f.table.graph.is_some() {
             from_order.push(stored.len() + jt_items.len());
-        } else if f.table.json.is_some() {
+        } else if looped(&f) {
             from_order.push(nj);
             nj += 1;
         } else {
@@ -651,6 +672,9 @@ pub fn bind(
     for f in stored.iter().chain(&jt_items).chain(&graph_items) {
         let sch = match (&f.table.json, &f.table.graph) {
             (Some(j), _) => jt_schema(j, f.table.alias.as_ref())?,
+            (None, None) if f.table.series.is_some() => {
+                series_schema(f.table.alias.as_ref())
+            }
             (None, Some(gt)) => {
                 let (sch, gb) = crate::graph::bind(
                     gt,
@@ -700,8 +724,33 @@ pub fn bind(
     // columns of the tables before it, and its columns' paths.
     let mut jts = Vec::new();
     for (k, f) in jt_items.iter().enumerate() {
-        let j = f.table.json.as_ref().expect("a JSON_TABLE");
         let ti = stored.len() + k;
+        if let Some(se) = &f.table.series {
+            b.aggs = Err("functions in FROM");
+            let mut end = |e: &ast::Expr| -> Result<i64, SqlError> {
+                match b.bind(e, Some(Type::Int))? {
+                    TExpr::Const(Value::Int(n), _) => Ok(n),
+                    _ => Err(err(
+                        "0A000",
+                        "generate_series takes two integer constants in \
+                         platodb",
+                        e.pos,
+                    )),
+                }
+            };
+            let (a, z) = (end(&se.0)?, end(&se.1)?);
+            jts.push(JtBound {
+                table: ti,
+                doc: TExpr::Const(Value::Null, Type::Json),
+                path: String::new(),
+                strict: false,
+                cols: Vec::new(),
+                tests: Vec::new(),
+                series: Some((a, z)),
+            });
+            continue;
+        }
+        let j = f.table.json.as_ref().expect("a JSON_TABLE");
         b.aggs = Err("functions in FROM");
         let doc = crate::json::bind_doc(&mut b, &j.doc, "JSON_TABLE")?;
         let mut cols = Vec::new();
@@ -727,6 +776,7 @@ pub fn bind(
             strict: p.strict,
             cols,
             tests: Vec::new(),
+            series: None,
         });
     }
     let tabs: Vec<(&Table, usize)> =
@@ -786,7 +836,11 @@ pub fn bind(
                 }
                 for &t in &from_order {
                     let (sch, _, base) = &tables[t];
-                    for (i, c) in sch.table.columns.iter().enumerate() {
+                    // Chapter 22: not a hidden rowid.
+                    let shown = sch.table.visible();
+                    for (i, c) in
+                        sch.table.columns.iter().take(shown).enumerate()
+                    {
                         items.push((
                             c.name.clone(),
                             TExpr::Column(base + i, c.ty),
@@ -1460,6 +1514,7 @@ pub fn generate(
                     covering: None,
                     group: None,
                     to_group: Vec::new(),
+                    counted: None,
                 };
                 let regs: Vec<u32> =
                     keys.iter().map(|k| g.value(&k.1)).collect();
@@ -1486,6 +1541,12 @@ pub fn generate(
     // its document: per item, its columns, then the conditions on them.
     for j in &jts {
         let base = q.tables[j.table].2;
+        if let Some((a, z)) = j.series {
+            let sc = series_loop(g, a, z, g.home[base], &j.tests);
+            marks.push(Some(g.here()));
+            scans.push(sc);
+            continue;
+        }
         let doc = g.value(&j.doc);
         let c = g.cursor(&j.path, Mode::Items);
         let mut sc = Scan {
@@ -1499,6 +1560,7 @@ pub fn generate(
             covering: None,
             group: None,
             to_group: Vec::new(),
+            counted: None,
         };
         // A strict path's error gives no rows (PostgreSQL's EMPTY ON
         // ERROR for JSON_TABLE); a lax path has none.
@@ -2290,6 +2352,19 @@ fn plan_lines(
         let i = pl.steps.len() + k + extra;
         let called = &q.tables[j.table].1;
         let what = if i > 0 { "nested loop, " } else { "" };
+        if let Some((a, z)) = j.series {
+            lines.push(PlanLine {
+                text: format!(
+                    "{} {what}generate_series {called}: the integers {a} \
+                     to {z}{}",
+                    i + 1,
+                    filter(&j.tests)
+                ),
+                est: String::new(),
+                pc: marks.get(pl.steps.len() + k).copied().flatten(),
+            });
+            continue;
+        }
         lines.push(PlanLine {
             text: format!(
                 "{} {what}items of {} in {}: JSON_TABLE {called}{}",
@@ -2329,6 +2404,69 @@ fn uses_columns(a: &Access) -> bool {
     })
 }
 
+/// Chapter 22: the table generate_series makes: one integer column,
+/// named by the alias (PostgreSQL's rule for a function in FROM).
+fn series_schema(alias: Option<&ast::Ident>) -> Schema {
+    let name = alias.map_or("generate_series".into(), |a| a.name.clone());
+    Schema {
+        table: Table {
+            name: name.clone(),
+            columns: vec![Column {
+                name,
+                ty: Type::Int,
+                not_null: true,
+            }],
+            key: Vec::new(),
+            virt: Vec::new(),
+            layout: Default::default(),
+            rowid: false,
+        },
+        indexes: Vec::new(),
+        stats: None,
+        copy: None,
+    }
+}
+
+/// Chapter 22: generate_series's loop: a counter loaded with the number
+/// of rows less one, which `loop` counts down (spec 10.6 bounds it by
+/// that constant), and the value, from `start` up by one per row. With
+/// `stop` below `start` there is no row: a jump past the loop.
+fn series_loop(
+    g: &mut Gen,
+    start: i64,
+    stop: i64,
+    value: Option<u32>,
+    rest: &[TExpr],
+) -> Scan {
+    let mut sc = Scan {
+        tc: 0,
+        base: 0,
+        step: None,
+        top: 0,
+        to_next: Vec::new(),
+        to_end: Vec::new(),
+        regs: Regs::default(),
+        covering: None,
+        group: None,
+        to_group: Vec::new(),
+        counted: None,
+    };
+    if stop < start {
+        sc.to_end.push(g.op(Op::Jump, [0, 0, 0]));
+    }
+    let ctr = g.reg(Type::Int);
+    let n = g.konst(Value::Int(stop.saturating_sub(start).max(0)));
+    g.op(Op::Load, [ctr, n, 0]);
+    if let Some(v) = value {
+        let k = g.konst(Value::Int(start));
+        g.op(Op::Load, [v, k, 0]);
+    }
+    sc.top = g.here();
+    tests(g, &mut sc, rest);
+    sc.counted = Some((ctr, value));
+    sc
+}
+
 /// The table a JSON_TABLE makes (chapter 16): its columns, with no key
 /// and no rows stored anywhere.
 fn jt_schema(
@@ -2363,6 +2501,7 @@ fn jt_schema(
             key: Vec::new(),
             virt: Vec::new(),
             layout: Default::default(),
+            rowid: false,
         },
         indexes: Vec::new(),
         stats: None,

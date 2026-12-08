@@ -32,7 +32,15 @@ pub struct Table {
     pub virt: Vec<Virtual>,
     /// Chapter 19: whether its rows are kept a second time as columns.
     pub layout: Layout,
+    /// Chapter 22: declared without a primary key. Its key is then a
+    /// hidden column, `rowid`, the last of `columns`: an integer one
+    /// more than the largest in the table, given by INSERT (SQLite's
+    /// rowid tables). `*` does not show it.
+    pub rowid: bool,
 }
+
+/// Chapter 22: the hidden key column of a table without a primary key.
+pub const ROWID: &str = "rowid";
 
 /// Chapter 19: a table's layout (`WITH (layout = ...)`). Its rows are
 /// always in its keyspace, in key order; a column copy (spec 5.7) may
@@ -101,7 +109,9 @@ pub fn sql_type(t: &TypeName) -> Result<Type, SqlError> {
     Ok(match t.name.as_str() {
         "int" | "integer" | "bigint" | "smallint" | "int8" => Type::Int,
         "float" | "double precision" | "float8" | "real" => Type::Float,
-        "text" | "varchar" => Type::Text,
+        // Chapter 22: `char(n)` too, not padded (PostgreSQL pads it with
+        // spaces to n characters).
+        "text" | "varchar" | "char" => Type::Text,
         "bool" | "boolean" => Type::Bool,
         "bytes" | "bytea" | "blob" => Type::Bytes,
         "timestamp" => Type::Timestamp,
@@ -192,15 +202,31 @@ impl Table {
             }
             key = Some(idx);
         }
-        // Rows live in key order (spec 5.2); a table without a key would
-        // need a hidden one, which platodb does not make.
-        let key = key.ok_or_else(|| {
-            SqlError::new(
-                "42P16",
-                format!("table \"{name}\" has no primary key"),
-                c.name.pos.0,
-            )
-        })?;
+        // Rows live in key order (spec 5.2). Chapter 22: a table without
+        // a primary key gets a hidden one, `rowid`.
+        let rowid = key.is_none();
+        let key = match key {
+            Some(k) => k,
+            None => {
+                if let Some(d) = c.columns.iter().find(|d| d.name.name == ROWID)
+                {
+                    return Err(SqlError::new(
+                        "42701",
+                        format!(
+                            "column \"{ROWID}\" is the hidden key of a table \
+                             without a primary key: declare a primary key"
+                        ),
+                        d.name.pos.0,
+                    ));
+                }
+                columns.push(Column {
+                    name: ROWID.into(),
+                    ty: Type::Int,
+                    not_null: true,
+                });
+                vec![columns.len() - 1]
+            }
+        };
         for &k in &key {
             columns[k].not_null = true;
         }
@@ -214,7 +240,19 @@ impl Table {
             key,
             virt: Vec::new(),
             layout,
+            rowid,
         })
+    }
+
+    /// Chapter 22: the columns a user sees, `*` and an INSERT without
+    /// a column list: every stored column but a hidden `rowid`.
+    pub fn visible(&self) -> usize {
+        self.columns.len() - self.rowid as usize
+    }
+
+    /// Chapter 22: whether column `c` is the hidden `rowid`.
+    pub fn is_rowid(&self, c: usize) -> bool {
+        self.rowid && c + 1 == self.columns.len()
     }
 
     /// Every column, stored and virtual (chapter 16).
@@ -286,6 +324,7 @@ impl Table {
             columns: self
                 .columns
                 .iter()
+                .take(self.visible())
                 .enumerate()
                 .map(|(i, c)| ColumnDef {
                     name: id(&c.name),
@@ -299,12 +338,13 @@ impl Table {
                     not_null: c.not_null && !self.key.contains(&i),
                 })
                 .collect(),
-            key: Some(
+            // Chapter 22: none for a table with a hidden rowid.
+            key: (!self.rowid).then(|| {
                 self.key
                     .iter()
                     .map(|&k| id(&self.columns[k].name))
-                    .collect(),
-            ),
+                    .collect()
+            }),
             // Written only when chosen: the definitions of the chapters
             // before 19 read back the same.
             layout: (self.layout != Layout::Auto)

@@ -1,0 +1,89 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), Apple clang 21.0.0, Python 3.15.2, Node.js v22.16.0, Playwright 1.65.2, 2026-12-07 12:53 UTC. code/ch21-cli/run.sh with BROWSERS="chromium webkit" (Playwright's Firefox does not start on this Mac; the Linux VM's run has all three), WORK in work/ here. Counts and answers, no timings.
+$ BROWSERS="chromium webkit" ./run.sh
+== the library
+22917192 libplatodb.a
+2358032 libplatodb.dylib
+C ABI version 1 0.1.0
+== social.db, and four doors on one copy
+analyzed follows (55535 rows), platodb_graph (1 rows), posts (25232 rows), profiles (10000 rows), users (10000 rows)
+10000|2026-01-01 00:00:00|2026-10-27 00:00:00
+4242|Lora|Lisbon
+3|2026-12-09 08:00:00
+20
+43
+62
+97
+793
+4482
+6937
+Rower who likes ml and bikes and go
+7960|Noel|Painter who likes hiking and chess|2026-12-13 23:00:00
+63|Ansu|Student who likes sql and hiking|2026-12-13 13:00:00
+9870|Valo|Cyclist who likes ml and bikes|2026-12-13 13:00:00
+2955|Orka|Baker who likes hiking and jazz and sql|2026-12-11 18:00:00
+2205|Vava|Rower who likes chess and go and ml|2026-12-07 18:00:00
+C and Python: the shell's answers, byte for byte
+== a post from C, a sign-up from Python
+2 changes
+committed the sign-up as one transaction: 6 changes
+('Ada', 'Lisbon', 'Pythonist who likes chess')
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
+C and Python: the shell's answers, byte for byte
+== the browser
+exported shared.db: 1376 pages, 5636096 bytes to to-browser.db
+== chromium 159.0.8154.6
+import: social.db: wal empty (seq 0, scan stopped: no header)
+opened social.db, sync full
+the browser's write: 0 rows, 1 change, 19 instructions
+exported 5636096 bytes
+== webkit 27.2
+import: social.db: wal empty (seq 0, scan stopped: no header)
+opened social.db, sync full
+the browser's write: 0 rows, 1 change, 19 instructions
+exported 5636096 bytes
+chromium: platodb sql's answers, byte for byte
+chromium/from-browser.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+chromium: its file asked by the shell, C and Python: the same answers
+webkit: platodb sql's answers, byte for byte
+webkit/from-browser.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+webkit: its file asked by the shell, C and Python: the same answers
+100002|Ada|Porto|Pythonist who likes chess
+0 rows, 1 change, 19 instructions
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  moved.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  chromium/from-browser.db
+7549952bd8bc081c02c21d5d48891291aebcd0bd4175f4dcbe8fdc5714e64282  webkit/from-browser.db
+== format versions: a file from a future platodb
+future.db: read version 2, write version 2
+readonly.db: read version 1, write version 2
+platodb: future.db: file needs read version 2; this platodb reads version 1
+future.db: file needs read version 2; this platodb reads version 1
+future.db: file needs read version 2; this platodb reads version 1
+platodb: future.db: file needs read version 2; this platodb reads version 1
+fresh.db: not made
+10000
+error 25006: instruction 2 (begin write): file is read-only for this platodb version
+platodb: 1 command failed
+error 25006: instruction 2 (begin write): file is read-only for this platodb version
+== .dump, and the dump read back
+228 lines in dump.sql
+-- platodb 0.1.0 dump
+.kv create sessions key=text value=int,timestamp
+.kv create user_sessions key=int,text
+CREATE TABLE follows (src int, dst int, since timestamp, PRIMARY KEY (src, dst));
+CREATE TABLE posts (id int, author int NOT NULL, at timestamp, text text, PRIMARY KEY (id));
+CREATE TABLE profiles (id int, doc json NOT NULL, PRIMARY KEY (id));
+CREATE TABLE users (id int, name text, city text, joined timestamp, PRIMARY KEY (id));
+CREATE INDEX follows_dst ON follows (dst);
+CREATE INDEX posts_author ON posts (author);
+CREATE PROPERTY GRAPH social VERTEX TABLES (users KEY (id)) EDGE TABLES (follows KEY (src, dst) SOURCE KEY (src) REFERENCES users (id) DESTINATION KEY (dst) REFERENCES users (id));
+ANALYZE;
+created index posts_author on posts, 25233 entries
+created property graph social
+analyzed follows (55536 rows), platodb_graph (1 rows), posts (25233 rows), profiles (10001 rows), users (10001 rows)
+the restored file dumps the same script
+and gives the same answers
+different bytes: shared.db 5636096, restored.db 5611520
+restored.db: ok, 183568 keys, height 3; pages: 1369 tree, 0 overflow, 0 free
+(exit 0)

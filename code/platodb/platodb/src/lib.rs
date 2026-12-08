@@ -50,6 +50,13 @@
 //! Chapter 21: with the feature `capi`, the module `capi` is the C ABI,
 //! the only code in this crate allowed `unsafe` (every other module is
 //! denied it); `files` exports and imports a database as one file.
+//!
+//! Chapter 22: a transaction block, BEGIN ... COMMIT over several
+//! statements, as a server's session needs (`Block`); TRUNCATE and
+//! ALTER TABLE ... ADD PRIMARY KEY, which pgbench runs; and a check, at
+//! the start of each run, that the catalog is the one the statement was
+//! compiled against, so that another connection's CREATE INDEX or DROP
+//! makes it compile again instead of running stale.
 #![deny(unsafe_code)]
 
 #[cfg(feature = "capi")]
@@ -67,6 +74,8 @@ pub use platodb_store::{Options, SyncMode};
 pub use platodb_vm::program::{Program, ResultCol, Type};
 pub use platodb_vm::{Fixed, Host, Stats};
 
+use platodb_sql::AddKey;
+use platodb_sql::ast::TxnStmt;
 use platodb_sql::graph::{GRAPH_DEF, GRAPH_TABLE, NewGraph};
 use platodb_sql::plan::Options as PlanOptions;
 use platodb_sql::table::Layout;
@@ -75,7 +84,8 @@ use platodb_sql::{
     Use,
 };
 use platodb_store::{
-    BTree, Cursor, OsVfs, Pager, StoreError, Vfs, VfsFile, catalog, columns,
+    BTree, Cursor, OsVfs, Pager, StoreError, Txn, Vfs, VfsFile, catalog,
+    columns,
 };
 use platodb_vm::{Rejected, Run, VerifiedProgram, VmError, stored};
 use std::cell::{Cell, RefCell};
@@ -251,6 +261,34 @@ pub struct Database {
     /// The page fetches the policy's builds and drops took, so that a
     /// statement's count can leave them out.
     policy_fetches: Cell<u64>,
+    /// Chapter 22: whether a transaction block is open, or failed.
+    block: Cell<Block>,
+    /// The page fetches the catalog checks took (`catalog_digest`), left
+    /// out of `page_fetches`: they are the server's, not the query's.
+    check_fetches: Cell<u64>,
+}
+
+/// Chapter 22: a connection's transaction block (spec 12.1). `BEGIN`
+/// opens one: from then on each statement's commit is held, so every
+/// statement reads the snapshot the first one took and the writes of all
+/// of them commit together at `COMMIT`. A statement that fails rolls the
+/// whole block back and leaves it `Failed`, as PostgreSQL does: every
+/// statement but `COMMIT` and `ROLLBACK` then fails with 25P02.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Block {
+    None,
+    Open,
+    Failed,
+}
+
+/// Chapter 22: 25P02, a statement in a failed transaction block.
+fn aborted() -> Error {
+    Error::Store(StoreError::Catalog {
+        code: "25P02",
+        msg: "current transaction is aborted, commands ignored until end \
+              of transaction block"
+            .into(),
+    })
 }
 
 /// Chapter 19: the layout policy's thresholds. A table left to `auto`
@@ -416,7 +454,7 @@ impl Database {
     /// looked at, whether or not they were in memory (chapter 14).
     pub fn page_fetches(&self) -> u64 {
         let s = self.pager.borrow().stats();
-        s.hits + s.misses
+        s.hits + s.misses - self.check_fetches.get()
     }
 
     /// Chapter 19: of those, the ones the layout policy took to build
@@ -515,7 +553,12 @@ impl Database {
     /// being scanned whole, and drops it when writes take over. True if
     /// it changed a layout (the statement compiles again).
     fn observe(&self, uses: &[(String, Use)]) -> bool {
-        if !self.policy.get() || self.idle().is_err() {
+        // Chapter 22: and not inside a transaction block, whose snapshot
+        // and writes are the user's.
+        if !self.policy.get()
+            || self.idle().is_err()
+            || self.block.get() != Block::None
+        {
             return false;
         }
         let mut changed = false;
@@ -621,7 +664,100 @@ impl Database {
             usage: RefCell::new(BTreeMap::new()),
             notices: RefCell::new(Vec::new()),
             policy_fetches: Cell::new(0),
+            block: Cell::new(Block::None),
+            check_fetches: Cell::new(0),
         })
+    }
+
+    /// Chapter 22: what this connection's WAL did: frames, commits,
+    /// syncs (a server prints them as a session ends).
+    pub fn wal_stats(&self) -> platodb_store::WalStats {
+        self.pager.borrow().wal_stats()
+    }
+
+    /// Chapter 22: whether a transaction block is open (or failed).
+    pub fn block(&self) -> Block {
+        self.block.get()
+    }
+
+    /// Chapter 22: BEGIN, COMMIT or ROLLBACK (spec 12.1). Returns the
+    /// command PostgreSQL reports for it: COMMIT of a failed block is a
+    /// ROLLBACK. BEGIN in a block and COMMIT or ROLLBACK outside one
+    /// change nothing and leave PostgreSQL's warning in the notices.
+    pub fn transaction(&self, t: TxnStmt) -> Result<&'static str> {
+        self.idle()?;
+        let warn = |w: &str| {
+            self.notices.borrow_mut().push(format!("WARNING: {w}"));
+        };
+        let mut p = self.pager.borrow_mut();
+        Ok(match (t, self.block.get()) {
+            (TxnStmt::Begin, Block::None) => {
+                p.hold(true);
+                self.block.set(Block::Open);
+                "BEGIN"
+            }
+            (TxnStmt::Begin, Block::Open) => {
+                warn("there is already a transaction in progress");
+                "BEGIN"
+            }
+            (TxnStmt::Begin, Block::Failed) => return Err(aborted()),
+            (TxnStmt::Commit, Block::Open) => {
+                self.block.set(Block::None);
+                p.release()?;
+                "COMMIT"
+            }
+            (TxnStmt::Commit | TxnStmt::Rollback, Block::None) => {
+                warn("there is no transaction in progress");
+                if t == TxnStmt::Commit {
+                    "COMMIT"
+                } else {
+                    "ROLLBACK"
+                }
+            }
+            (_, _) => {
+                self.block.set(Block::None);
+                p.hold(false);
+                p.rollback()?;
+                "ROLLBACK"
+            }
+        })
+    }
+
+    /// Chapter 22: an error inside an open block ends it: what the block
+    /// wrote is rolled back now, and it waits for COMMIT or ROLLBACK.
+    fn guard<T>(&self, r: Result<T>) -> Result<T> {
+        if r.is_err() && self.block.get() == Block::Open {
+            self.block.set(Block::Failed);
+            if let Ok(mut p) = self.pager.try_borrow_mut()
+                && p.txn() != Txn::None
+            {
+                p.rollback()?;
+            }
+        }
+        r
+    }
+
+    /// Chapter 22: a fingerprint of the catalog in the open transaction's
+    /// snapshot: every keyspace's name, schema and definition (not its
+    /// root, which a program looks up when it begins). A statement
+    /// compiled under another catalog compiles again before it runs:
+    /// another connection may have made an index its writes must keep.
+    fn catalog_digest(&self) -> Result<u32> {
+        let before = self.pager.borrow().stats();
+        let list = self.txn(false, catalog::list)?;
+        let mut crc = 0;
+        for ks in list {
+            let (k, v) = ks.schema.unwrap_or_default();
+            let t = ks.table.unwrap_or_default();
+            for part in [&ks.name, &k, &v, &t] {
+                crc = platodb_format::crc32c::append(crc, part.as_bytes());
+                crc = platodb_format::crc32c::append(crc, &[0]);
+            }
+        }
+        let after = self.pager.borrow().stats();
+        let spent = (after.hits + after.misses) - (before.hits + before.misses);
+        self.check_fetches.set(self.check_fetches.get() + spent);
+        Ok(crc)
     }
 
     /// Closes the file: a checkpoint if this connection wrote (chapter 6).
@@ -641,7 +777,11 @@ impl Database {
             Some(0) => {
                 *b = None;
                 let mut p = self.pager.borrow_mut();
-                if p.txn() != platodb_store::Txn::None {
+                // Chapter 22: inside a block the transaction is the
+                // block's; the dropped statement only read in it.
+                if p.txn() != platodb_store::Txn::None
+                    && self.block.get() == Block::None
+                {
                     p.rollback()?;
                 }
                 Ok(())
@@ -659,21 +799,36 @@ impl Database {
     ) -> Result<T> {
         self.idle()?;
         let mut p = self.pager.borrow_mut();
+        // Chapter 22: inside a transaction already open (a block's, or
+        // the one a statement opened to check the catalog), `f` runs in
+        // it, and its owner ends it.
+        if p.txn() != Txn::None {
+            if write {
+                p.begin_write()?;
+            }
+            return f(&p).map_err(Error::from);
+        }
+        // A read for the compiler is no statement of the block: it must
+        // not take the block's snapshot, so its commit is not held. A
+        // write (DDL in a block) is the block's.
+        let held = p.held();
+        if held && !write {
+            p.hold(false);
+        }
         if write {
             p.begin_write()?;
         } else {
             p.begin()?;
         }
-        match f(&p) {
-            Ok(v) => {
-                p.commit()?;
-                Ok(v)
-            }
+        let r = match f(&p) {
+            Ok(v) => p.commit().map(|_| v).map_err(Error::from),
             Err(e) => {
                 p.rollback()?;
                 Err(e.into())
             }
-        }
+        };
+        p.hold(held);
+        r
     }
 
     /// Makes a keyspace with a schema: the types of its key's parts and
@@ -820,6 +975,91 @@ impl Database {
         })?;
         self.schema.set(self.schema.get() + 1);
         Ok(())
+    }
+
+    /// Chapter 22: TRUNCATE: each keyspace (a table, its indexes, its
+    /// column copy) emptied in one transaction.
+    pub fn truncate(&self, names: &[String]) -> Result<()> {
+        self.txn(true, |p| {
+            for n in names {
+                catalog::empty(p, n)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Chapter 22: ALTER TABLE ... ADD PRIMARY KEY: the table's rows
+    /// copied into a new tree keyed by the columns, the catalog entry
+    /// pointed at it, the old tree freed, in one transaction. A NULL in
+    /// a key column is 23502 and a key twice is 23505, PostgreSQL's
+    /// errors for the same statement; then nothing changes.
+    pub fn add_key(&self, a: &AddKey) -> Result<String> {
+        let old = Table::parse(&a.old).map_err(Error::Sql)?;
+        let new = Table::parse(&a.definition).map_err(Error::Sql)?;
+        let n = self.txn(true, |p| {
+            let ks = catalog::require(p, &a.table)?;
+            let src = BTree::open(p, ks.root);
+            let dst = BTree::create(p)?;
+            let mut c = Cursor::new(&src);
+            c.first()?;
+            let mut n = 0u64;
+            while c.valid() {
+                let (k, v) = (c.key().to_vec(), c.value()?);
+                let row =
+                    old.decode(&k, &v).map_err(|what| StoreError::Corrupt {
+                        page: ks.root,
+                        what,
+                    })?;
+                for &col in &new.key {
+                    if row[col] == Value::Null {
+                        return Err(StoreError::Catalog {
+                            code: "23502",
+                            msg: format!(
+                                "column \"{}\" of relation \"{}\" contains \
+                                 null values",
+                                new.columns[col].name, a.table
+                            ),
+                        });
+                    }
+                }
+                let (nk, nv) = new.encode(&row);
+                if dst.get(&nk)?.is_some() {
+                    return Err(StoreError::Catalog {
+                        code: "23505",
+                        msg: format!(
+                            "could not create unique index \"{}\": key {} \
+                             is duplicated",
+                            a.pkey,
+                            show_key(&nk)
+                        ),
+                    });
+                }
+                dst.put(&nk, &nv)?;
+                n += 1;
+                c.next()?;
+            }
+            catalog::replace(
+                p,
+                &a.table,
+                dst.root(),
+                (&a.key_types, &a.value_types),
+                Some(&a.definition),
+            )?;
+            src.destroy()?;
+            // A column copy is keyed by the table's key: built again.
+            if let Some(c) = &a.copy {
+                catalog::drop(p, c)?;
+                build_copy(p, &a.table)?;
+            }
+            Ok(n)
+        })?;
+        self.schema.set(self.schema.get() + 1);
+        Ok(format!(
+            "table {}: primary key ({}), {n} {}",
+            a.table,
+            a.columns.join(", "),
+            if n == 1 { "row" } else { "rows" }
+        ))
     }
 
     /// The tables and their indexes, as the SQL front end reads them.
@@ -1144,8 +1384,21 @@ impl Database {
 
     /// Compiles and verifies: SQLite's `sqlite3_prepare_v2`.
     pub fn prepare(&self, src: impl Into<Source>) -> Result<Statement<'_>> {
+        let src = src.into();
+        if self.block.get() == Block::Failed && !ends_block(&src) {
+            return Err(aborted());
+        }
+        let r = self.prepare_now(src);
+        self.guard(r)
+    }
+
+    fn prepare_now(&self, src: Source) -> Result<Statement<'_>> {
         let mut sql = None;
-        let body = match src.into() {
+        // Chapter 22: the catalog it compiles against, for the check
+        // before each run; read first, so a change made while it
+        // compiles is caught too.
+        let digest = self.catalog_digest()?;
+        let body = match src {
             Source::Sql(text) => {
                 self.idle()?;
                 let b = self.body_of(&text)?;
@@ -1171,6 +1424,7 @@ impl Database {
             schema: self.schema.get(),
             message: None,
             usage: platodb_sql::take_usage(),
+            digest,
         })
     }
 
@@ -1232,6 +1486,7 @@ impl Database {
             message: None,
             // Not counted by the layout policy: it compiles no part again.
             usage: Vec::new(),
+            digest: 0,
         })
     }
 
@@ -1259,6 +1514,7 @@ impl Database {
             Body::Host(h) => h.text(),
             Body::Lines(l, _) => l.join("\n") + "\n",
             Body::Analyze(_, l) => plan_text(l, None).join("\n") + "\n",
+            Body::Txn(t) => format!("; {}\n", platodb_sql::ast::Stmt::Txn(*t)),
         })
     }
 
@@ -1486,6 +1742,10 @@ pub enum HostOp {
     DropGraph(String),
     /// Chapter 19: ALTER TABLE ... SET (layout = ...).
     SetLayout(SetLayout),
+    /// Chapter 22: TRUNCATE these keyspaces; what it says it did.
+    Truncate(Vec<String>, String),
+    /// Chapter 22: ALTER TABLE ... ADD PRIMARY KEY.
+    AddKey(AddKey),
 }
 
 impl HostOp {
@@ -1549,6 +1809,22 @@ impl HostOp {
                     s.definition
                 )
             }
+            HostOp::Truncate(names, _) => format!(
+                "; TRUNCATE is a host operation, not a program:\n\
+                 ; empty keyspace {}: a new empty tree each, the old pages \
+                 freed\n",
+                names.join(", ")
+            ),
+            HostOp::AddKey(a) => format!(
+                "; ALTER TABLE is a host operation, not a program:\n\
+                 ; copy every row of {} into a new keyspace ({}) -> ({}), \
+                 keyed by ({}), then drop the old one\n; definition: {}\n",
+                a.table,
+                a.key_types.replace(' ', ", "),
+                a.value_types.replace(' ', ", "),
+                a.columns.join(", "),
+                a.definition
+            ),
             HostOp::Analyze(names) => format!(
                 "; ANALYZE is a host operation, not a program:\n\
                  ; read every row of {}, write its statistics to platodb_stat\n",
@@ -1575,6 +1851,8 @@ enum Body {
     /// EXPLAIN ANALYZE (chapter 15): the program, run at the first step
     /// with its instructions counted, then the plan's lines.
     Analyze(Box<VerifiedProgram>, Vec<PlanLine>),
+    /// Chapter 22: BEGIN, COMMIT or ROLLBACK.
+    Txn(TxnStmt),
 }
 
 impl Body {
@@ -1588,6 +1866,9 @@ impl Body {
             Compiled::CreateGraph(g) => Body::Host(HostOp::CreateGraph(g)),
             Compiled::DropGraph(n) => Body::Host(HostOp::DropGraph(n)),
             Compiled::SetLayout(s) => Body::Host(HostOp::SetLayout(s)),
+            Compiled::Truncate(n, m) => Body::Host(HostOp::Truncate(n, m)),
+            Compiled::AddKey(a) => Body::Host(HostOp::AddKey(a)),
+            Compiled::Txn(t) => Body::Txn(t),
             Compiled::Plan(p, lines, false) => {
                 let p = verified(expand(p))?;
                 Body::Lines(plan_text(&lines, None), Some(Box::new(p)))
@@ -1606,6 +1887,14 @@ impl Body {
                 Body::Host(h) => {
                     let lines = h.text().lines().map(str::to_string).collect();
                     Body::Lines(lines, None)
+                }
+                Body::Txn(t) => {
+                    let line = format!(
+                        "; {} ends no program: it opens or closes a \
+                         transaction block",
+                        platodb_sql::ast::Stmt::Txn(t)
+                    );
+                    Body::Lines(vec![line], None)
                 }
                 lines => lines,
             },
@@ -1647,6 +1936,8 @@ pub struct Statement<'db> {
     message: Option<String>,
     /// Chapter 19: how it uses each table, for the layout policy.
     usage: Vec<(String, Use)>,
+    /// Chapter 22: the catalog it was compiled against (`catalog_digest`).
+    digest: u32,
 }
 
 const EXPLAIN_COLUMNS: &[ResultCol] = &[];
@@ -1686,8 +1977,18 @@ impl Statement<'_> {
     }
 
     /// True for a host operation: CREATE TABLE, CREATE INDEX, DROP.
+    /// Chapter 22: and BEGIN, COMMIT, ROLLBACK, which run no program
+    /// either.
     pub fn is_host(&self) -> bool {
-        matches!(self.body, Body::Host(_))
+        matches!(self.body, Body::Host(_) | Body::Txn(_))
+    }
+
+    /// Chapter 22: the transaction statement it is, if it is one.
+    pub fn txn_stmt(&self) -> Option<TxnStmt> {
+        match self.body {
+            Body::Txn(t) => Some(t),
+            _ => None,
+        }
     }
 
     /// What a host operation did, after its step.
@@ -1732,6 +2033,16 @@ impl Statement<'_> {
     /// failed run has handed out the rows it emitted before the error;
     /// the error comes from the step that hit it (spec 2.7).
     pub fn step(&mut self) -> Result<bool> {
+        if self.db.block.get() == Block::Failed
+            && !matches!(self.body, Body::Txn(_))
+        {
+            return Err(aborted());
+        }
+        let r = self.step_now();
+        self.db.guard(r)
+    }
+
+    fn step_now(&mut self) -> Result<bool> {
         self.row.clear();
         // Prepared under an older schema (an index made or dropped
         // since): compiled again, as SQLite does on SQLITE_SCHEMA.
@@ -1748,10 +2059,21 @@ impl Statement<'_> {
         if let (State::Ready, Body::Analyze(..)) = (&self.state, &self.body) {
             self.explain_analyze()?;
         }
+        // Chapter 22: the run's transaction opened here, and the catalog
+        // checked in it (compiled again if another connection changed
+        // it); the program's own `begin` then finds it open.
+        if let (State::Ready, Body::Program(_)) = (&self.state, &self.body) {
+            self.check_catalog()?;
+        }
         if let State::Ready = self.state {
             self.state = match &self.body {
                 Body::Lines(..) => State::Lines(0),
                 Body::Analyze(..) => unreachable!("run above"),
+                Body::Txn(t) => {
+                    let tag = self.db.transaction(*t)?;
+                    self.message = Some(tag.to_string());
+                    State::Done(Stats::default())
+                }
                 Body::Host(h) => {
                     let msg = match h {
                         HostOp::CreateTable(t) => {
@@ -1797,6 +2119,11 @@ impl Statement<'_> {
                             format!("dropped property graph {n}")
                         }
                         HostOp::SetLayout(s) => self.db.set_layout(s)?,
+                        HostOp::Truncate(names, m) => {
+                            self.db.truncate(names)?;
+                            m.clone()
+                        }
+                        HostOp::AddKey(a) => self.db.add_key(a)?,
                     };
                     self.message = Some(msg);
                     State::Done(Stats::default())
@@ -1842,6 +2169,12 @@ impl Statement<'_> {
                     Ok(None) => {
                         *self.db.busy.borrow_mut() = None;
                         self.state = State::Done(run.stats());
+                        // Chapter 22: a transaction opened for the
+                        // catalog check that the program never began.
+                        let mut p = self.db.pager.borrow_mut();
+                        if p.txn() != Txn::None && !p.held() {
+                            p.commit()?;
+                        }
                         Ok(false)
                     }
                     Err(e) => {
@@ -1871,10 +2204,52 @@ impl Statement<'_> {
         }
     }
 
+    /// Chapter 22: opens the transaction the program will begin, read or
+    /// write, and compares the catalog in it with the one the statement
+    /// was compiled against; a SQL statement compiles again if they
+    /// differ. If the transaction cannot open here (the writer lock is
+    /// busy, the snapshot is stale), the program's `begin` meets the
+    /// same refusal and reports it at its instruction, as before.
+    fn check_catalog(&mut self) -> Result<()> {
+        let Body::Program(p) = &self.body else {
+            return Ok(());
+        };
+        let Some(write) = begins(p.program()) else {
+            return Ok(());
+        };
+        self.db.idle()?;
+        let opened = {
+            let p = self.db.pager.borrow();
+            let was = p.txn();
+            let r = if write { p.begin_write() } else { p.begin() };
+            r.is_ok().then_some(was)
+        };
+        let Some(was) = opened else {
+            return Ok(());
+        };
+        let check = self.db.catalog_digest().and_then(|d| {
+            if d != self.digest
+                && let Some(sql) = &self.sql
+            {
+                self.body = self.db.body_of(sql)?;
+                self.usage = platodb_sql::take_usage();
+                self.schema = self.db.schema.get();
+                self.digest = d;
+            }
+            Ok(())
+        });
+        if check.is_err() && was == Txn::None && !self.db.pager.borrow().held()
+        {
+            self.db.pager.borrow_mut().rollback()?;
+        }
+        check
+    }
+
     fn refresh(&mut self) -> Result<()> {
         if let (State::Ready, Some(sql)) = (&self.state, &self.sql)
             && self.schema != self.db.schema.get()
         {
+            self.digest = self.db.catalog_digest()?;
             self.body = self.db.body_of(sql)?;
             self.usage = platodb_sql::take_usage();
             self.schema = self.db.schema.get();
@@ -1996,6 +2371,10 @@ impl Statement<'_> {
 
     fn abandon(&mut self) {
         if let State::Running(r) = &mut self.state {
+            // Chapter 22: in a block the transaction is the block's.
+            if self.db.block.get() != Block::None {
+                r.forget();
+            }
             // A rollback that fails leaves the pager unusable (chapter 8),
             // and every later call reports that; nothing to add here.
             let _ = r.abandon(&mut self.db.pager.borrow_mut());
@@ -2009,6 +2388,33 @@ impl Statement<'_> {
     pub fn finalize(mut self) {
         self.abandon();
     }
+}
+
+/// Chapter 22: whether a statement's source is COMMIT or ROLLBACK, the
+/// only statements a failed transaction block takes.
+fn ends_block(src: &Source) -> bool {
+    match src {
+        Source::Sql(t) => matches!(
+            platodb_sql::parse(t),
+            Ok(platodb_sql::ast::Stmt::Txn(
+                TxnStmt::Commit | TxnStmt::Rollback
+            ))
+        ),
+        _ => false,
+    }
+}
+
+/// Chapter 22: the transaction a program begins, if any: Some(true) for
+/// a write (a `begin write` anywhere), Some(false) for a read.
+fn begins(p: &Program) -> Option<bool> {
+    let mut found = None;
+    for ins in &p.code {
+        if ins.op == platodb_vm::op::Op::Begin {
+            let write = ins.a[0] == 1;
+            found = Some(found.unwrap_or(false) || write);
+        }
+    }
+    found
 }
 
 /// `1 scan`, `2 scans`.

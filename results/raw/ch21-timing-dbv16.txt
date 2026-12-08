@@ -1,0 +1,174 @@
+# Chapter 21 timing (the LINUX-TIMING marker), verifier's run on lab VM dbv16: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up as in chapter 2 (the marker named an e2-standard-4; the verifier's brief named this VM), tag ch21 (10d8237) built by run.sh, right after the run of results/verify/ch21-dbv16.txt, nothing else running. In code/ch21-cli/work/t21 on the Local SSD (/mnt/ssd, ext4), warm page cache, hyperfine 1.18.0 with one warm-up run and 5 timed runs per command. platodb 0.1.0: echo .dump | platodb shell ../shared.db > d.sql, and platodb shell r.db < d.sql with r.db and its WAL removed before each run (sync full: PLATODB_SYNC unset; the dump commits once per 500-row INSERT, 205 INSERTs, plus 12 .kv batch lines). sqlite3 3.54.1 (the official command line build): sqlite3 s.db .dump > s.sql, and sqlite3 s2.db < s.sql with s2.db removed before each run (journal_mode delete, synchronous 2 = FULL; its dump is one transaction of one INSERT per row). s.db holds the same rows as shared.db: the four tables exported by the platodb shell in csv mode and .import-ed (users 10001, posts 25233, follows 55536 as WITHOUT ROWID, profiles 10001), the two key-value keyspaces from the dump's .kv lines as two WITHOUT ROWID tables (1001 entries each), the two indexes and ANALYZE; integrity_check ok. Results (median, min-max, milliseconds): platodb .dump 237.3 (237.1-240.5), platodb restore 1369.9 (1326.5-1439.7), sqlite3 .dump 94.1 (92.5-100.5), sqlite3 restore 317.9 (309.6-329.0). The restored r.db checks ok (183568 keys, 5611520 bytes, as run.sh's restored.db); every range lies within 7% of its median (the widest, sqlite3 .dump, reaches 6.8% above it).
+# VM dbv16, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 13:35 UTC
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         654         633          22        6975        7280
+/dev/nvme0n1 /mnt/ssd ext4
+platodb 0.1.0
+3.54.1 2026-10-16
+hyperfine 1.18.0
+PLATODB_SYNC=unset
+== the SQLite copy of shared.db's rows
+10,MUVyfahNgmC705lnbXOKtj
+20,WaOTNf5Xm4Fz9iU8K1RUhL
+30,H2fUfWcLC7NixQfzMKpnfU
+40,rMgYY1eiFgJJByyaX2Vyyn
+50,rbBXDZREkXn4ds6fRo5UTm
+60,fomRz3tzmuPFnuUsC6BGQT
+70,_DOpXglHehAm59N6sDe0hn
+80,AspeWNE6satW1L3amLQA7v
+90,NU516jkJ5GKpi2JuxBVQBr
+100,aT4_8_lHU9R_WEZRYkRc2_
+110,FT2sBYJ5a1QSo-G2uv4_2v
+1
+users 10001
+posts 25233
+follows 55536
+profiles 10001
+sessions 1001
+user_sessions 1001
+delete
+2
+4096
+ok
+platodb's keyspaces:
+columns: count int
+(10001)
+1 row, 0 changes, 20011 instructions
+columns: count int
+(25233)
+1 row, 0 changes, 50475 instructions
+columns: count int
+(55536)
+1 row, 0 changes, 111081 instructions
+columns: count int
+(10001)
+1 row, 0 changes, 20011 instructions
+12 .kv batch lines in the platodb dump
+5636096 ../shared.db
+5230592 s.db
+== the timed runs
+Benchmark 1: echo .dump | /home/user/code/platodb/target/release/platodb shell ../shared.db > d.sql
+  Time (mean ± σ):     238.2 ms ±   1.5 ms    [User: 226.3 ms, System: 10.7 ms]
+  Range (min … max):   237.1 ms … 240.5 ms    5 runs
+ 
+Benchmark 1: /home/user/code/platodb/target/release/platodb shell r.db < d.sql > /dev/null
+  Time (mean ± σ):      1.371 s ±  0.043 s    [User: 1.272 s, System: 0.045 s]
+  Range (min … max):    1.326 s …  1.440 s    5 runs
+ 
+Benchmark 1: sqlite3 s.db .dump > s.sql
+  Time (mean ± σ):      95.3 ms ±   3.3 ms    [User: 85.2 ms, System: 7.9 ms]
+  Range (min … max):    92.5 ms … 100.5 ms    5 runs
+ 
+Benchmark 1: sqlite3 s2.db < s.sql
+  Time (mean ± σ):     318.3 ms ±   7.2 ms    [User: 296.8 ms, System: 14.6 ms]
+  Range (min … max):   309.6 ms … 329.0 ms    5 runs
+ 
+== the outputs of the last runs
+     228 d.sql
+  102792 s.sql
+  103020 total
+4920299 d.sql
+5611520 r.db
+7275039 s.sql
+5230592 s2.db
+d.sql:205
+s.sql:102780
+r.db: ok, 183568 keys, height 3; pages: 1369 tree, 0 overflow, 0 free
+ok
+10001
+55536
+== median and range, seconds (each run's time from hyperfine's JSON)
+pd median 0.23734473910000004 min 0.23709809910000001 max 0.24050014910000003 runs 0.241 0.237 0.237 0.239 0.237
+pr median 1.36988685326 min 1.32645544626 max 1.43965203326 runs 1.37 1.326 1.37 1.347 1.44
+sd median 0.09414841232000001 min 0.09251161932 max 0.10053305432000001 runs 0.093 0.096 0.101 0.093 0.094
+sr median 0.31793292338 min 0.30956732038 max 0.32898111838 runs 0.318 0.31 0.315 0.329 0.32
+--- t21.sh
+#!/bin/bash
+# Chapter 21's LINUX-TIMING marker, verifier's run on dbv16: the time of
+# .dump and of reading the dump back, platodb against sqlite3 3.54.1,
+# 5 timed runs each (hyperfine, one warm-up run first, warm page cache),
+# in code/ch21-cli/work/t21 on the Local SSD, after run.sh.
+#  platodb: echo .dump | platodb shell work/shared.db > d.sql
+#           platodb shell r.db < d.sql   (r.db and its WAL removed first)
+#  sqlite3: sqlite3 s.db .dump > s.sql
+#           sqlite3 s2.db < s.sql        (s2.db removed first)
+# s.db is a SQLite copy of the same rows: the four tables exported by the
+# platodb shell in csv mode and .import-ed, the two key-value keyspaces
+# from the dump's .kv lines as two WITHOUT ROWID tables, the two indexes,
+# ANALYZE. Durability as each tool has it by default: platodb sync full
+# (PLATODB_SYNC unset), sqlite3 journal_mode delete, synchronous FULL.
+set -e
+P=~/code/platodb/target/release/platodb
+W=~/code/ch21-cli/work
+T=$W/t21
+rm -rf "$T"; mkdir -p "$T"; cd "$T"
+echo "== machine"
+nproc; lscpu | grep "Model name"; free -m | head -2
+findmnt -no SOURCE,TARGET,FSTYPE --target "$T"
+$P --version; sqlite3 --version | cut -d' ' -f1-2; hyperfine --version
+echo "PLATODB_SYNC=${PLATODB_SYNC:-unset}"
+echo "== the SQLite copy of shared.db's rows"
+for t in users posts follows profiles; do
+  printf '.mode csv\nSELECT * FROM %s;\n' "$t" | $P shell ../shared.db > "$t.csv"
+done
+echo ".dump" | $P shell ../shared.db > kv-src.sql
+python3 -I - kv-src.sql <<'EOF'
+import csv, shlex, sys
+w = {n: csv.writer(open(n + ".csv", "w", newline=""))
+     for n in ("sessions", "user_sessions")}
+for line in open(sys.argv[1]):
+    if not line.startswith(".kv batch "):
+        continue
+    for put in line[len(".kv batch "):].strip().split(" ; "):
+        a = shlex.split(put)
+        assert a[0] == "put", a
+        w[a[1]].writerow([x[3:] if x.startswith("ts:") else x for x in a[2:]])
+EOF
+rm kv-src.sql
+head -c 300 user_sessions.csv; echo
+sqlite3 s.db <<'EOF'
+CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, city TEXT, joined TEXT);
+CREATE TABLE posts (id INTEGER PRIMARY KEY, author INTEGER NOT NULL, at TEXT, text TEXT);
+CREATE TABLE follows (src INTEGER, dst INTEGER, since TEXT, PRIMARY KEY (src, dst)) WITHOUT ROWID;
+CREATE TABLE profiles (id INTEGER PRIMARY KEY, doc TEXT NOT NULL);
+CREATE TABLE sessions (key TEXT PRIMARY KEY, uid INTEGER, expires INTEGER) WITHOUT ROWID;
+CREATE TABLE user_sessions (uid INTEGER, key TEXT, PRIMARY KEY (uid, key)) WITHOUT ROWID;
+.import --csv --skip 1 users.csv users
+.import --csv --skip 1 posts.csv posts
+.import --csv --skip 1 follows.csv follows
+.import --csv --skip 1 profiles.csv profiles
+.import --csv sessions.csv sessions
+.import --csv user_sessions.csv user_sessions
+CREATE INDEX follows_dst ON follows (dst);
+CREATE INDEX posts_author ON posts (author);
+ANALYZE;
+EOF
+rm ./*.csv
+for t in users posts follows profiles sessions user_sessions; do
+  echo "$t $(sqlite3 s.db "SELECT count(*) FROM $t")"
+done
+sqlite3 s.db "PRAGMA journal_mode; PRAGMA synchronous; PRAGMA page_size; PRAGMA integrity_check"
+echo "platodb's keyspaces:"
+$P sql ../shared.db "SELECT count(*) FROM users;" "SELECT count(*) FROM posts;" \
+  "SELECT count(*) FROM follows;" "SELECT count(*) FROM profiles;"
+grep -c "^\.kv batch" ../dump.sql | sed 's/$/ .kv batch lines in the platodb dump/'
+ls -l ../shared.db s.db | awk '{print $5, $NF}'
+echo "== the timed runs"
+H="hyperfine --runs 5 --warmup 1 --style basic"
+$H --export-json pd.json 'echo .dump | '$P' shell ../shared.db > d.sql'
+$H --export-json pr.json --prepare 'rm -f r.db r.db-wal' $P' shell r.db < d.sql > /dev/null'
+$H --export-json sd.json 'sqlite3 s.db .dump > s.sql'
+$H --export-json sr.json --prepare 'rm -f s2.db s2.db-journal' 'sqlite3 s2.db < s.sql'
+echo "== the outputs of the last runs"
+wc -l d.sql s.sql; ls -l d.sql s.sql r.db s2.db | awk '{print $5, $NF}'
+grep -c "^INSERT" d.sql s.sql
+$P check r.db | tail -1
+sqlite3 s2.db "PRAGMA integrity_check; SELECT count(*) FROM users; SELECT count(*) FROM follows"
+echo "== median and range, seconds (each run's time from hyperfine's JSON)"
+for f in pd pr sd sr; do
+  jq -r '.results[0] | "'$f' median \(.median) min \(.min) max \(.max) runs \([.times[] | (.*1000|round/1000)] | join(" "))"' $f.json
+done
+cd ..; rm -rf "$T"

@@ -17,7 +17,39 @@
 
 use crate::StoreError;
 use crate::vfs::{Lock, VfsFile};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
+
+/// Chapter 22: the writer lock released by a connection of this process
+/// (a server's sessions are connections of one process): a count of the
+/// releases, and a condition variable that wakes the connections waiting
+/// in `take` at once instead of at their next try. Connections in other
+/// processes still find the lock free at their next try.
+static RELEASES: Mutex<u64> = Mutex::new(0);
+static RELEASED: Condvar = Condvar::new();
+
+/// Chapter 22: called after this process released the writer lock.
+pub fn released() {
+    if let Ok(mut n) = RELEASES.lock() {
+        *n += 1;
+    }
+    RELEASED.notify_all();
+}
+
+fn releases() -> u64 {
+    RELEASES.lock().map_or(0, |n| *n)
+}
+
+/// Waits `d`, or less if this process releases the writer lock after
+/// the count `seen`.
+fn pause(seen: u64, d: Duration) {
+    match RELEASES.lock() {
+        Ok(g) => {
+            let _ = RELEASED.wait_timeout_while(g, d, |n| *n == seen);
+        }
+        Err(_) => std::thread::sleep(d),
+    }
+}
 
 /// 64 TiB: four times the largest database file.
 pub const LOCK_BASE: u64 = 1 << 46;
@@ -47,6 +79,7 @@ pub fn take(
     // handle ever holds a conflicting lock (one connection per file, as
     // in the browser) the clock is never needed, and wasm32-unknown-
     // unknown has none: there Instant::now() panics.
+    let mut seen = releases();
     if file.try_lock(start, 1, kind)? {
         return Ok(());
     }
@@ -58,7 +91,8 @@ pub fn take(
             return Err(StoreError::Busy { what });
         }
         let step = Duration::from_millis(DELAYS[i.min(DELAYS.len() - 1)]);
-        std::thread::sleep(step.min(timeout - waited));
+        pause(seen, step.min(timeout - waited));
+        seen = releases();
         i += 1;
         if file.try_lock(start, 1, kind)? {
             return Ok(());

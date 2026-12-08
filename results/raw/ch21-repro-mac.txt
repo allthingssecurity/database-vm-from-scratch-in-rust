@@ -1,0 +1,55 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), cargo 1.100.1 (3acc79c0c 2026-11-05), 2026-12-07 12:55 UTC. code/ch21-cli/repro.sh after run.sh and package.sh; then the paths a default release binary carries; then the experiment that found the install name (the C library built with the paths remapped but no install name, in two folders); then Cargo's trim-paths on a one-line crate. Home folder shown as ~, the scratch folder as SCRATCH.
+$ ./repro.sh
+== built as cargo does by default, here and elsewhere
+platodb: different bytes (c8838608ec5bbf2c here, d6c589d139ec741f elsewhere)
+libplatodb.dylib: different bytes (a2f3d784519bf08c here, 5d1bad4df39196ba elsewhere)
+libplatodb.a: same bytes (b33fcefb29ea4883)
+== built as package.sh builds a release
+platodb: same bytes (1743e016233b6064)
+libplatodb.dylib: same bytes (c8dd2f2ad38c3ccf)
+libplatodb.a: same bytes (dc1f29b9e51b172d)
+$ strings target/release/platodb | grep -c "/.cargo/registry/"
+22
+$ strings target/release/platodb | grep "/.cargo/registry/" | sed "s|.*/src/index[^/]*/||; s|/.*||" | sort | uniq -c
+   4 nix-0.31.4
+  15 rustyline-19.0.0
+   2 unicode-segmentation-1.13.3
+   1 unicode-width-0.2.3
+$ strings target/dist/release/platodb | grep -c "/Users/"
+0
+$ (here and in SCRATCH/else2) RUSTFLAGS="--remap-path-prefix=$PWD=/platodb --remap-path-prefix=$HOME/.cargo=/cargo" CARGO_TARGET_DIR=target/noname cargo rustc --locked --release -p platodb --features capi --lib --crate-type cdylib,staticlib
+$ shasum -a 256 target/noname/release/libplatodb.dylib SCRATCH/else2/platodb/target/noname/release/libplatodb.dylib | cut -c1-16
+82bb21b5927e8856
+e96e0109fcdd4757
+$ cmp -l target/noname/release/libplatodb.dylib SCRATCH/else2/.../libplatodb.dylib | wc -l
+144
+$ diff <(otool -l target/noname/...) <(otool -l SCRATCH/else2/...)
+256c256
+<          name ~/projects/db-book-ch21/code/platodb/target/noname/release/build/platodb/009b440e371a9f4f/out/libplatodb.dylib (offset 24)
+---
+>          name SCRATCH/else2/platodb/target/noname/release/build/platodb/009b440e371a9f4f/out/libplatodb.dylib (offset 24)
+304c304
+<     uuid 8CCEB6AC-3172-3565-AF9F-87C55CB4766B
+---
+>     uuid A24D4D51-5076-3226-B478-E5470D4E795E
+$ otool -l target/dist/release/libplatodb.dylib | grep -A2 LC_ID_DYLIB
+          cmd LC_ID_DYLIB
+      cmdsize 48
+         name @rpath/libplatodb.dylib (offset 24)
+$ cat Cargo.toml
+[package]
+name = "t"
+version = "0.1.0"
+edition = "2024"
+
+[profile.release]
+trim-paths = "all"
+$ cargo build --release
+error: failed to parse manifest at `SCRATCH/trim/Cargo.toml`
+
+Caused by:
+  feature `trim-paths` is required
+
+  The package requires the Cargo feature called `trim-paths`, but that feature is not stabilized in this version of Cargo (1.100.1 (3acc79c0c 2026-11-05)).
+  Consider trying a newer version of Cargo (this may require the nightly release).
+  See https://doc.rust-lang.org/nightly/cargo/reference/unstable.html#profile-trim-paths-option for more information about the status of this feature.

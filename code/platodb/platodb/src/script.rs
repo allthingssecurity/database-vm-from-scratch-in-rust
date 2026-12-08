@@ -51,7 +51,10 @@ pub struct Out {
 pub fn sql(db: &Database, text: &str, out: &mut Out) -> Result<()> {
     let mut st = db.prepare(Source::sql(text))?;
     if st.is_host() {
-        st.step()?;
+        let r = st.step();
+        // Chapter 22: BEGIN in a block, COMMIT outside one: a warning.
+        out.lines.extend(db.take_notices());
+        r?;
         out.lines.extend(st.message().map(str::to_string));
         return Ok(());
     }

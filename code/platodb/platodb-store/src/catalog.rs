@@ -239,6 +239,46 @@ pub fn set_definition(
     Ok(())
 }
 
+/// Chapter 22: a keyspace's entry pointed at another tree, with another
+/// schema and definition (`ALTER TABLE ... ADD PRIMARY KEY` rebuilds a
+/// table in a new tree; TRUNCATE gives it an empty one). The caller
+/// destroys the old tree; the name stays.
+pub fn replace(
+    pager: &Pager,
+    name: &str,
+    root: u32,
+    (key_types, value_types): (&str, &str),
+    definition: Option<&str>,
+) -> Result<(), StoreError> {
+    lookup(pager, name)?.ok_or_else(|| not_found(name))?;
+    let cat = tree_for_write(pager)?;
+    let mut cols = vec![
+        Value::Int(root as i64),
+        Value::Text(key_types.into()),
+        Value::Text(value_types.into()),
+    ];
+    cols.extend(definition.map(|d| Value::Text(d.into())));
+    cat.put(&entry_key("keyspace", name), &row::encode(&cols))?;
+    Ok(())
+}
+
+/// Chapter 22: every key of a keyspace gone at once (TRUNCATE): a new,
+/// empty tree takes the old one's place, whose pages go to the free
+/// list. Returns the pages freed.
+pub fn empty(pager: &Pager, name: &str) -> Result<u32, StoreError> {
+    let ks = lookup(pager, name)?.ok_or_else(|| not_found(name))?;
+    if ks.schema.is_none() {
+        return Err(StoreError::Catalog {
+            code: "42939",
+            msg: format!("keyspace \"{name}\" is built in"),
+        });
+    }
+    let t = BTree::create(pager)?;
+    let (k, v) = ks.schema.unwrap_or_default();
+    replace(pager, name, t.root(), (&k, &v), ks.table.as_deref())?;
+    BTree::open(pager, ks.root).destroy()
+}
+
 /// Drops a keyspace: every page of its tree goes to the free list and
 /// its entry leaves the catalog. Returns the pages freed. The built-in
 /// keyspaces cannot be dropped.

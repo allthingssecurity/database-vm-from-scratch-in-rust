@@ -1,0 +1,63 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1 (20ddd0171 2026-11-25), npm 11.4.2 (Node.js v22.16.0), Homebrew 7.0.19, 2026-12-07 12:59 UTC. code/ch21-cli/package.sh run twice (the second run's output was identical, line for line, so the same SHA-256 for both artifacts), then brew.sh (Homebrew's warnings about this Mac's non-default prefix, its support tier and other taps removed). Home folder shown as ~. Nothing was uploaded anywhere.
+$ ./package.sh
+== dist/
+9933811 platodb-0.1.0-aarch64-apple-darwin.tar.gz
+446034 platodb-web-0.1.0.tgz
+652 platodb.rb
+196 SHA256SUMS
+26648db9372c765297c554e13162086d263dfde70d35c0407ad89d5719fb774c  platodb-0.1.0-aarch64-apple-darwin.tar.gz
+07f08f5c6fb39e16ed13b59316f1e6078777499f1ed23b37d9a5a9a4d4c8f245  platodb-web-0.1.0.tgz
+platodb-0.1.0-aarch64-apple-darwin.tar.gz: OK
+platodb-web-0.1.0.tgz: OK
+== the archive, unpacked and used
+platodb 0.1.0
+created table t (int) -> (text)
+0 rows, 1 change, 8 instructions
+1|from the archive
+0.1.0 try/platodb-0.1.0-aarch64-apple-darwin/python/../lib/libplatodb.dylib
+== cargo install, from the source
+platodb 0.1.0
+$ ./package.sh > second.txt; diff first.txt second.txt && echo identical
+identical
+$ cat dist/platodb.rb
+# A Homebrew formula for platodb 0.1.0 (aarch64-apple-darwin), written by package.sh.
+class Platodb < Formula
+  desc "Database virtual machine: SQL, documents and graphs in one file"
+  homepage "https://github.com/OWNER/platodb"
+  url "file://~/projects/db-book-ch21/code/ch21-cli/dist/platodb-0.1.0-aarch64-apple-darwin.tar.gz"
+  sha256 "26648db9372c765297c554e13162086d263dfde70d35c0407ad89d5719fb774c"
+  version "0.1.0"
+
+  def install
+    bin.install "bin/platodb"
+    lib.install Dir["lib/*"]
+    include.install "include/platodb.h"
+  end
+
+  test do
+    assert_match "platodb 0.1.0", shell_output("#{bin}/platodb --version")
+  end
+end
+$ cat dist/platodb-web-0.1.0.tgz | tar -tzf -
+package/idb.js
+package/platodb.js
+package/worker.js
+package/package.json
+package/pkg/platodb.wasm
+$ ./brew.sh
+==> Trusted formula local/platodb/platodb
+==> Fetching downloads for: platodb
+✔︎ Formula platodb (0.1.0)
+==> Installing platodb from local/platodb
+🍺  ~/homebrew/Cellar/platodb/0.1.0: 8 files, 28.8MB, built in 1 second
+platodb 0.1.0
+~/homebrew/opt/platodb/bin:
+platodb
+~/homebrew/opt/platodb/include:
+platodb.h
+~/homebrew/opt/platodb/lib:
+libplatodb.a
+libplatodb.dylib
+Uninstalling ~/homebrew/Cellar/platodb/0.1.0... (8 files, 28.8MB)
+Not trusted formula: local/platodb/platodb
+(exit 0)

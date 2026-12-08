@@ -44,8 +44,10 @@ pub enum Stmt {
     CreateIndex(CreateIndex),
     Update(Update),
     Delete(Delete),
-    /// `DROP TABLE name` (false) or `DROP INDEX name` (true).
-    Drop(Ident, bool),
+    /// `DROP TABLE name` (false) or `DROP INDEX name` (true). Chapter
+    /// 22: several names, and `IF EXISTS` (the last bool), as pgbench
+    /// writes `DROP TABLE IF EXISTS a, b, c, d`.
+    Drop(Vec<Ident>, bool, bool),
     /// Chapter 15. `ANALYZE [table]`.
     Analyze(Option<Ident>),
     /// `EXPLAIN QUERY PLAN s` (false) or `EXPLAIN ANALYZE s` (true):
@@ -63,6 +65,22 @@ pub enum Stmt {
     /// Chapter 19. `ALTER TABLE name SET (layout = rows | columnar |
     /// auto)`.
     SetLayout(Ident, Ident),
+    /// Chapter 22. `TRUNCATE [TABLE] a, b, ...`: every row gone.
+    Truncate(Vec<Ident>),
+    /// Chapter 22. `ALTER TABLE t ADD PRIMARY KEY (c, ...)`.
+    AddPrimaryKey(Ident, Vec<Ident>),
+    /// Chapter 22. A transaction block over several statements: `BEGIN`
+    /// (or `START TRANSACTION`), `COMMIT` (or `END`), `ROLLBACK` (or
+    /// `ABORT`).
+    Txn(TxnStmt),
+}
+
+/// Chapter 22: the statements that open and close a transaction block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TxnStmt {
+    Begin,
+    Commit,
+    Rollback,
 }
 
 /// Chapter 17. `CREATE PROPERTY GRAPH name VERTEX TABLES (t [KEY (c)],
@@ -239,6 +257,9 @@ pub struct TableRef {
     /// Chapter 17: `GRAPH_TABLE(...)`, whose rows are the matches of a
     /// path pattern in a property graph; `name` is then `graph_table`.
     pub graph: Option<Box<GraphTable>>,
+    /// Chapter 22: `generate_series(start, stop)`, whose rows are the
+    /// integers from start to stop; `name` is then `generate_series`.
+    pub series: Option<Box<(Expr, Expr)>>,
 }
 
 /// Chapter 16. `JSON_TABLE(doc, 'path' COLUMNS (col ..., ...))`.
@@ -923,10 +944,26 @@ impl fmt::Display for Stmt {
                 }
                 Ok(())
             }
-            Stmt::Drop(n, index) => {
+            Stmt::Drop(ns, index, if_exists) => {
                 let what = if *index { "INDEX" } else { "TABLE" };
-                write!(f, "DROP {what} {n}")
+                let ie = if *if_exists { " IF EXISTS" } else { "" };
+                let ns: Vec<String> =
+                    ns.iter().map(|n| n.to_string()).collect();
+                write!(f, "DROP {what}{ie} {}", ns.join(", "))
             }
+            Stmt::Truncate(ns) => {
+                let ns: Vec<String> =
+                    ns.iter().map(|n| n.to_string()).collect();
+                write!(f, "TRUNCATE {}", ns.join(", "))
+            }
+            Stmt::AddPrimaryKey(t, cs) => {
+                let cs: Vec<String> =
+                    cs.iter().map(|n| n.to_string()).collect();
+                write!(f, "ALTER TABLE {t} ADD PRIMARY KEY ({})", cs.join(", "))
+            }
+            Stmt::Txn(TxnStmt::Begin) => write!(f, "BEGIN"),
+            Stmt::Txn(TxnStmt::Commit) => write!(f, "COMMIT"),
+            Stmt::Txn(TxnStmt::Rollback) => write!(f, "ROLLBACK"),
             Stmt::Select(s) => {
                 let items: Vec<String> = s
                     .items
@@ -948,10 +985,13 @@ impl fmt::Display for Stmt {
                         Join::Cross => write!(f, " CROSS JOIN ")?,
                         Join::On(_) => write!(f, " JOIN ")?,
                     }
-                    match (&it.table.json, &it.table.graph) {
-                        (Some(j), _) => write!(f, "{j}")?,
-                        (None, Some(g)) => write!(f, "{g}")?,
-                        (None, None) => write!(f, "{}", it.table.name)?,
+                    match (&it.table.json, &it.table.graph, &it.table.series) {
+                        (Some(j), ..) => write!(f, "{j}")?,
+                        (None, Some(g), _) => write!(f, "{g}")?,
+                        (None, None, Some(s)) => {
+                            write!(f, "generate_series({}, {})", s.0, s.1)?
+                        }
+                        (None, None, None) => write!(f, "{}", it.table.name)?,
                     }
                     if let Some(a) = &it.table.alias {
                         write!(f, " AS {a}")?;

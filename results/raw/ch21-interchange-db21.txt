@@ -1,0 +1,16 @@
+# VM db21, e2-standard-4, kernel 7.0.0-1021-gcp, 2026-12-07 13:06 UTC. The Mac's work/shared.db after its run.sh (exported, with its WAL empty) copied to the VM as mac.db, then read there; then the VM's own shared.db exported.
+$ sha256sum mac.db
+afca155734c35fc3d2a0de59a429230401906be93b11748d8a8150f407a49d4f  mac.db
+$ platodb check mac.db
+mac.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+$ platodb shell --mode list mac.db < later.sql
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
+$ platodb shell --mode list db-book/code/ch21-cli/work/shared.db < later.sql
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
+$ platodb export db-book/code/ch21-cli/work/shared.db linux.db
+exported db-book/code/ch21-cli/work/shared.db: 1376 pages, 5636096 bytes to linux.db
+afca155734c35fc3d2a0de59a429230401906be93b11748d8a8150f407a49d4f  linux.db

@@ -16,8 +16,8 @@
 //! (PLATODB_REFERENCE); chapter 18 adds `txn`, requests of several front
 //! ends as one transaction, and the cross-model crash loop. Chapter 21
 //! adds `shell`, the interactive shell with its dot commands, and
-//! `export` and `import`, a database as one file. Later chapters add
-//! `serve`.
+//! `export` and `import`, a database as one file. Chapter 22 adds `serve`,
+//! the database over PostgreSQL's wire protocol.
 #![forbid(unsafe_code)]
 
 mod columns;
@@ -29,6 +29,7 @@ mod hermitage;
 mod inspect;
 mod kv;
 mod pool;
+mod serve;
 mod session;
 mod shell;
 mod sql;
@@ -44,6 +45,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const USAGE: &str = "\
 usage: platodb [--version | --help]
        platodb shell [--mode MODE] [FILE]  the interactive shell (.help)
+       platodb serve FILE [--listen ADDR] [--busy-timeout MS]
+                     [--max-connections N]  serve FILE to PostgreSQL
+                                clients (127.0.0.1:5433; no password)
        platodb export FILE OUT         the database as one new file
        platodb import FILE FROM        replace FILE with a platodb file
        platodb init FILE
@@ -138,6 +142,8 @@ enum Command {
     Txn(Vec<String>),
     /// Chapter 21: `shell [--mode MODE] [FILE]`.
     Shell(Vec<String>),
+    /// Chapter 22: `serve FILE [--listen ADDR] ...`.
+    Serve(Vec<String>),
     /// Chapter 21: `export FILE OUT`, `import FILE FROM`.
     Copy(String, String, String),
     /// `asm`, `disasm`, `run`: the virtual machine (chapter 9); `verify`,
@@ -168,6 +174,7 @@ fn parse(args: &[String]) -> Command {
         Some("sql") if args.len() >= 2 => Command::Sql(rest()),
         Some("txn") if args.len() >= 2 => Command::Txn(rest()),
         Some("shell") => Command::Shell(rest()),
+        Some("serve") if args.len() >= 2 => Command::Serve(rest()),
         Some(c @ ("export" | "import")) if args.len() == 3 => {
             Command::Copy(c.to_string(), args[1].clone(), args[2].clone())
         }
@@ -185,7 +192,7 @@ fn parse(args: &[String]) -> Command {
         Some(
             other @ ("init" | "inspect" | "debug" | "kv" | "check" | "wal"
             | "checkpoint" | "session" | "sql" | "txn" | "columns"
-            | "export" | "import"),
+            | "export" | "import" | "serve"),
         ) => Command::Unknown(format!("{other} {}", rest().join(" "))),
         Some(other) => Command::Unknown(other.to_string()),
     }
@@ -225,6 +232,7 @@ fn main() -> ExitCode {
         Command::Sql(args) => sql::run(&args),
         Command::Txn(args) => sql::txn(&args),
         Command::Shell(args) => shell::run(&args),
+        Command::Serve(args) => serve::run(&args),
         Command::Copy(cmd, file, other) => copy(&cmd, &file, &other),
         Command::Vm(cmd, args) => match cmd.as_str() {
             "asm" => vm::asm(&args),

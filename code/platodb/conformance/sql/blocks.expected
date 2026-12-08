@@ -1,0 +1,82 @@
+> CREATE TABLE acct (id int PRIMARY KEY, bal int NOT NULL)
+created table acct (int) -> (int)
+> INSERT INTO acct VALUES (1, 100), (2, 100)
+0 rows, 2 changes
+> BEGIN
+BEGIN
+> UPDATE acct SET bal = bal - 10 WHERE id = 1
+0 rows, 1 change
+> UPDATE acct SET bal = bal + 10 WHERE id = 2
+0 rows, 1 change
+> SELECT id, bal FROM acct ORDER BY id
+columns: id int, bal int
+(1, 90)
+(2, 110)
+2 rows, 0 changes
+> COMMIT
+COMMIT
+> SELECT id, bal FROM acct ORDER BY id
+columns: id int, bal int
+(1, 90)
+(2, 110)
+2 rows, 0 changes
+> BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ
+BEGIN
+> DELETE FROM acct WHERE id = 2
+0 rows, 1 change
+> INSERT INTO acct VALUES (3, 5)
+0 rows, 1 change
+> ROLLBACK
+ROLLBACK
+> SELECT id, bal FROM acct ORDER BY id
+columns: id int, bal int
+(1, 90)
+(2, 110)
+2 rows, 0 changes
+> START TRANSACTION
+BEGIN
+> INSERT INTO acct VALUES (4, 1)
+0 rows, 1 change
+> INSERT INTO acct VALUES (1, 1)
+error 23505: instruction 6 (insert c0, r2, r3): duplicate key value violates unique constraint "acct": key (1) already exists
+> SELECT count(*) FROM acct
+error 25P02: current transaction is aborted, commands ignored until end of transaction block
+> COMMIT
+ROLLBACK
+> SELECT id, bal FROM acct ORDER BY id
+columns: id int, bal int
+(1, 90)
+(2, 110)
+2 rows, 0 changes
+> BEGIN
+BEGIN
+> BEGIN
+WARNING: there is already a transaction in progress
+BEGIN
+> SELECT x FROM nowhere
+error 42P01: table "nowhere" does not exist
+LINE 1: SELECT x FROM nowhere
+                      ^
+> ROLLBACK
+ROLLBACK
+> COMMIT
+WARNING: there is no transaction in progress
+COMMIT
+> ROLLBACK
+WARNING: there is no transaction in progress
+ROLLBACK
+> END
+WARNING: there is no transaction in progress
+COMMIT
+> BEGIN WORK
+BEGIN
+> CREATE TABLE gone (a int PRIMARY KEY)
+created table gone (int) -> ()
+> INSERT INTO gone VALUES (1)
+0 rows, 1 change
+> ABORT
+ROLLBACK
+> SELECT * FROM gone
+error 42P01: table "gone" does not exist
+LINE 1: SELECT * FROM gone
+                      ^

@@ -13,6 +13,7 @@
 //! again before anything is built on it (spec 13.1.3).
 
 use crate::evict::Policy;
+use crate::group;
 use crate::lock::{self, GATE, WRITER, mark_byte};
 use crate::pool::{BufferPool, PageBuf, PageIo, PageMut, PageRef, Stats};
 use crate::vfs::{Lock, SyncMode, Vfs, VfsFile};
@@ -48,6 +49,9 @@ pub struct Options {
     pub busy_timeout: Duration,
     /// What a sync asks of the platform (spec 12.4).
     pub sync: SyncMode,
+    /// Chapter 22: group commit with the other connections of this
+    /// process that open the same path with it (`group`).
+    pub group_commit: bool,
 }
 
 impl Options {
@@ -72,6 +76,7 @@ impl Default for Options {
             checkpoint_frames: 1000,
             busy_timeout: Duration::ZERO,
             sync: SyncMode::Full,
+            group_commit: false,
         }
     }
 }
@@ -104,6 +109,9 @@ pub struct Pager {
     checkpoint_frames: u32,
     /// This pager committed something: closing it checkpoints.
     wrote: Cell<bool>,
+    /// Chapter 22: the path that names the file for group commit, when
+    /// the options ask for it.
+    group: Option<String>,
     /// A write or a sync failed. What reached the disk is unknown, so
     /// the pager refuses all further work; reopening recovers from the
     /// WAL (chapter 8 tells the fsync story behind this rule).
@@ -122,6 +130,9 @@ pub struct Pager {
     /// Opened, and nothing written yet: the first write transaction
     /// makes the recovered state durable again first (`renew`).
     renew: Cell<bool>,
+    /// Chapter 22: a transaction block (BEGIN ... COMMIT over several
+    /// statements) is open, so `commit` keeps the transaction going.
+    hold: Cell<bool>,
 }
 
 /// Page numbers a free-list trunk page holds (spec 4.6).
@@ -212,7 +223,12 @@ impl Pager {
         file.read_at(&mut page0, 0)?;
         let (header, access) = Header::decode(&page0)?;
         let wal = open_wal(vfs, path, access == Access::ReadWrite, opts.sync)?;
-        Pager::with(file, wal, header, access, opts)
+        let mut p = Pager::with(file, wal, header, access, opts)?;
+        if opts.group_commit {
+            p.group = Some(path.to_string_lossy().into_owned());
+            p.wal.borrow_mut().set_deferred(true);
+        }
+        Ok(p)
     }
 
     fn with(
@@ -262,6 +278,7 @@ impl Pager {
             generation: Cell::new(0),
             checkpoint_frames: o.checkpoint_frames,
             wrote: Cell::new(false),
+            group: None,
             broken: Cell::new(false),
             txn: Cell::new(Txn::None),
             mark: Cell::new(0),
@@ -271,6 +288,7 @@ impl Pager {
             trace_txn: o.trace_txn,
             sync: o.sync,
             renew: Cell::new(true),
+            hold: Cell::new(false),
         })
     }
 
@@ -572,14 +590,14 @@ impl Pager {
         )?;
         let done = self.catch_up(state == Txn::None);
         if let Err(e) = done {
-            self.db.unlock(WRITER, 1)?;
+            self.unlock_writer()?;
             self.trace(|| format!("begin write failed: {e}"));
             return Err(e);
         }
         if state == Txn::Read
             && self.wal.borrow().committed() != self.mark.get()
         {
-            self.db.unlock(WRITER, 1)?;
+            self.unlock_writer()?;
             self.trace(|| {
                 let now = self.wal.borrow().committed();
                 format!(
@@ -593,7 +611,7 @@ impl Pager {
             && let Err(e) = self.renew_durable()
         {
             self.broken.set(true);
-            self.db.unlock(WRITER, 1)?;
+            self.unlock_writer()?;
             return Err(e);
         }
         self.mark.set(self.wal.borrow().committed());
@@ -658,19 +676,47 @@ impl Pager {
         Ok(())
     }
 
+    /// Releases the writer lock, and wakes this process's connections
+    /// that wait for it (chapter 22).
+    fn unlock_writer(&self) -> Result<(), StoreError> {
+        self.db.unlock(WRITER, 1)?;
+        lock::released();
+        Ok(())
+    }
+
     /// Ends the transaction's hold on its locks.
     fn end(&self) -> Result<(), StoreError> {
         if let Some(m) = self.held_mark.take() {
             self.db.unlock(mark_byte(m), 1)?;
         }
         if self.txn.get() == Txn::Write {
-            self.db.unlock(WRITER, 1)?;
+            self.unlock_writer()?;
         }
         if self.txn.get() != Txn::None {
             self.trace(|| "end".to_string());
         }
         self.txn.set(Txn::None);
         Ok(())
+    }
+
+    /// Chapter 22: while `on`, `commit` leaves the open transaction open:
+    /// each statement of a transaction block ends with a commit, as it
+    /// would on its own, and the block's COMMIT is `release`. Rollback
+    /// is never held: a statement that fails ends the whole block.
+    pub fn hold(&self, on: bool) {
+        self.hold.set(on);
+    }
+
+    /// Whether commits are held (a transaction block is open).
+    pub fn held(&self) -> bool {
+        self.hold.get()
+    }
+
+    /// Chapter 22: ends a transaction block: no more holding, and the
+    /// open transaction, if any, committed.
+    pub fn release(&mut self) -> Result<usize, StoreError> {
+        self.hold.set(false);
+        self.commit()
     }
 
     /// Commits the open transaction (spec 4.8.2, 12.1): every dirty page
@@ -681,6 +727,9 @@ impl Pager {
     /// checkpointed, still under the writer lock. A read transaction
     /// just ends.
     pub fn commit(&mut self) -> Result<usize, StoreError> {
+        if self.hold.get() {
+            return Ok(0);
+        }
         if self.txn.get() != Txn::Write {
             self.end()?;
             return Ok(0);
@@ -695,6 +744,12 @@ impl Pager {
         // our own checkpoint.
         if let Some(m) = self.held_mark.take() {
             self.db.unlock(mark_byte(m), 1)?;
+        }
+        if let Some(file) = self.group.clone()
+            && self.wal.borrow().unsynced()
+            && let Some(n) = self.group_commit(&file, n)?
+        {
+            return Ok(n);
         }
         let mut result = Ok(n);
         if n > 0 {
@@ -712,6 +767,48 @@ impl Pager {
         self.trace(|| format!("commit, {} wal frames", self.wal_state().2));
         self.end()?;
         result
+    }
+
+    /// Chapter 22: the end of a commit with group commit (module
+    /// `group`): the commit frame is written; the writer lock goes, then
+    /// the sync, which another connection's may cover. When a checkpoint
+    /// is due, the sync is made under the lock instead and None returned:
+    /// `commit` goes on to checkpoint as it always did.
+    fn group_commit(
+        &self,
+        file: &str,
+        n: usize,
+    ) -> Result<Option<usize>, StoreError> {
+        if n > 0 {
+            self.wrote.set(true);
+        }
+        let (generation, end) = {
+            let w = self.wal.borrow();
+            (w.generation(), w.committed())
+        };
+        group::written(file, generation, end);
+        let due = end >= self.checkpoint_frames;
+        if !due {
+            self.trace(|| {
+                format!("commit, {end} wal frames, sync after unlock")
+            });
+            self.end()?;
+        }
+        let wal = &self.wal;
+        match group::durable(file, generation, end, || {
+            wal.borrow_mut().sync_now()
+        }) {
+            Ok(true) => {}
+            Ok(false) => self.wal.borrow_mut().synced_by_another(),
+            Err(e) => {
+                self.broken.set(true);
+                if due {
+                    self.end()?;
+                }
+                return Err(e);
+            }
+        }
+        Ok((!due).then_some(n))
     }
 
     /// Ends the open transaction without keeping its changes: the pool
@@ -842,6 +939,7 @@ impl Pager {
     /// back. Dropping a pager without closing it is a crash as far as
     /// the files are concerned; the operating system drops its locks.
     pub fn close(mut self) -> Result<(), StoreError> {
+        self.hold.set(false);
         self.rollback()?;
         if self.wrote.get() && !self.broken.get() {
             match self.write_txn() {

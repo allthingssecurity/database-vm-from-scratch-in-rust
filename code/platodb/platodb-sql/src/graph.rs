@@ -806,6 +806,7 @@ pub fn bind(
             key: Vec::new(),
             virt: Vec::new(),
             layout: Default::default(),
+            rowid: false,
         },
         indexes: Vec::new(),
         stats: None,
@@ -1199,6 +1200,7 @@ fn scan(tc: u32, base: usize) -> Scan {
         covering: None,
         group: None,
         to_group: Vec::new(),
+        counted: None,
     }
 }
 

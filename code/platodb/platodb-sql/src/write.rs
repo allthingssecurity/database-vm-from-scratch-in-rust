@@ -122,7 +122,8 @@ fn check_not_null(
     cols: &mut dyn Iterator<Item = (usize, Option<&TExpr>, u32)>,
 ) {
     for (c, e, r) in cols {
-        if !t.columns[c].not_null {
+        // Chapter 22: INSERT gives the hidden rowid its value.
+        if !t.columns[c].not_null || t.is_rowid(c) {
             continue;
         }
         if matches!(e, Some(TExpr::Const(v, _)) if *v != Value::Null) {
@@ -130,6 +131,26 @@ fn check_not_null(
         }
         g.fail_if_null(r, "23502", not_null_msg(t, c));
     }
+}
+
+/// Chapter 22: the hidden rowid of a new row, into register `rid`: one
+/// more than the last key's (`last` finds it), or 1 in an empty table,
+/// as SQLite numbers the rows of a rowid table. `kr` is a bytes
+/// register free for the key.
+fn next_rowid(g: &mut Gen, tc: u32, rid: u32, kr: u32) {
+    let one = g.reg(Type::Int);
+    let k = g.konst(Value::Int(1));
+    g.op(Op::Load, [one, k, 0]);
+    let empty = g.op(Op::Last, [tc, 0, 0]);
+    g.op(Op::Key, [kr, tc, 0]);
+    g.op(Op::KeyColumn, [rid, kr, 0]);
+    g.op(Op::Add, [rid, rid, one]);
+    let done = g.op(Op::Jump, [0, 0, 0]);
+    let here = g.here();
+    g.patch_label(empty, here);
+    g.op(Op::Move, [rid, one, 0]);
+    let here = g.here();
+    g.patch_label(done, here);
 }
 
 /// The writes of one new row: the table, then each index. The row's
@@ -147,6 +168,9 @@ fn write_row(
     cc: Option<u32>,
 ) {
     let t = &s.table;
+    if t.rowid {
+        next_rowid(g, tc, k0, key);
+    }
     g.op(Op::MakeKey, [key, k0, t.key.len() as u32]);
     let nv = t.value_columns().len() as u32;
     if nv > 0 {
@@ -206,14 +230,31 @@ fn targets(
                 c.pos,
             ));
         }
+        if t.is_rowid(n) {
+            return Err(rowid_written(c));
+        }
         target.push(n);
     }
     // No column list: the first columns, as many as there are values
-    // (PostgreSQL's rule; the others are NULL).
+    // (PostgreSQL's rule; the others are NULL). Chapter 22: not the
+    // hidden rowid.
     if target.is_empty() {
-        target = (0..width.min(t.columns.len())).collect();
+        target = (0..width.min(t.visible())).collect();
     }
     Ok(target)
+}
+
+/// Chapter 22: the hidden rowid is the database's to give.
+fn rowid_written(c: &ast::Ident) -> SqlError {
+    err(
+        "428C9",
+        format!(
+            "column \"{}\" is the hidden key of a table without a primary \
+             key: only INSERT gives it a value",
+            c.name
+        ),
+        c.pos,
+    )
 }
 
 pub fn insert(
@@ -628,6 +669,9 @@ pub fn update(
                 c.pos,
             ));
         }
+        if t.is_rowid(n) {
+            return Err(rowid_written(c));
+        }
         let ty = t.columns[n].ty;
         let v = b.bind(e, Some(ty))?;
         let v = coerce(v, ty, e.pos)
@@ -792,6 +836,7 @@ pub fn update(
                 covering: None,
                 group: None,
                 to_group: Vec::new(),
+                counted: None,
             };
             query::load(&mut g, &s, &mut sc2, &used);
             body(&mut g, k);

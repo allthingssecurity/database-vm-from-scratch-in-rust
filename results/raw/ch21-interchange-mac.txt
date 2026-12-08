@@ -1,0 +1,16 @@
+# macOS 27.2.1, Apple M4 Pro, 2026-12-07 13:06 UTC. linux.db: the Linux VM db21's work/shared.db after run.sh, exported there and copied to this Mac.
+$ shasum -a 256 linux.db
+afca155734c35fc3d2a0de59a429230401906be93b11748d8a8150f407a49d4f  linux.db
+$ platodb check linux.db
+linux.db: ok, 183568 keys, height 3; pages: 1375 tree, 0 overflow, 0 free
+$ platodb shell --mode list linux.db < later.sql
+100002|Ada|Lisbon|Pythonist who likes chess
+4242
+900002|4242|2026-12-07 12:00:00|hello from C
+$ platodb export work/shared.db mac.db; shasum -a 256 mac.db
+exported work/shared.db: 1376 pages, 5636096 bytes to mac.db
+afca155734c35fc3d2a0de59a429230401906be93b11748d8a8150f407a49d4f  mac.db
+$ python3 python/query.py linux.db < questions.sql > l.txt; python3 python/query.py mac.db < questions.sql > m.txt; cmp l.txt m.txt && echo same; tail -2 l.txt
+same
+2955|Orka|Baker who likes hiking and jazz and sql|2026-12-11 18:00:00
+2205|Vava|Rower who likes chess and go and ml|2026-12-07 18:00:00

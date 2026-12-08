@@ -154,6 +154,31 @@ pub enum Compiled {
     /// the table's new definition, kept in the catalog, and whether it
     /// has a column copy now.
     SetLayout(SetLayout),
+    /// Chapter 22: TRUNCATE, a host operation: the keyspaces to empty
+    /// (each table's, its indexes', its column copy's) and what it did.
+    Truncate(Vec<String>, String),
+    /// Chapter 22: ALTER TABLE ... ADD PRIMARY KEY, a host operation that
+    /// rebuilds the table keyed by those columns.
+    AddKey(AddKey),
+    /// Chapter 22: BEGIN, COMMIT or ROLLBACK of a transaction block.
+    Txn(ast::TxnStmt),
+}
+
+/// Chapter 22: a table without a primary key (a hidden rowid) to key by
+/// columns: its old and new definitions, the new keyspace's schema, and
+/// the name PostgreSQL would give the key's index, for messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AddKey {
+    pub table: String,
+    pub old: String,
+    pub definition: String,
+    pub key_types: String,
+    pub value_types: String,
+    pub pkey: String,
+    /// The key's columns, by name, for messages.
+    pub columns: Vec<String>,
+    /// The table's column copy (chapter 19), built again on the new key.
+    pub copy: Option<String>,
 }
 
 /// Chapter 19: a table's layout to change.
@@ -310,44 +335,134 @@ fn statement(
                 definition: ix.definition(&s.table),
             }))
         }
-        Stmt::Drop(name, index) => match (cat(&name.name)?, index) {
+        Stmt::Drop(names, index, if_exists) => {
+            drop(names, *index, *if_exists, cat)
+        }
+        // Chapter 22.
+        Stmt::Txn(t) => Ok(Compiled::Txn(*t)),
+        Stmt::Truncate(names) => {
+            let mut spaces = Vec::new();
+            for n in names {
+                let s = schema(n, cat)?;
+                spaces.push(s.table.name.clone());
+                spaces.extend(s.indexes.iter().map(|i| i.name.clone()));
+                spaces.extend(s.copy.clone());
+            }
+            let ns: Vec<&str> = names.iter().map(|n| n.name.as_str()).collect();
+            Ok(Compiled::Truncate(
+                spaces,
+                format!("truncated table {}", ns.join(", ")),
+            ))
+        }
+        Stmt::AddPrimaryKey(t, cols) => add_key(t, cols, cat),
+    }
+}
+
+/// `DROP TABLE` or `DROP INDEX`, of several names (chapter 22), in one
+/// transaction; with `IF EXISTS`, a name that is not there is skipped
+/// with PostgreSQL's notice, else it is an error.
+fn drop(
+    names: &[ast::Ident],
+    index: bool,
+    if_exists: bool,
+    cat: &mut Catalog<'_>,
+) -> Result<Compiled, SqlError> {
+    let mut spaces = Vec::new();
+    let mut said = Vec::new();
+    for name in names {
+        match (cat(&name.name)?, index) {
             (Lookup::Table(_, ixs, _), false) => {
-                let mut names = vec![name.name.clone()];
+                spaces.push(name.name.clone());
                 for d in ixs {
                     if let Ok(Stmt::CreateIndex(c)) = parse(&d) {
-                        names.push(c.name.name);
+                        spaces.push(c.name.name);
                     } else if columns::copy_of(&d).is_some() {
                         // Chapter 19: its column copy goes with it.
-                        names.push(columns::copy_name(&name.name));
+                        spaces.push(columns::copy_name(&name.name));
                     }
                 }
-                Ok(Compiled::Drop(
-                    names,
-                    format!("dropped table {}", name.name),
-                ))
+                said.push(format!("dropped table {}", name.name));
             }
-            (Lookup::Index(_), true) => Ok(Compiled::Drop(
-                vec![name.name.clone()],
-                format!("dropped index {}", name.name),
-            )),
+            (Lookup::Index(_), true) => {
+                spaces.push(name.name.clone());
+                said.push(format!("dropped index {}", name.name));
+            }
+            (Lookup::Missing, _) if if_exists => {
+                let what = if index { "index" } else { "table" };
+                said.push(format!(
+                    "{what} \"{}\" does not exist, skipping",
+                    name.name
+                ));
+            }
             (Lookup::Missing, _) => {
-                let what = if *index { "index" } else { "table" };
-                Err(SqlError::new(
+                let what = if index { "index" } else { "table" };
+                return Err(SqlError::new(
                     "42P01",
                     format!("{what} \"{}\" does not exist", name.name),
                     name.pos.0,
-                ))
+                ));
             }
             (_, _) => {
-                let what = if *index { "an index" } else { "a table" };
-                Err(SqlError::new(
+                let what = if index { "an index" } else { "a table" };
+                return Err(SqlError::new(
                     "42809",
                     format!("\"{}\" is not {what}", name.name),
                     name.pos.0,
-                ))
+                ));
             }
-        },
+        }
     }
+    Ok(Compiled::Drop(spaces, said.join("\n")))
+}
+
+/// Chapter 22: `ALTER TABLE t ADD PRIMARY KEY (c, ...)`, for a table made
+/// without one (its rows keyed by the hidden rowid). The host rebuilds
+/// it keyed by the columns; indexes and column copies would need
+/// rebuilding too, which platodb does not do (0A000).
+fn add_key(
+    t: &ast::Ident,
+    cols: &[ast::Ident],
+    cat: &mut Catalog<'_>,
+) -> Result<Compiled, SqlError> {
+    let s = schema(t, cat)?;
+    let old = s.table.definition();
+    if !s.table.rowid {
+        return Err(SqlError::new(
+            "42P16",
+            format!(
+                "multiple primary keys for table \"{}\" are not allowed",
+                t.name
+            ),
+            t.pos.0,
+        ));
+    }
+    if !s.indexes.is_empty() {
+        return Err(SqlError::new(
+            "0A000",
+            format!(
+                "ADD PRIMARY KEY on a table with indexes (\"{}\") is not \
+                 supported in platodb",
+                t.name
+            ),
+            t.pos.0,
+        ));
+    }
+    let mut c = match parse(&old)? {
+        Stmt::CreateTable(c) => c,
+        _ => unreachable!("a table's definition"),
+    };
+    c.key = Some(cols.to_vec());
+    let nt = Table::new(&c)?;
+    Ok(Compiled::AddKey(AddKey {
+        table: t.name.clone(),
+        old,
+        definition: nt.definition(),
+        key_types: nt.key_types(),
+        value_types: nt.value_types(),
+        pkey: format!("{}_pkey", t.name),
+        columns: cols.iter().map(|c| c.name.clone()).collect(),
+        copy: s.copy.clone(),
+    }))
 }
 
 /// A table and its indexes, from the catalog.
