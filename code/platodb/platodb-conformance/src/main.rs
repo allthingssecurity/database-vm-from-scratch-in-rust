@@ -19,6 +19,19 @@
 //! `--slt FILE...` (chapter 14) runs sqllogictest files and prints, for
 //! each, the statements and queries that gave the file's answer, and why
 //! the others failed.
+//!
+//! `--random-sql N SEED [OUT]` (chapter 24) makes random databases and N
+//! random queries from SEED, checks each with three oracles that need no
+//! expected answer (TLP, NoREC, LIMIT), prints the tally and every
+//! disagreement made minimal, and writes one line per check to OUT.
+//!
+//! `--sim N SEED [FIRST]` (chapter 24) runs N rounds (from round FIRST) of the deterministic
+//! simulation: SQL transactions on a disk that fails on purpose and loses
+//! power, checked against a model after every recovery.
+//!
+//! `--txn-model N SEED DIR` (chapter 24) runs N rounds of three
+//! connections on one file in DIR, each statement checked against a model
+//! of platodb's isolation.
 #![forbid(unsafe_code)]
 
 use platodb_conformance::{run_programs, run_sql, run_suite};
@@ -67,6 +80,10 @@ fn main() -> ExitCode {
                 true
             }),
         ["--slt", ref files @ ..] => slt(files),
+        ["--random-sql", n, seed, ref out @ ..] => random_sql(n, seed, out),
+        ["--sim", n, seed] => sim(n, seed, "0"),
+        ["--sim", n, seed, first] => sim(n, seed, first),
+        ["--txn-model", n, seed, dir] => txn_model(n, seed, dir),
         _ => suite(&args),
     };
     match result {
@@ -254,4 +271,92 @@ fn slt(files: &[&str]) -> Result<bool, String> {
         }
     }
     Ok(true)
+}
+
+/// Chapter 24: random queries checked by TLP, NoREC and LIMIT.
+fn random_sql(n: &str, seed: &str, out: &[&str]) -> Result<bool, String> {
+    use platodb_conformance::sqlgen::{ORACLES, campaign};
+    let num =
+        |s: &str| s.parse::<u64>().map_err(|_| format!("not a number: {s}"));
+    let (n, seed) = (num(n)?, num(seed)?);
+    let mut lines = String::new();
+    let t = campaign(n, seed, &mut lines);
+    println!(
+        "random SQL: seed {seed}, {} databases, {} queries",
+        t.databases, t.queries
+    );
+    let setup: Vec<String> = t
+        .setup_errors
+        .iter()
+        .map(|(c, k)| format!("{c} {k}"))
+        .collect();
+    if !setup.is_empty() {
+        println!("setup statements that failed: {}", setup.join(", "));
+    }
+    for name in ORACLES {
+        let same = t.same.get(name).copied().unwrap_or(0);
+        let errs: Vec<String> = t
+            .errors
+            .iter()
+            .filter(|((o, _), _)| *o == name)
+            .map(|((_, c), k)| format!("{c} {k}"))
+            .collect();
+        let differ = lines
+            .lines()
+            .filter(|l| l.contains(&format!(" {name} Differ")))
+            .count();
+        let e = if errs.is_empty() {
+            "none".to_string()
+        } else {
+            errs.join(", ")
+        };
+        println!("{name:<6} agree {same:>6}, disagree {differ}, errors: {e}");
+    }
+    for d in &t.differ {
+        println!("== disagreement\n{d}");
+    }
+    let crc = crc32c::checksum(lines.as_bytes());
+    println!(
+        "transcript: {} lines, crc32c {crc:08x}",
+        lines.lines().count()
+    );
+    if let [file] = out {
+        std::fs::write(file, &lines).map_err(|e| format!("{file}: {e}"))?;
+    }
+    Ok(t.differ.is_empty())
+}
+
+/// Chapter 24: the deterministic simulation.
+fn sim(n: &str, seed: &str, first: &str) -> Result<bool, String> {
+    use platodb_conformance::sim::{report, simulate};
+    let num =
+        |s: &str| s.parse::<u64>().map_err(|_| format!("not a number: {s}"));
+    let (n, seed) = (num(n)?, num(seed)?);
+    let t = simulate(n, seed, num(first)?);
+    print!("{}", report(&t, seed));
+    Ok(t.bugs.is_empty())
+}
+
+/// Chapter 24: the model-based test of transactions.
+fn txn_model(n: &str, seed: &str, dir: &str) -> Result<bool, String> {
+    let num =
+        |s: &str| s.parse::<u64>().map_err(|_| format!("not a number: {s}"));
+    let t = platodb_conformance::model::check(
+        std::path::Path::new(dir),
+        num(n)?,
+        num(seed)?,
+        200,
+    );
+    println!(
+        "transactions: seed {seed}, {} rounds of 3 connections, {} statements, {} commits",
+        t.rounds, t.statements, t.commits
+    );
+    let o: Vec<String> =
+        t.outcomes.iter().map(|(k, v)| format!("{k} {v}")).collect();
+    println!("outcomes the model predicted: {}", o.join(", "));
+    println!("differences from the model: {}", t.differences.len());
+    for d in &t.differences {
+        println!("  {d}");
+    }
+    Ok(t.differences.is_empty())
 }

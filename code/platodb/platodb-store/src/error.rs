@@ -57,6 +57,18 @@ impl StoreError {
             // Chapter 21: a file a newer platodb wrote with a higher write
             // version (spec 4.13); PostgreSQL's read_only_sql_transaction.
             StoreError::ReadOnly => Some("25006"),
+            // Chapter 24: what the disk did and what the bytes say, as
+            // spec 10.8 promises (58030 from the disk, XX001 for corrupt
+            // data). Before, these reached a program with no code, and
+            // the server sent XX000, the code of a bug.
+            StoreError::Io(_) | StoreError::Broken => Some("58030"),
+            // A file from a newer platodb is not damaged: no code, and
+            // the same words at every door (chapter 21).
+            StoreError::Format(FormatError::TooNew { .. }) => None,
+            StoreError::Format(_)
+            | StoreError::NoSuchPage { .. }
+            | StoreError::Corrupt { .. } => Some("XX001"),
+            StoreError::ValueTooLong { .. } => Some("54000"),
             _ => None,
         }
     }

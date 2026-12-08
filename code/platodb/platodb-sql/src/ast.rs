@@ -504,7 +504,7 @@ pub fn binding(op: BinOp) -> (u8, u8) {
 }
 
 /// SQL's reserved words that a name must not be without quotes.
-pub const RESERVED: [&str; 40] = [
+pub const RESERVED: [&str; 41] = [
     "and", "as", "cast", "create", "distinct", "explain", "false", "from",
     "insert", "into", "is", "not", "null", "or", "primary", "select", "table",
     "true", "values", "where",
@@ -515,6 +515,9 @@ pub const RESERVED: [&str; 40] = [
     // Chapter 15: the words of joins, so that none is taken for an
     // alias (`FROM users LEFT JOIN ...` is then refused at LEFT).
     "join", "inner", "cross", "left", "right", "full", "natural", "using",
+    // Chapter 24: `SELECT ALL x` and `count(ALL x)`, the default said
+    // aloud (SQL's set quantifier); sqllogictest writes it often.
+    "all",
 ];
 
 impl fmt::Display for Ident {

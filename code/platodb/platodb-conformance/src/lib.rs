@@ -21,6 +21,14 @@ pub mod verdicts;
 
 pub mod slt;
 
+pub mod sqlgen;
+
+pub mod fuzz;
+
+pub mod sim;
+
+pub mod model;
+
 use platodb_format::key::encode_dir;
 use platodb_format::literal::{parse_hex, parse_key_part, parse_value};
 use platodb_format::{Value, crc32c, row};

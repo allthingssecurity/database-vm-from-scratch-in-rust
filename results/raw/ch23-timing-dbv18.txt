@@ -1,0 +1,423 @@
+# Chapter 23 timings (the LINUX-TIMING marker), verifier's run on lab VM dbv18: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up as in chapter 2; files on the SSD (/mnt/ssd, ext4), warm page cache, nothing else running (every pass under flock on the VM's lock). platodb: code/ch23-jit/timing.sh (release, --features jit; hyperfine 1.18.0 -N, 3 warm-ups, 20 runs, one process per run, output to /dev/null) on run.sh's WORK=/mnt/ssd/ch23 (lineitem.db with its column copy, sum.db, q1.pasm = Q1's program on the column copy). FINDING: timing.sh as tagged (dc137a3) could not time anything: hyperfine -N splits its command into words as a shell would, so the query reached platodb as many words with the quotes of its TIMESTAMP literals stripped, and every platodb command failed with 42601 (section 'the quoting finding' below). Fixed (the query in double quotes), then run 1 (threshold 10,000, as tagged otherwise). cost --time put sum.pasm's break-even point at 38,145 instructions (run 1) and 37,420 (run 2), far from the 10,000 threshold: the default (platodb_jit::AFTER) became 40,000, fixes commit 962a025 on top of tag ch23 (tag moved). Run 2 is timing.sh on that build after build.sh and run.sh again (results/verify/ch23-dbv18.txt, pass 2); the chapter's 23.12 quotes run 2. Then SQLite 3.54.1, DuckDB 2.0.1 and PostgreSQL 19.0 for Q1 and Q6 as t19.sh did on dbv14 (results/raw/ch19-timing-dbv14.txt), on the same rows loaded as chapter 19's run.sh loads them (t23.sh, listed). Then two checks of the interpreter's speed: the command line built without the feature jit (run.sh's platodb-without-jit) against the one with it, JIT off (t23c.sh); and the command line of tag ch22 (c9d5feb), built on this VM, against chapter 23's on chapter 19's plan of Q1 (t23d.sh): 4185.286 ms against 4810.342 ms for the same 42037958 instructions, chapter 23's interpreter about 15% slower per instruction. Medians (min-max) in ms, run 2: Q1 rows: ch19 plan 4819.555 (4781.905-4884.412), interpreted 3055.580 (3038.236-3100.135), always 2510.768 (2494.765-2545.447), default 2513.025 (2497.181-2719.406); Q6 rows: 1121.271, 1120.155, 1123.039, 1124.666; Q1 copy: 3235.749, 1582.899, 1044.727, 1041.897; Q6 copy: 70.211, 70.355, 72.967, 73.139; sum.pasm 177.288 interpreted, 21.548 compiled; cost: sum write 7.7 us, compile 1469.6 us, instance 12.2 us, 43.70 ns vs 4.10 ns an instruction, break-even 37420; Q1 (copy) module write 65.0 us, compile 7327.9 us, instance 8.5 us. SQLite Q1 660.861 (657.310-674.549), Q6 83.018; DuckDB Q1 76.059 (75.220-79.413), Q6 60.490; PostgreSQL Q1 284.937 (281.580-298.672), Q6 113.446. Derived in 23.12: Q1 on the column copy saves (1582.899-1041.897) ms over 28985466 instructions = 18.7 ns an instruction, so its 7.3 ms module pays after about 393,000 instructions (on the rows 17.3 ns, about 424,000).
+#### run 2: timing.sh with the fixes of 962a025 (threshold 40,000), the numbers section 23.12 quotes
+== ./timing.sh again (WORK=/mnt/ssd/ch23)
+$ cd /home/user/code/ch23-jit && WORK=/mnt/ssd/ch23 ./timing.sh
+Linux 7.0.0-1021-gcp
+2
+hyperfine 1.18.0
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+/dev/nvme0n1    369G  8.5G  341G   3% /mnt/ssd
+q1-rows-ch19: median 4819.555 ms (4781.905 to 4884.412), 20 runs
+q1-rows-interpreted: median 3055.580 ms (3038.236 to 3100.135), 20 runs
+q1-rows-always: median 2510.768 ms (2494.765 to 2545.447), 20 runs
+  Warning: The first benchmarking run for this command was significantly slower than the rest (2.719 s). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--warmup' option which helps to fill these caches before the actual benchmark. You can either try to increase the warmup count further or re-run this benchmark on a quiet system in case it was a random outlier. Alternatively, consider using the '--prepare' option to clear the caches before each timing run.
+q1-rows-default: median 2513.025 ms (2497.181 to 2719.406), 20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q6-rows-ch19: median 1121.271 ms (1112.367 to 1364.860), 20 runs
+q6-rows-interpreted: median 1120.155 ms (1112.946 to 1135.194), 20 runs
+q6-rows-always: median 1123.039 ms (1117.827 to 1158.965), 20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q6-rows-default: median 1124.666 ms (1116.193 to 1358.072), 20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q1-copy-ch19: median 3235.749 ms (3226.379 to 3487.990), 20 runs
+q1-copy-interpreted: median 1582.899 ms (1577.247 to 1621.161), 20 runs
+q1-copy-always: median 1044.727 ms (1037.158 to 1058.189), 20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q1-copy-default: median 1041.897 ms (1037.020 to 1289.432), 20 runs
+q6-copy-ch19: median 70.211 ms (69.852 to 71.184), 20 runs
+q6-copy-interpreted: median 70.355 ms (69.826 to 72.534), 20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q6-copy-always: median 72.967 ms (72.348 to 76.793), 20 runs
+q6-copy-default: median 73.139 ms (72.762 to 74.012), 20 runs
+sum-interpreted: median 177.288 ms (176.646 to 180.402), 20 runs
+sum-compiled: median 21.548 ms (21.023 to 22.030), 20 runs
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+  write 7.7 us, compile 1469.6 us (with the writing), instance 12.2 us
+  4000005 instructions: interpreted 174815.2 us (43.70 ns each), compiled 17896.3 us with the compiling, 16414.4 us without (4.10 ns each)
+  break-even after 37420 instructions
+select.lineitem: 127 instructions, 78 compiled, 39 blocks; 8532 bytes of WebAssembly, 3753 instructions
+  write 65.0 us, compile 7327.9 us (with the writing), instance 8.5 us
+  not run here (it needs its tables): error 42P01: instruction 3 (open c0): keyspace "lineitem_columns" does not exist
+[exit 0]
+#### run 1: timing.sh with the quoting fix only (threshold 10,000)
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 18:28 UTC
+$ WORK=/mnt/ssd/ch23 ./timing.sh
+Linux 7.0.0-1021-gcp
+2
+hyperfine 1.18.0
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+/dev/nvme0n1    369G  8.0G  342G   3% /mnt/ssd
+q1-rows-ch19: median 4793.155 ms (4770.657 to 4827.299), 20 runs
+q1-rows-interpreted: median 3043.239 ms (3034.829 to 3065.647), 20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q1-rows-always: median 2514.372 ms (2493.691 to 2761.135), 20 runs
+q1-rows-default: median 2503.577 ms (2485.978 to 2532.800), 20 runs
+q6-rows-ch19: median 1115.763 ms (1110.422 to 1148.746), 20 runs
+q6-rows-interpreted: median 1118.718 ms (1114.733 to 1137.652), 20 runs
+q6-rows-always: median 1120.006 ms (1114.614 to 1139.503), 20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q6-rows-default: median 1119.847 ms (1113.209 to 1389.569), 20 runs
+q1-copy-ch19: median 3234.494 ms (3220.974 to 3318.450), 20 runs
+q1-copy-interpreted: median 1582.155 ms (1579.631 to 1610.347), 20 runs
+q1-copy-always: median 1042.545 ms (1036.319 to 1077.225), 20 runs
+q1-copy-default: median 1036.345 ms (1030.115 to 1066.591), 20 runs
+q6-copy-ch19: median 69.763 ms (69.102 to 72.481), 20 runs
+q6-copy-interpreted: median 69.586 ms (68.973 to 71.100), 20 runs
+q6-copy-always: median 72.231 ms (71.746 to 73.658), 20 runs
+q6-copy-default: median 72.427 ms (71.878 to 73.356), 20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+sum-interpreted: median 177.818 ms (177.254 to 182.145), 20 runs
+sum-compiled: median 21.640 ms (21.347 to 21.898), 20 runs
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+  write 7.5 us, compile 1495.4 us (with the writing), instance 11.1 us
+  4000005 instructions: interpreted 174068.9 us (43.52 ns each), compiled 17597.8 us with the compiling, 16091.3 us without (4.02 ns each)
+  break-even after 38145 instructions
+select.lineitem: 127 instructions, 78 compiled, 39 blocks; 8532 bytes of WebAssembly, 3753 instructions
+  write 64.8 us, compile 7328.5 us (with the writing), instance 9.5 us
+  not run here (it needs its tables): error 42P01: instruction 3 (open c0): keyspace "lineitem_columns" does not exist
+[exit 0]
+#### SQLite 3.54.1, DuckDB 2.0.1 and PostgreSQL 19.0: Q1 and Q6 as t19.sh on dbv14 (~/t23.sh under flock, its log, then the script)
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 18:34 UTC
+== machine
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         671         304          20        7285        7262
+/dev/nvme0n1 /mnt/ssd ext4
+hyperfine 1.18.0
+3.54.1 2026-10-16
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+v2.0.1 (Cyanoptera) 8d78114e90
+== the data: the social and lineitem examples, as chapter 19's run.sh
+analyzed follows (548601 rows), platodb_graph (1 rows), posts (249840 rows), profiles (100000 rows), users (100000 rows)
+150000 orders, 599749 lines, 11398831 instructions
+analyzed lineitem (599749 rows)
+   249840 posts.tsv
+   599749 lineitem.tsv
+   849589 total
+45
+NOTICE:  database "ch23t" does not exist, skipping
+84
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+jit|off
+max_parallel_workers_per_gather|0
+shared_buffers|16384
+work_mem|4096
+lineitem|11656
+posts|1856
+== the files before timing
+3129903045 83238912 lineitem.db
+3538397778 32 lineitem.db-wal
+677082142 47460352 posts.duckdb
+2079392054 160681984 ref.sqlite
+== the answers before timing
+-- Q1
+sqlite3: A|F|3790435.0|5345870014.56|5078702008.4672995|5281658051.968626|25.49271288007694|35953.849459334037|0.049973770403599509|148687 N|F|96445.0|135256465.88|128376536.1883|133621263.40460201|25.623007438894792|35934.236418703506|0.050757173219978746|3764 N|O|7403621.0|10437108238.4|9914563048.0511|10311224516.949711|25.494826048478462|35940.826655922756|0.050028271641924672|290397 R|F|3792145.0|5344039982.88|5076606804.8317003|5280009431.2376375|25.510218496892069|35950.003921104326|0.050022737669187099|148652 
+duckdb: A|F|3790435.0|5345870014.559984|5078702008.467306|5281658051.968555|25.49271288007694|35953.849459333935|0.049973770403613796|148687 N|F|96445.0|135256465.87999997|128376536.18829986|133621263.40460196|25.623007438894792|35934.2364187035|0.05075717321997881|3764 N|O|7403621.0|10437108238.40008|9914563048.05113|10311224516.949764|25.494826048478462|35940.826655923025|0.05002827164197727|290397 R|F|3792145.0|5344039982.879993|5076606804.831707|5280009431.237633|25.51021849689207|35950.00392110428|0.05002273766920157|148652 
+psql: A|F|3790435|5345870014.560011|5078702008.467264|5281658051.968626|25.49271288007694|35953.84945933411|0.04997377040365341|148687 N|F|96445|135256465.8799999|128376536.18829963|133621263.404602|25.623007438894792|35934.236418703484|0.05075717321997898|3764 N|O|7403621|10437108238.400122|9914563048.050932|10311224516.94957|25.494826048478462|35940.82665592317|0.05002827164200096|290397 R|F|3792145|5344039982.880072|5076606804.831667|5280009431.237636|25.51021849689207|35950.003921104806|0.050022737669241236|148652 
+-- Q6
+sqlite3: 11496620.141800001 
+duckdb: 11496620.141800003 
+psql: 11496620.141800048 
+== one process per run, 20 runs each after 3 warm-ups
+Benchmark 1: sqlite3, Q1
+  Time (mean ± σ):     662.0 ms ±   3.8 ms    [User: 595.1 ms, System: 66.6 ms]
+  Range (min … max):   657.3 ms … 674.5 ms    20 runs
+ 
+Benchmark 2: duckdb, Q1
+  Time (mean ± σ):      76.3 ms ±   1.0 ms    [User: 74.8 ms, System: 18.6 ms]
+  Range (min … max):    75.2 ms …  79.4 ms    20 runs
+ 
+Benchmark 3: psql, Q1
+  Time (mean ± σ):     285.9 ms ±   4.1 ms    [User: 26.7 ms, System: 7.9 ms]
+  Range (min … max):   281.6 ms … 298.7 ms    20 runs
+ 
+Benchmark 4: sqlite3, Q6
+  Time (mean ± σ):      83.6 ms ±   1.5 ms    [User: 59.5 ms, System: 23.9 ms]
+  Range (min … max):    82.2 ms …  88.4 ms    20 runs
+ 
+Benchmark 5: duckdb, Q6
+  Time (mean ± σ):      60.5 ms ±   0.7 ms    [User: 50.6 ms, System: 17.6 ms]
+  Range (min … max):    59.6 ms …  61.8 ms    20 runs
+ 
+Benchmark 6: psql, Q6
+  Time (mean ± σ):     113.4 ms ±   1.7 ms    [User: 25.8 ms, System: 8.2 ms]
+  Range (min … max):   110.4 ms … 116.3 ms    20 runs
+ 
+Summary
+  duckdb, Q6 ran
+    1.26 ± 0.02 times faster than duckdb, Q1
+    1.38 ± 0.03 times faster than sqlite3, Q6
+    1.87 ± 0.03 times faster than psql, Q6
+    4.72 ± 0.08 times faster than psql, Q1
+   10.94 ± 0.13 times faster than sqlite3, Q1
+sqlite3, Q1: n=20 median 660.861 ms, min 657.310, max 674.549, mean 662.041
+duckdb, Q1: n=20 median 76.059 ms, min 75.220, max 79.413, mean 76.311
+psql, Q1: n=20 median 284.937 ms, min 281.580, max 298.672, mean 285.890
+sqlite3, Q6: n=20 median 83.018 ms, min 82.207, max 88.405, mean 83.592
+duckdb, Q6: n=20 median 60.490 ms, min 59.558, max 61.822, mean 60.535
+psql, Q6: n=20 median 113.446 ms, min 110.446, max 116.347, mean 113.395
+== inside one session, 3 warm-ups then 20 runs each
+sqlite3 .timer, Q1: n=20 median 655.748 ms, min 649.275, max 666.685
+duckdb .timer, Q1: n=20 median 19.000 ms, min 19.000, max 22.000
+psql \timing, Q1: n=20 median 218.804 ms, min 213.563, max 224.333
+sqlite3 .timer, Q6: n=20 median 79.996 ms, min 78.806, max 81.199
+duckdb .timer, Q6: n=20 median 6.000 ms, min 6.000, max 7.000
+psql \timing, Q6: n=20 median 55.592 ms, min 52.310, max 58.712
+== the files after timing
+3129903045 83238912 lineitem.db
+3538397778 32 lineitem.db-wal
+677082142 47460352 posts.duckdb
+2079392054 160681984 ref.sqlite
+== done
+== the script
+$ cat t23.sh
+#!/bin/bash
+# Verifier's reference timings for chapter 23's LINUX-TIMING on dbv18
+# (n2-standard-2, files on the Local SSD at /mnt/ssd, ext4): chapter
+# 19's 19.10 timings repeated for Q1 and Q6 only, as t19.sh did them on
+# dbv14 (results/raw/ch19-timing-dbv14.txt). The data: the social and
+# lineitem examples of the ch23 tree (the same 249,841 posts and
+# 599,749 lines as chapter 19), written to /mnt/ssd/ref23 with their
+# TSV files, loaded as chapter 19's run.sh loads them: SQLite 3.54.1
+# from social-sqlite.sql and sqlite-load.sql, DuckDB 2.0.1 from
+# duckdb.sql (default threads = 2 vCPUs), PostgreSQL 19 from pg.sql
+# (max_parallel_workers_per_gather = 0 as pg.sql sets it). Each system's
+# text of Q1 and Q6 (sqlite.sql's, duckdb.sql's, pg.sql's = SQLite's).
+# One process per run (sqlite3, duckdb, psql: start, open or connect,
+# compile, run, close), hyperfine -N, 3 warm-ups, 20 runs; then inside
+# one session (.timer on, \timing), 3 warm-ups then 20 runs each.
+set -e
+C=$HOME/code/platodb
+T=$C/target/release
+DUCK=$HOME/duckdb/duckdb
+R=/mnt/ssd/ref23
+DB=ch23t
+export PGOPTIONS='-c max_parallel_workers_per_gather=0'
+PSQL="psql -X -q -At -d $DB"
+Q=$HOME/q23
+rm -rf "$R" "$Q"; mkdir -p "$R" "$Q"
+echo "== machine"
+nproc; lscpu | grep 'Model name'; free -m | head -2
+findmnt -no SOURCE,TARGET,FSTYPE --target "$R"
+hyperfine --version; sqlite3 --version | cut -d' ' -f1-2; psql --version
+$DUCK -no-agent --version
+cd "$R"
+echo "== the data: the social and lineitem examples, as chapter 19's run.sh"
+$T/examples/social social.db 100000 . 2>&1 | tail -1
+$T/examples/lineitem lineitem.db 150000 . 2>&1 | tail -2
+wc -l posts.tsv lineitem.tsv
+sqlite3 ref.sqlite < social-sqlite.sql > /dev/null
+sqlite3 ref.sqlite < "$HOME/code/ch19-columns/sqlite-load.sql"
+$DUCK -no-agent posts.duckdb < "$HOME/code/ch19-columns/duckdb.sql" > "$Q/duck-load.txt" 2>&1
+grep -c . "$Q/duck-load.txt"
+sudo -u postgres psql -X -q -c "DO \$\$BEGIN CREATE ROLE \"$USER\" SUPERUSER LOGIN; EXCEPTION WHEN duplicate_object THEN NULL; END\$\$"
+sudo -u postgres dropdb --if-exists $DB
+sudo -u postgres createdb -O "$USER" $DB
+psql -X -q -d $DB -f "$HOME/code/ch19-columns/pg.sql" > "$Q/pg-load.txt" 2>&1
+grep -c . "$Q/pg-load.txt"
+$PSQL -c "SELECT version()"
+$PSQL -c "SELECT name, setting FROM pg_settings WHERE name IN ('shared_buffers', 'work_mem', 'jit', 'max_parallel_workers_per_gather') ORDER BY 1"
+$PSQL -c "SELECT relname, pg_relation_size(oid) / 8192 FROM pg_class WHERE relname IN ('posts', 'lineitem') ORDER BY 1"
+
+# The questions, in each system's text (as t19.sh: q6 = Q1, q7 = Q6).
+cat > "$Q/s.txt" <<'EOF'
+SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price, sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order FROM lineitem WHERE l_shipdate <= '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus;
+SELECT sum(l_extendedprice * l_discount) AS revenue FROM lineitem WHERE l_shipdate >= '1994-01-01 00:00:00' AND l_shipdate < '1995-01-01 00:00:00' AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0;
+EOF
+cat > "$Q/d.txt" <<'EOF'
+SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price, sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus;
+SELECT sum(l_extendedprice * l_discount) AS revenue FROM lineitem WHERE l_shipdate >= TIMESTAMP '1994-01-01 00:00:00' AND l_shipdate < TIMESTAMP '1995-01-01 00:00:00' AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0;
+EOF
+cp "$Q/s.txt" "$Q/g.txt"
+for i in 1 2; do
+  sed -n "${i}p" "$Q/s.txt" > "$Q/s$i.sql"
+  sed -n "${i}p" "$Q/d.txt" > "$Q/d$i.sql"
+  sed -n "${i}p" "$Q/g.txt" > "$Q/g$i.sql"
+done
+NAME=(x Q1 Q6)
+
+echo "== the files before timing"
+cksum lineitem.db* posts.duckdb ref.sqlite
+
+echo "== the answers before timing"
+for i in 1 2; do
+  echo "-- ${NAME[$i]}"
+  echo "sqlite3: $(sqlite3 ref.sqlite ".read $Q/s$i.sql" | tr '\n' ' ')"
+  echo "duckdb: $($DUCK -no-agent -list -noheader posts.duckdb ".read $Q/d$i.sql" | tr '\n' ' ')"
+  echo "psql: $($PSQL -f "$Q/g$i.sql" | tr '\n' ' ')"
+done
+
+summ() {
+  python3 - "$1" <<'PY'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}, mean {statistics.mean(t):.3f}")
+PY
+}
+hf() {
+  name=$1; warm=$2; runs=$3; shift 3
+  hyperfine -N --warmup "$warm" --runs "$runs" --style basic \
+    --export-json "$Q/$name.json" "$@" 2>&1
+  summ "$Q/$name.json"
+}
+
+echo "== one process per run, 20 runs each after 3 warm-ups"
+A=()
+for i in 1 2; do
+  A+=(-n "sqlite3, ${NAME[$i]}" "sqlite3 $R/ref.sqlite '.read $Q/s$i.sql'")
+  A+=(-n "duckdb, ${NAME[$i]}" "$DUCK -no-agent posts.duckdb '.read $Q/d$i.sql'")
+  A+=(-n "psql, ${NAME[$i]}" "$PSQL -f $Q/g$i.sql")
+done
+hf others 3 20 "${A[@]}"
+
+cat > "$Q/med.py" <<'PY'
+import re, statistics, sys
+label, scale, pat = sys.argv[1], float(sys.argv[2]), sys.argv[3]
+t = [float(m.group(1)) * scale for m in map(re.compile(pat).search, sys.stdin) if m]
+t = t[3:]
+print(f"{label}: n={len(t)} median {statistics.median(t):.3f} ms, min {min(t):.3f}, max {max(t):.3f}")
+PY
+med() { python3 "$Q/med.py" "$@"; }
+echo "== inside one session, 3 warm-ups then 20 runs each"
+for i in 1 2; do
+  { echo ".timer on"; for k in $(seq 23); do cat "$Q/s$i.sql"; done; } |
+    sqlite3 ref.sqlite | med "sqlite3 .timer, ${NAME[$i]}" 1000 '^Run Time: real ([0-9.]+)'
+  { echo ".timer on"; for k in $(seq 23); do cat "$Q/d$i.sql"; done; } |
+    $DUCK -no-agent -list posts.duckdb | med "duckdb .timer, ${NAME[$i]}" 1000 '^Run Time \(s\): real ([0-9.]+)'
+  { echo "\\timing on"; for k in $(seq 23); do cat "$Q/g$i.sql"; done; } |
+    psql -X -d $DB | med "psql \\timing, ${NAME[$i]}" 1 '^Time: ([0-9.]+) ms'
+done
+
+echo "== the files after timing"
+cksum lineitem.db* posts.duckdb ref.sqlite
+sudo -u postgres dropdb $DB
+echo "== done"
+#### the build without the feature jit against the one with it (JIT off); clippy for x86_64-apple-darwin without platodb-jit (~/t23c.sh)
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 19:04 UTC
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+platodb 0.1.0
+Benchmark 1: without jit, ch19 plan
+  Time (mean ± σ):      4.854 s ±  0.059 s    [User: 4.761 s, System: 0.092 s]
+  Range (min … max):    4.801 s …  5.063 s    20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+Benchmark 2: with jit, off, ch19 plan
+  Time (mean ± σ):      4.842 s ±  0.115 s    [User: 4.747 s, System: 0.092 s]
+  Range (min … max):    4.770 s …  5.229 s    20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+Benchmark 3: without jit, this plan
+  Time (mean ± σ):      3.116 s ±  0.058 s    [User: 3.079 s, System: 0.034 s]
+  Range (min … max):    3.070 s …  3.315 s    20 runs
+Benchmark 4: with jit, off, this plan
+  Time (mean ± σ):      3.072 s ±  0.065 s    [User: 3.036 s, System: 0.035 s]
+  Range (min … max):    3.032 s …  3.325 s    20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+Summary
+  with jit, off, this plan ran
+    1.01 ± 0.03 times faster than without jit, this plan
+    1.58 ± 0.05 times faster than with jit, off, ch19 plan
+    1.58 ± 0.04 times faster than without jit, ch19 plan
+without jit, ch19 plan: n=20 median 4834.167 ms, min 4801.077, max 5063.013
+with jit, off, ch19 plan: n=20 median 4799.982 ms, min 4769.999, max 5228.521
+without jit, this plan: n=20 median 3092.058 ms, min 3070.131, max 3314.968
+with jit, off, this plan: n=20 median 3051.842 ms, min 3032.456, max 3325.216
+$ cargo clippy -q --locked --workspace --exclude platodb-jit --all-targets --target x86_64-apple-darwin -- -D warnings
+[exit 0]
+== done
+== the script
+$ cat t23c.sh
+#!/bin/bash
+# Verifier's pass 3 on dbv18: does the build with the JIT cost the
+# interpreter anything? Q1 on the rows (PLATODB_COLUMNS=off), chapter
+# 19's plan and this chapter's, by the command line built without the
+# feature jit (run.sh's copy, platodb-without-jit) and by the one built
+# with it, PLATODB_JIT=off; hyperfine -N, 3 warm-ups, 20 runs, as
+# timing.sh. Then clippy for x86_64-apple-darwin without the crates that
+# pull in wasmtime.
+cd /mnt/ssd/ch23
+P=$HOME/code/platodb/target/release/platodb
+Q1=$(grep -v '^--' $HOME/code/ch19-columns/tpch.sql | sed -n 1p)
+"$P" --version; ./platodb-without-jit --version
+hyperfine -N -w 3 -r 20 --style basic --output null --export-json $HOME/t23c.json \
+  -n "without jit, ch19 plan" "env PLATODB_COLUMNS=off PLATODB_DISABLE=hashagg ./platodb-without-jit sql lineitem.db \"$Q1\"" \
+  -n "with jit, off, ch19 plan" "env PLATODB_COLUMNS=off PLATODB_DISABLE=hashagg PLATODB_JIT=off $P sql lineitem.db \"$Q1\"" \
+  -n "without jit, this plan" "env PLATODB_COLUMNS=off ./platodb-without-jit sql lineitem.db \"$Q1\"" \
+  -n "with jit, off, this plan" "env PLATODB_COLUMNS=off PLATODB_JIT=off $P sql lineitem.db \"$Q1\"" 2>&1
+python3 - $HOME/t23c.json <<'PY'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}")
+PY
+cd $HOME/code/platodb
+echo "\$ cargo clippy -q --locked --workspace --exclude platodb-jit --all-targets --target x86_64-apple-darwin -- -D warnings"
+cargo clippy -q --locked --workspace --exclude platodb-jit --all-targets --target x86_64-apple-darwin -- -D warnings 2>&1 | grep -E "^error|warning: unused|^warning" | head -5
+echo "[exit ${PIPESTATUS[0]}]"
+echo "== done"
+#### chapter 19's plan of Q1: the command line of tag ch22 against chapter 23's (~/t23d.sh)
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 19:05 UTC
+-- tag ch22:
+4 rows, 0 changes, 42037958 instructions, 1860220 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+-- tag ch23, PLATODB_DISABLE=hashagg PLATODB_JIT=off:
+4 rows, 0 changes, 42037958 instructions, 1860220 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+Benchmark 1: tag ch22
+  Time (mean ± σ):      4.203 s ±  0.063 s    [User: 4.109 s, System: 0.092 s]
+  Range (min … max):    4.150 s …  4.451 s    20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+Benchmark 2: tag ch23, hashagg disabled, JIT off
+  Time (mean ± σ):      4.842 s ±  0.083 s    [User: 4.746 s, System: 0.094 s]
+  Range (min … max):    4.771 s …  5.091 s    20 runs
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+Summary
+  tag ch22 ran
+    1.15 ± 0.03 times faster than tag ch23, hashagg disabled, JIT off
+tag ch22: n=20 median 4185.286 ms, min 4150.451, max 4450.733
+tag ch23, hashagg disabled, JIT off: n=20 median 4810.342 ms, min 4770.728, max 5090.860
+== done
+== the script
+$ cat t23d.sh
+#!/bin/bash
+# Verifier's pass 4 on dbv18: chapter 19's plan of Q1 on the rows took
+# 4,054 ms on dbv14 (results/raw/ch19-timing-dbv14.txt) and about 4,820
+# here. Is that this VM or chapter 23's interpreter? The command line of
+# tag ch22 (c9d5feb, no group table, no JIT), built here in release, and
+# chapter 23's with PLATODB_JIT=off and PLATODB_DISABLE=hashagg, the same
+# plan (591504 pairs sorted in 16 runs), the same file; hyperfine -N,
+# 3 warm-ups, 20 runs.
+set -e
+mkdir -p /mnt/ssd/p22 && tar -xzf ~/p22.tgz -C /mnt/ssd/p22
+cd /mnt/ssd/p22/platodb
+cargo build -q --locked --release -p platodb-cli
+P22=/mnt/ssd/p22/platodb/target/release/platodb
+P23=$HOME/code/platodb/target/release/platodb
+cd /mnt/ssd/ch23
+Q1=$(grep -v '^--' $HOME/code/ch19-columns/tpch.sql | sed -n 1p)
+echo "-- tag ch22:"; PLATODB_COLUMNS=off PLATODB_PAGES=1 $P22 sql lineitem.db "$Q1" 2>&1 | tail -1
+echo "-- tag ch23, PLATODB_DISABLE=hashagg PLATODB_JIT=off:"; PLATODB_COLUMNS=off PLATODB_DISABLE=hashagg PLATODB_JIT=off PLATODB_PAGES=1 $P23 sql lineitem.db "$Q1" 2>&1 | tail -1
+hyperfine -N -w 3 -r 20 --style basic --output null --export-json $HOME/t23d.json \
+  -n "tag ch22" "env PLATODB_COLUMNS=off $P22 sql lineitem.db \"$Q1\"" \
+  -n "tag ch23, hashagg disabled, JIT off" "env PLATODB_COLUMNS=off PLATODB_DISABLE=hashagg PLATODB_JIT=off $P23 sql lineitem.db \"$Q1\"" 2>&1
+python3 - $HOME/t23d.json <<'PY'
+import json, statistics, sys
+for r in json.load(open(sys.argv[1]))["results"]:
+    t = sorted(x * 1000 for x in r["times"])
+    print(f"{r['command']}: n={len(t)} median {statistics.median(t):.3f} ms,"
+          f" min {t[0]:.3f}, max {t[-1]:.3f}")
+PY
+echo "== done"
+#### the quoting finding: timing.sh's time_it as tagged, one run with its output shown
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 18:02 UTC
+$ hyperfine -N -r 1 --show-output "env $*"   (as time_it builds it)
+Benchmark 1: env PLATODB_COLUMNS=off PLATODB_JIT=off /home/user/code/platodb/target/release/platodb sql lineitem.db SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price, sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus
+error 42601: syntax error at or near ":"
+LINE 1: SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price, sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order FROM lineitem WHERE l_shipdate <= TIMESTAMP 1998-09-02 00:00:00 GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus
+                                                                                                                                                                                                                                                                                                                                                                                                                                  ^
+platodb: 1 statement failed
+Error: Command terminated with non-zero exit code: 1. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
+[exit 0]

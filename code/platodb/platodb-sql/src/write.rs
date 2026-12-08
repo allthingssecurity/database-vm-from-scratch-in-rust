@@ -464,6 +464,11 @@ fn row_key(g: &mut Gen, s: &Schema, sc: &mut Scan) -> u32 {
         return k;
     }
     if sc.covering.is_some() {
+        // Chapter 24: read the key columns from the index entry first.
+        // UPDATE's first pass, which only collects keys (the Halloween
+        // problem, chapter 14), had not read them: the keys it collected
+        // were all NULL, found no row, and the UPDATE changed nothing.
+        query::load(g, s, sc, &s.table.key);
         let regs: Vec<u32> = s
             .table
             .key

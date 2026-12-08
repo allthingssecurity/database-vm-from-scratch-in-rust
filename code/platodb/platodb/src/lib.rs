@@ -2248,7 +2248,21 @@ impl Statement<'_> {
             let p = self.db.pager.borrow();
             let was = p.txn();
             let r = if write { p.begin_write() } else { p.begin() };
-            r.is_ok().then_some(was)
+            match r {
+                Ok(()) => Some(was),
+                // The program's own `begin` waits or refuses as it should,
+                // and names its instruction (a read-only file, chapter 21).
+                Err(
+                    StoreError::Busy { .. }
+                    | StoreError::Snapshot
+                    | StoreError::ReadOnly,
+                ) => None,
+                // Chapter 24: any other failure (a disk that failed, a
+                // page that does not check) is the statement's error. Left
+                // to the program's `begin`, it showed only as "an earlier
+                // write or sync failed": the first error was lost.
+                Err(e) => return Err(e.into()),
+            }
         };
         let Some(was) = opened else {
             return Ok(());

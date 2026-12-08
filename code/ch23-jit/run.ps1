@@ -69,7 +69,7 @@ function Tpch {
     '-- this plan, interpreted'
     $off = Env-Run @{PLATODB_JIT='off'; PLATODB_PAGES='1'} { & $P sql lineitem.db $q }
     $off | Select-Object -Last 1
-    '-- this plan, compiled after 40,000 instructions (the default)'
+    '-- this plan, compiled after 60,000 instructions (the default)'
     $jit = Env-Run @{PLATODB_TRACE='jit'; PLATODB_PAGES='1'} { & $P sql lineitem.db $q }
     $jit | Where-Object { "$_" -notmatch '^\(|^columns' }
     $a = ($off | Where-Object { "$_" -match '^\(' }) -join "`n"

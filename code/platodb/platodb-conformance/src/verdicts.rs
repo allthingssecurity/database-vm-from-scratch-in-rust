@@ -249,3 +249,11 @@ pub fn report(name: &str, t: &Tally) -> String {
     );
     s
 }
+
+/// Chapter 24: one program judged as `--verdicts` judges each, for the
+/// fuzzer: run without the verifier, then, if it verifies, with it. An
+/// error means the verifier proved something false (the two runs differ
+/// or a run took more steps than the bound). A panic anywhere is a bug.
+pub fn judge_one(p: &Program) -> Result<(), String> {
+    judge(p, "fuzz", &mut Tally::default(), &mut String::new())
+}

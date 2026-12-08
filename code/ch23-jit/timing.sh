@@ -11,7 +11,7 @@
 # chapter 19's plan interpreted (PLATODB_DISABLE=hashagg, PLATODB_JIT=off),
 # chapter 23's plan interpreted, compiled before the first instruction
 # (always, which includes compiling), and the default (compiled after
-# 40,000 instructions). Then sum.pasm interpreted and compiled, and
+# 60,000 instructions). Then sum.pasm interpreted and compiled, and
 # `cost --time` for sum.pasm and q1.pasm: compile and instance times,
 # nanoseconds an instruction both ways, and the break-even point.
 set -e

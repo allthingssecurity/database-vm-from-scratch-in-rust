@@ -1,0 +1,1064 @@
+# Verification of chapter 23 on lab VM dbv18 (fresh n2-standard-2 + one Local SSD, x86-64, made with code/lab/ssd-vm.sh dbv18 and set up as in chapter 2 with setup-vm.sh/inside-vm-setup.sh: rustup 1.100.1, both wasm targets, wasmtime 51.0.0, SQLite 3.54.1 and PostgreSQL 19.0; the sqlite.org zip was downloaded on the Mac, its SHA3-256 checked (555635de...416f, as inside-vm-setup.sh expects), and copied to the VM first with copy-to.sh; setup ran clean; DuckDB 2.0.1 from https://install.duckdb.org/v2.0.1/duckdb-cli-linux-amd64.tar.gz as in chapter 19; chapter 20's install.sh ran clean on the fresh VM: Node.js v26.14.0 from nodejs.org, Playwright 1.65.2, Chromium 159.0.8154.6, Firefox 159.0, WebKit 27.2). ~/code is a link to /mnt/ssd/code (Local SSD). Tag ch23 (dc137a3) checked out in a worktree and pushed fresh with code/lab/push.sh dbv18 platodb ch23-jit. For the clippy targets the chapter names, rustup target add x86_64-pc-windows-msvc x86_64-apple-darwin (verifier's addition). Nothing in README.md was missing on the fresh machine. Pass 1 (~/v23.sh under flock, setsid nohup, log ~/ch23.log): fmt clean; clippy -D warnings clean for the workspace natively and for wasm32-wasip2, wasm32-unknown-unknown and x86_64-pc-windows-msvc, for platodb-cli and platodb-conformance with the feature jit, for platodb with capi, for platodb-web (wasm32-unknown-unknown) with suite and jit; for x86_64-apple-darwin the workspace check stops in wasmtime 51.0.1's build script, which compiles a C file with the target's C compiler and passes Apple's -arch flag to Ubuntu's cc (a cross-compiling limit of this Linux host, not a platodb finding; the Mac checks that target natively); without platodb-jit the workspace is clean for x86_64-apple-darwin (pass 3). build.sh exit 0: 189 tests pass, 0 failed, 0 ignored (platodb-jit: the suite program test and 500 random programs; platodb-conformance/tests/suite.rs with group_tables_and_top_n_give_the_same_results). run.sh with BROWSERS="chromium firefox webkit" WORK=/mnt/ssd/ch23: exit 0, its 135 lines identical to results/raw/ch23-run-mac.txt (header, command and exit lines left out) apart from (a) the command line's sizes, 4641320 bytes without the JIT and 20327072 with it (Mac, arm64: 3989328 and 15134080) and (b) Firefox's runs, which the Mac could not do: so matched exactly: sum.pasm 4000005 instructions, 4000004 compiled, entered once, 822 bytes, 364 WebAssembly instructions, the fuel error at instruction 4 both ways; the suite 43 files, 833 cases, all pass, transcript 3714 lines, crc32c 3973799b, interpreted and compiled natively (Cranelift's x86-64 backend here, aarch64 on the Mac) with the same JIT totals, 406 programs, 133627 of 242743 instructions compiled, 24048 entries; the wasm32-wasip2 build the same lines; random programs seed 23: 10000, 0 rejected, 0 differing, 5567 errors, 491 out of fuel, 316171 instructions, 274195 compiled, 35075 entries; Q1 42037958 / 591504 pairs in 16 runs / 11557 pages each way -> 31390953 / 4 groups / 214014 lookups, 23669052 compiled (entered 1782208 times) at the threshold 10,000, rows bit for bit; Q6 5459808, 2445203 compiled; the column copy 39632471 -> 28985466 and 95403; the top three texts 2165332 -> 1666349, 61 pairs dropped; the browser suite module 1429627 bytes; Chromium, Firefox and WebKit each with jit=always and off: 833 cases, all pass, the native transcript's bytes (cksum 3637246798 for all nine transcripts), the same JIT totals. platodb-web without and with the feature jit: 1281275 and 1384238 bytes, as on the Mac. README's More commands: wat (376 lines, the listing of 23.7 as printed there), diff 100000 7 (100000 the same, 0 differing), cost, the trace query. FINDING 1: timing.sh could not time anything (hyperfine -N strips the quotes of the query's TIMESTAMP literals; every platodb command failed with 42601; shown below and in results/raw/ch23-timing-dbv18.txt). FINDING 2: cost --time put the break-even point at 38145 instructions (37420 in a second run), far from the placeholder 10,000: the default threshold became 40,000. Both fixed in commit 962a025 on top of tag ch23 (tag moved; the same change on main as 873c815): timing.sh (the query in double quotes), platodb-jit/src/lib.rs (AFTER = 40_000), spec 13.6, run.sh/run.ps1/README.md/timing.sh texts. Pass 2 (~/v23b.sh, the fixed tree pushed): fmt and clippy clean, build.sh 189 passed, run.sh exit 0 with all three browsers, identical to pass 1 except the four lineitem default runs (after 40000 instructions: Q1 rows 23646424 compiled, entered 1780503; Q6 rows 2431660, 606683; Q1 copy 22446082, 1181393; Q6 copy 33151, 6631; rows bit for bit) and their labels; then timing.sh again. check-listings.py on the Mac: ch23-jit.md (main's, edited) against the fixed ch23 tree, 1 chapter(s), 0 listing problem(s). Every What we learned bullet backed: Q1's 591504 pairs and 42 million instructions and the group table's plan line with ANALYZE's estimate; the top-N lines; the JIT natively and in three browsers from one code generator, wasmparser validation in platodb-jit/tests/suite.rs; the suite, 10000 random programs and three browsers with no difference; the timings in results/raw/ch23-timing-dbv18.txt. Not done here: the earlier chapters' run.sh on this build (chapter 23 only).
+#### setup: code/lab/setup-vm.sh dbv18 (its output; the sqlite.org zip copied first)
+dbv18 is up
+kernel 7.0.0-1021-gcp
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+wasm32-unknown-unknown wasm32-wasip2 x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+psql (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+3.54.1 2026-10-16
+psycopg 3.1.17
+fio-3.36
+perf version 7.0.14
+#### DuckDB 2.0.1, the two clippy targets and chapter 20's install.sh (record.sh; Playwright's download progress bars left out)
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 17:28 UTC
+$ rustup target add x86_64-pc-windows-msvc x86_64-apple-darwin
+info: downloading 2 components
+$ DuckDB 2.0.1 from https://install.duckdb.org/v2.0.1/duckdb-cli-linux-amd64.tar.gz into ~/duckdb
+v2.0.1 (Cyanoptera) 8d78114e90
+$ cd ~/code/ch20-browser && ./install.sh
+Firefox 159.0 (playwright firefox v1572) downloaded to /home/user/.cache/ms-playwright/firefox-1572
+Downloading WebKit 27.2 (playwright webkit v2388) from https://cdn.playwright.dev/dbazure/download/playwright/builds/webkit/2388/webkit-ubuntu-24.04.zip
+WebKit 27.2 (playwright webkit v2388) downloaded to /home/user/.cache/ms-playwright/webkit-2388
+Version 1.65.2
+(only install.sh's last 25 lines were kept, and the exit line above came out unexpanded; install.sh runs under set -e and reached its last command, npx playwright --version; node v26.14.0 in pass 1's tools)
+#### pass 1: ~/ch23.log (the script ~/v23.sh, listed at the end)
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 18:03 UTC
+== machine
+$ nproc; lscpu | grep "Model name"; free -m | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code
+2
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         698        1980          20        5581        7235
+Ubuntu 24.04.5 LTS
+x86_64
+/dev/nvme0n1 /mnt/ssd ext4
+/mnt/ssd/code
+[exit 0]
+== tools
+$ rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; node --version; (cd ~/code/ch20-browser && npx playwright --version); hyperfine --version
+rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+1.100.1-x86_64-unknown-linux-gnu (overridden by '/mnt/ssd/code/platodb/rust-toolchain.toml')
+wasm32-unknown-unknown wasm32-wasip2 x86_64-apple-darwin x86_64-pc-windows-msvc x86_64-unknown-linux-gnu 
+wasmtime 51.0.0 (32656dc48 2026-11-20)
+v26.14.0
+Version 1.65.2
+hyperfine 1.18.0
+[exit 0]
+== cargo fmt --all --check
+$ cargo fmt --all --check
+[exit 0]
+== cargo clippy -D warnings, the targets and features the chapter names
+$ cargo clippy -q --locked --workspace --all-targets  -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target wasm32-wasip2 -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target wasm32-unknown-unknown -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets --target x86_64-apple-darwin -- -D warnings
+error: failed to run custom build command for `wasmtime v51.0.1`
+
+Caused by:
+  process didn't exit successfully: `/mnt/ssd/code/platodb/target/debug/build/wasmtime/d915051a774bac85/out/build_script_build` (exit status: 1)
+  --- stdout
+  cargo:rerun-if-changed=build.rs
+  cargo:rustc-check-cfg=cfg(asan)
+  cargo:rustc-check-cfg=cfg(has_native_signals)
+  cargo:rustc-cfg=has_native_signals
+  cargo:rustc-check-cfg=cfg(has_virtual_memory)
+  cargo:rustc-cfg=has_virtual_memory
+  cargo:rustc-check-cfg=cfg(has_custom_fiber)
+  cargo:rustc-check-cfg=cfg(has_custom_sync)
+  cargo:rustc-check-cfg=cfg(has_host_compiler_backend)
+  cargo:rustc-cfg=has_host_compiler_backend
+  cargo:rustc-check-cfg=cfg(gc_zeal)
+  cargo:rerun-if-changed=src/runtime/vm/helpers.c
+  cargo:rerun-if-env-changed=CC_FORCE_DISABLE
+  CC_FORCE_DISABLE = None
+  cargo:rerun-if-env-changed=CC_x86_64-apple-darwin
+  CC_x86_64-apple-darwin = None
+  cargo:rerun-if-env-changed=CC_x86_64_apple_darwin
+  CC_x86_64_apple_darwin = None
+  cargo:rerun-if-env-changed=TARGET_CC
+  TARGET_CC = None
+  cargo:rerun-if-env-changed=CC
+  CC = None
+  cargo:rerun-if-env-changed=CROSS_COMPILE
+  CROSS_COMPILE = None
+  cargo:rerun-if-env-changed=CC_ENABLE_DEBUG_OUTPUT
+  cargo:rerun-if-env-changed=CPATH
+  cargo:rerun-if-env-changed=C_INCLUDE_PATH
+  cargo:rerun-if-env-changed=CPLUS_INCLUDE_PATH
+  cargo:rerun-if-env-changed=OBJC_INCLUDE_PATH
+  cargo:rerun-if-env-changed=OBJCPLUS_INCLUDE_PATH
+  cargo:rerun-if-env-changed=COMPILER_PATH
+  cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH
+  cargo:rerun-if-env-changed=GCC_EXEC_PREFIX
+  cargo:rerun-if-env-changed=DEVELOPER_DIR
+  cargo:rerun-if-env-changed=TOOLCHAINS
+  cargo:rerun-if-env-changed=SDKROOT
+  cargo:rerun-if-env-changed=RC_DEBUG_OPTIONS
+  cargo:rerun-if-env-changed=RC_DEBUG_PREFIX_MAP
+  cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET
+  cargo:rerun-if-env-changed=CRATE_CC_NO_DEFAULTS
+  CRATE_CC_NO_DEFAULTS = None
+  CRATE_CC_NO_DEFAULTS = None
+  MACOSX_DEPLOYMENT_TARGET = None
+  cargo:rerun-if-env-changed=CC_ENABLE_DEBUG_OUTPUT
+  cargo:rerun-if-env-changed=CPPFLAGS
+  CPPFLAGS = None
+  cargo:rerun-if-env-changed=TARGET_CPPFLAGS
+  TARGET_CPPFLAGS = None
+  cargo:rerun-if-env-changed=CPPFLAGS_x86_64_apple_darwin
+  CPPFLAGS_x86_64_apple_darwin = None
+  cargo:rerun-if-env-changed=CPPFLAGS_x86_64-apple-darwin
+  CPPFLAGS_x86_64-apple-darwin = None
+  cargo:rerun-if-env-changed=CFLAGS
+  CFLAGS = None
+  cargo:rerun-if-env-changed=TARGET_CFLAGS
+  TARGET_CFLAGS = None
+  cargo:rerun-if-env-changed=CFLAGS_x86_64_apple_darwin
+  CFLAGS_x86_64_apple_darwin = None
+  cargo:rerun-if-env-changed=CFLAGS_x86_64-apple-darwin
+  CFLAGS_x86_64-apple-darwin = None
+  CPPFLAGS = None
+  TARGET_CPPFLAGS = None
+  CPPFLAGS_x86_64_apple_darwin = None
+  CPPFLAGS_x86_64-apple-darwin = None
+  CFLAGS = None
+  TARGET_CFLAGS = None
+  CFLAGS_x86_64_apple_darwin = None
+  CFLAGS_x86_64-apple-darwin = None
+  cargo:warning=cc: error: unrecognized command-line option '-arch'
+  cargo:warning=cc: error: unrecognized command-line option '-mmacosx-version-min=10.7'
+
+  --- stderr
+
+
+  error occurred in cc-rs: command did not execute successfully (status code exit status: 1): "cc" "-O0" "-ffunction-sections" "-fdata-sections" "-fPIC" "-g" "-gdwarf-2" "-fno-omit-frame-pointer" "-m64" "-arch" "x86_64" "-mmacosx-version-min=10.7" "-Wall" "-Wextra" "-DCFG_TARGET_OS_macos" "-DCFG_TARGET_ARCH_x86_64" "-DVERSIONED_SUFFIX=_51_0_1" "-o" "/mnt/ssd/code/platodb/target/x86_64-apple-darwin/debug/build/wasmtime/9d29dbe2513f5e9a/out/8a7984002b869da0-helpers.o" "-c" "src/runtime/vm/helpers.c"
+
+
+[exit 101]
+$ cargo clippy -q --locked -p platodb-cli -p platodb-conformance --all-targets --features jit -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked -p platodb --features capi --all-targets -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked -p platodb-web --target wasm32-unknown-unknown --features "suite jit" -- -D warnings
+[exit 0]
+== ./build.sh
+$ cd /home/user/code/ch23-jit && ./build.sh 2>&1 | grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^ *Checking\|^ *Doc-tests\|^running 0 tests\|^test result: ok. 0 passed\|^$"
+running 4 tests
+test files::tests::import_refuses_what_it_cannot_read ... ok
+test script::tests::plain_and_sql_text ... ok
+test script::tests::timestamp_text_reads_back ... ok
+test files::tests::export_is_the_checkpointed_file ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
+running 8 tests
+test a_limited_scan_has_a_static_bound ... ok
+test errors_name_the_keyspace ... ok
+test every_program_the_front_end_makes_is_verified ... ok
+test prepare_bind_step_column ... ok
+test put_get_delete_through_the_api ... ok
+test the_builder_and_the_text_make_the_same_program ... ok
+test the_text_form_runs_commands ... ok
+test dropping_a_keyspace_frees_its_pages ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+running 4 tests
+test layouts_are_kept_built_and_dropped ... ok
+test the_policy_builds_a_copy_for_scans_and_drops_it_for_writes ... ok
+test the_verifier_keeps_column_cursors_to_their_instructions ... ok
+test a_column_copy_answers_as_the_rows_do ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.26s
+running 5 tests
+test a_driven_walk_seeks_its_start ... ok
+test a_linked_transaction_writes_all_or_nothing ... ok
+test a_paused_statement_reads_one_snapshot_of_every_model ... ok
+test what_cannot_be_linked ... ok
+test walks_among_joins_give_the_rows_of_their_joins ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.78s
+running 2 tests
+test a_walk_pays_fuel_for_every_edge ... ok
+test patterns_give_the_rows_of_their_joins ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.80s
+running 2 tests
+test analyze_writes_platodb_stat ... ok
+test every_join_method_gives_the_same_rows ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 29.38s
+running 7 tests
+test a_failed_insert_changes_nothing ... ok
+test a_statement_in_its_run_holds_the_database ... ok
+test errors_point_into_the_text ... ok
+test parameters_take_their_types_from_where_they_stand ... ok
+test prepared_statements_see_a_new_index_and_indexes_stay_in_step ... ok
+test step_stops_at_each_row ... ok
+test a_spilled_sort_gives_the_same_rows ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+running 10 tests
+test dump::tests::index_names_its_table ... ok
+test dump::tests::csv_fields ... ok
+test shell::tests::modes_print_like_sqlite3 ... ok
+test shell::tests::statements_end_at_a_semicolon_outside_quotes ... ok
+test tests::file_commands ... ok
+test tests::no_arguments_is_help ... ok
+test tests::unknown_argument_is_kept_for_the_message ... ok
+test tests::version_flags ... ok
+test xcrash::tests::the_model_skips_every_seventh ... ok
+test shell::tests::a_session_in_memory ... ok
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+running 3 tests
+test key_bytes ... ok
+test init_then_inspect ... ok
+test one_flipped_bit_in_the_header_is_an_error ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+running 1 test
+test keyspaces_requests_and_check ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+running 2 tests
+test a_damaged_page_is_named ... ok
+test grow_and_measure_the_pool ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+running 2 tests
+test a_hostile_stored_program_is_rejected_at_call ... ok
+test store_and_call ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+running 3 tests
+test kv_put_get_scan_delete ... ok
+test leaf_page_bytes_match_the_conformance_vector ... ok
+test a_seeded_load_has_the_same_shape_everywhere ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.02s
+running 1 test
+test hermitage_in_separate_processes ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+running 2 tests
+test prints_its_version ... ok
+test rejects_an_unknown_argument ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 1 test
+test scan_insert_rotate ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+running 1 test
+test slt::tests::md5_of_rfc_1321_examples ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 5 tests
+test column_copies_give_the_same_results ... ok
+test every_case_gives_the_expected_bytes ... ok
+test group_tables_and_top_n_give_the_same_results ... ok
+test intrinsics_agree_with_their_reference_programs ... ok
+test vm_programs_agree_with_their_reference_programs ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.78s
+running 28 tests
+test chunk::tests::each_encoding_wins_somewhere ... ok
+test chunk::tests::nulls_mixed_types_and_edges ... ok
+test chunk::tests::zone_maps ... ok
+test crc32c::tests::check_value ... ok
+test crc32c::tests::rfc3720_vectors ... ok
+test crc32c::tests::slicing_matches_bytewise_at_every_length_and_split ... ok
+test header::tests::damage_is_reported ... ok
+test header::tests::round_trip ... ok
+test header::tests::versions ... ok
+test json::tests::depth_is_limited ... ok
+test json::tests::layout_of_a_small_object ... ok
+test json::tests::text_round_trip_and_canonical_form ... ok
+test json::tests::validate_refuses_what_encode_never_writes ... ok
+test literal::tests::display_and_parse_round_trip ... ok
+test literal::tests::key_parts ... ok
+test page::tests::header_fields_are_checked ... ok
+test page::tests::one_flipped_bit_is_caught ... ok
+test page::tests::sealed_page_verifies_only_under_its_own_number ... ok
+test value::tests::literals ... ok
+test value::tests::nocase_folds_ascii_only_and_down ... ok
+test value::tests::type_order ... ok
+test value::tests::zeros_and_nans_are_one_value ... ok
+test varint::tests::extremes_round_trip ... ok
+test varint::tests::known_encodings ... ok
+test varint::tests::rejects_bad_input ... ok
+test wal::tests::frame_crc_depends_on_the_chain ... ok
+test wal::tests::header_round_trip_and_damage ... ok
+test chunk::tests::damaged_chunks_are_errors_never_panics ... ok
+test result: ok. 28 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
+running 6 tests
+test equal_values_have_equal_keys ... ok
+test byte_exact_vectors ... ok
+test single_terminator_breaks_descending ... ok
+test two_byte_terminator_survives_descending ... ok
+test users_keys_sort_by_memcmp_as_by_value ... ok
+test memcmp_order_is_value_order ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+running 2 tests
+test headers_and_pages ... ok
+test keys_and_rows ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+running 1 test
+test round_trip_keeps_every_bit ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+running 1 test
+test random_programs_run_the_same_both_ways ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.88s
+running 1 test
+test every_suite_program_compiled_gives_the_same ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.60s
+running 4 tests
+test catalog::tests::index_definitions ... ok
+test catalog::tests::psql_patterns ... ok
+test values::tests::arguments_read_in_both_forms ... ok
+test values::tests::floats_print_as_postgresql_prints_them ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+running 3 tests
+test eight_sessions_commit_at_once ... ok
+test a_block_meets_a_write_conflict ... ok
+test startup_simple_and_extended ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+running 8 tests
+test lexer::tests::a_select_in_tokens ... ok
+test lexer::tests::errors_point_at_the_token ... ok
+test lexer::tests::longest_symbol_quotes_and_comments ... ok
+test parser::tests::a_bare_alias_moves_the_error ... ok
+test parser::tests::comparisons_do_not_chain ... ok
+test parser::tests::precedence_and_associativity ... ok
+test parser::tests::statements_split_at_semicolons_outside_strings ... ok
+test codegen::tests::konst_pools_each_encoding_once_in_first_order ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+running 6 tests
+test damaged_json_text_is_parsed_or_refused_and_programs_verify ... ok
+test damaged_graph_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_graph_statements_parse_back_to_the_same_tree ... ok
+test printed_json_statements_parse_back_to_the_same_tree ... ok
+test damaged_text_is_parsed_or_refused_and_programs_verify ... ok
+test printed_statements_parse_back_to_the_same_tree ... ok
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s
+running 13 tests
+test btree::tests::balance_finds_the_middle ... ok
+test btree::tests::separators ... ok
+test evict::tests::clock_gives_a_second_chance ... ok
+test evict::tests::a_read_once_scan_reuses_one_frame ... ok
+test evict::tests::lru_keeps_the_recent_pages ... ok
+test evict::tests::pinned_frames_are_never_victims ... ok
+test evict::tests::two_q_protects_reused_pages_from_a_scan ... ok
+test node::tests::bad_slots_are_errors ... ok
+test node::tests::insert_remove_and_compact ... ok
+test node::tests::spill_rule ... ok
+test wal::tests::a_reader_sees_the_newest_frame_before_its_mark ... ok
+test wal::tests::a_page_logged_twice_in_a_transaction_takes_one_frame ... ok
+test wal::tests::the_scan_keeps_committed_frames_only ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+running 2 tests
+test a_copy_refuses_rows_of_another_shape ... ok
+test a_copy_keeps_the_rows_of_its_keyspace ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.69s
+running 1 test
+test crashes_lose_nothing_that_was_committed ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.27s
+running 1 test
+test damaged_pages_give_errors_not_panics ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.99s
+running 3 tests
+test limits_are_errors ... ok
+test a_cursor_survives_deletes_under_it ... ok
+test random_operations_match_a_btreemap ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.18s
+running 7 tests
+test a_damaged_read_names_the_page ... ok
+test a_dirty_page_is_stolen_to_the_wal_not_the_file ... ok
+test a_failed_write_is_an_error ... ok
+test page_numbers_are_checked ... ok
+test a_real_file ... ok
+test pages_survive_close_and_reopen ... ok
+test pinned_pages_cannot_be_evicted ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+running 4 tests
+test a_failed_sync_stops_the_pager_and_is_never_retried ... ok
+test a_retried_sync_says_yes_and_the_data_is_gone ... ok
+test a_new_file_needs_its_directory_synced ... ok
+test after_a_failed_sync_and_a_reopen_no_reported_commit_is_lost ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.04s
+running 8 tests
+test a_checkpoint_stops_at_the_oldest_reader ... ok
+test a_reader_keeps_its_snapshot_while_the_writer_commits ... ok
+test a_stale_snapshot_cannot_write ... ok
+test begin_twice_is_an_error ... ok
+test one_writer_at_a_time ... ok
+test rollback_forgets_even_stolen_pages ... ok
+test threads_increment_without_losing_an_update ... ok
+test threads_transfer_and_readers_see_the_same_total ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.74s
+running 1 test
+test wal_bytes_match_the_conformance_vector ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+running 15 tests
+test asm::tests::errors_name_the_line ... ok
+test asm::tests::literals_with_commas_and_semicolons ... ok
+test colscan::tests::the_zone_map_answers_only_when_it_knows ... ok
+test group::tests::groups_keep_their_registers ... ok
+test group::tests::runs_parse ... ok
+test host::tests::splitmix64_reference_values ... ok
+test input::tests::timestamps_from_text ... ok
+test jsonpath::tests::canonical_text ... ok
+test jsonpath::tests::ints_and_floats_compare_exactly ... ok
+test jsonpath::tests::members_elements_and_filters ... ok
+test jsonpath::tests::strict_mode_errors ... ok
+test op::tests::table_is_consistent ... ok
+test sort::tests::spilling_changes_nothing_but_the_counts ... ok
+test verify::tests::witnesses_only_ever_give_type_errors ... ok
+test hash::tests::batches_change_nothing_but_the_passes ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+running 1 test
+test conformance_cases ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.96s
+running 3 tests
+test known_programs_round_trip ... ok
+test damaged_programs ... ok
+test random_programs_round_trip ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.84s
+running 2 tests
+test the_books_programs_verify ... ok
+test verified_and_unverified_runs_agree ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+running 3 tests
+test shell::tests::errors_are_answers_not_panics ... ok
+test shell::tests::a_database_lives_through_close_and_open ... ok
+test shell::tests::kv_and_linked_transactions ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+running 2 tests
+test platodb-store/src/pool.rs - pool::PageRef (line 61) - compile fail ... ok
+test platodb-store/src/pool.rs - pool::PageRef (line 77) - compile fail ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+[exit 0]
+== tests passed, summed
+$ cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"
+189 passed, 0 failed, 0 ignored
+[exit 0]
+$ cargo test --locked -p platodb-jit 2>&1 | grep -E "^test |^test result: ok. [1-9]"
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test random_programs_run_the_same_both_ways ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.50s
+test every_suite_program_compiled_gives_the_same ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.57s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+[exit 0]
+$ cargo test --locked -p platodb-conformance --test suite 2>&1 | grep -E "^test |^test result: ok. [1-9]"
+test column_copies_give_the_same_results ... ok
+test every_case_gives_the_expected_bytes ... ok
+test group_tables_and_top_n_give_the_same_results ... ok
+test intrinsics_agree_with_their_reference_programs ... ok
+test vm_programs_agree_with_their_reference_programs ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.81s
+[exit 0]
+== ./run.sh (BROWSERS="chromium firefox webkit", WORK on the Local SSD)
+$ cd /home/user/code/ch23-jit && BROWSERS="chromium firefox webkit" WORK=/mnt/ssd/ch23 ./run.sh > ~/run23.txt 2>&1; s=$?; cat ~/run23.txt; exit $s
+== platodb with the JIT
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+== sum.pasm: interpreted, then compiled
+created sum.db: 1 page of 4096 bytes
+(333333833333500000)
+1 row, 0 changes, 4000005 instructions
+jit: compiled sum after 0 instructions: 8 of 9 instructions in 2 blocks, 822 bytes of WebAssembly (364 instructions), wasmtime (Cranelift)
+(333333833333500000)
+1 row, 0 changes, 4000005 instructions, 4000004 of them compiled (entered 1 time)
+-- fuel for 1,000 instructions, both ways
+platodb: error 54000: instruction 4 (add r1, r1, r3): the run used up its fuel of 1000 instructions
+platodb: error 54000: instruction 4 (add r1, r1, r3): the run used up its fuel of 1000 instructions
+== the WebAssembly the JIT wrote for sum.pasm (sum.wat)
+;; sum: 8 of 9 instructions compiled, in 2 blocks; 822 bytes, 364 WebAssembly instructions
+376 lines
+== the conformance suite, interpreted, then compiled
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+interpreted and compiled: the same 3714 lines
+== the same suite, wasm32-wasip2 build (interpreted only)
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+native compiled and wasm interpreted: the same lines
+== 10,000 random programs, interpreted and compiled
+random programs: 10000, seed 23
+rejected by the verifier: 0
+the same rows, error and counts both ways: 10000 (5567 ended in an error, 491 of them out of fuel)
+instructions run: 316171, by compiled code: 274195, entries into it: 35075
+programs that ran differently: 0
+== lineitem: Q1 and Q6 derived from TPC-H (chapter 19)
+150000 orders, 599749 lines, 11398831 instructions
+analyzed lineitem (599749 rows)
+-- on the rows
+1 scan lineitem, filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 1799247)
+then group by, in a group table (est 6 groups)
+then order by, in a sorter
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+4 rows, 0 changes, 42037958 instructions, 1860217 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+-- this plan, interpreted
+4 rows, 0 changes, 31390953 instructions, 1860217 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups)
+-- this plan, compiled after 10,000 instructions (the default)
+jit: compiled select.lineitem after 10000 instructions: 80 of 128 instructions in 40 blocks, 8624 bytes of WebAssembly (3795 instructions), wasmtime (Cranelift)
+4 rows, 0 changes, 31390953 instructions, 1860217 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups), 23669052 of them compiled (entered 1782208 times)
+interpreted and compiled: the same rows, bit for bit
+1 scan lineitem, filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 1799247)
+then aggregate
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches
+-- this plan, interpreted
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches
+-- this plan, compiled after 10,000 instructions (the default)
+jit: compiled select.lineitem after 10000 instructions: 25 of 36 instructions in 12 blocks, 2154 bytes of WebAssembly (941 instructions), wasmtime (Cranelift)
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches, 2445203 of them compiled (entered 610037 times)
+interpreted and compiled: the same rows, bit for bit
+table lineitem: layout columnar, built its column copy lineitem_columns (599749 rows in 586 groups)
+-- on the column copy
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_tax, l_returnflag, l_linestatus, l_shipdate), batch filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 9376)
+then group by, in a group table (est 6 groups)
+then order by, in a sorter
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+4 rows, 0 changes, 39632471 instructions, 24944 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read), 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values)
+-- this plan, interpreted
+4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups)
+-- this plan, compiled after 10,000 instructions (the default)
+jit: compiled select.lineitem after 10000 instructions: 78 of 127 instructions in 39 blocks, 8532 bytes of WebAssembly (3753 instructions), wasmtime (Cranelift)
+4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups), 22469348 of them compiled (entered 1182617 times)
+interpreted and compiled: the same rows, bit for bit
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_shipdate), batch filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 5860)
+then aggregate
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values)
+-- this plan, interpreted
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values)
+-- this plan, compiled after 10,000 instructions (the default)
+jit: compiled select.lineitem after 10000 instructions: 15 of 30 instructions in 7 blocks, 1672 bytes of WebAssembly (712 instructions), wasmtime (Cranelift)
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values), 51083 of them compiled (entered 10218 times)
+interpreted and compiled: the same rows, bit for bit
+-- Q1's program, assembled from EXPLAIN: what compiling it takes
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+select.lineitem: 127 instructions, 78 compiled, 39 blocks; 8532 bytes of WebAssembly, 3753 instructions
+== the top three texts of this week (chapter 19), social example
+1 scan posts, filter at >= ts:1796601600000000 (est 82790 rows, cost 749520)
+then group by, in a group table (est 64 groups)
+then order by, the first 3 in a top-N sorter
+-- PLATODB_DISABLE=hashagg,topn
+3 rows, 0 changes, 2165332 instructions, 755980 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read)
+-- PLATODB_DISABLE=hashagg
+3 rows, 0 changes, 2165332 instructions, 755980 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read), 61 pairs dropped by a top-N sorter
+-- PLATODB_DISABLE=topn
+3 rows, 0 changes, 1666349 instructions, 755980 page fetches, 64 pairs sorted, 83153 rows into 64 groups (81785 lookups)
+-- PLATODB_DISABLE=none
+3 rows, 0 changes, 1666349 instructions, 755980 page fetches, 64 pairs sorted, 83153 rows into 64 groups (81785 lookups), 61 pairs dropped by a top-N sorter
+== the command line's size, without and with the JIT
+ 4641320 platodb-without-jit
+20327072 platodb
+24968392 total
+== the suite in browsers: chromium firefox webkit
+1429627 bytes: platodb-suite-jit.wasm
+== chromium 159.0.8154.6
+jit=always:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+jit=off:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+== firefox 159.0
+jit=always:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+jit=off:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+== webkit 27.2
+jit=always:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+jit=off:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+chromium, jit: the native transcript's bytes
+chromium, off: the native transcript's bytes
+firefox, jit: the native transcript's bytes
+firefox, off: the native transcript's bytes
+webkit, jit: the native transcript's bytes
+webkit, off: the native transcript's bytes
+[exit 0]
+== run.sh against results/raw/ch23-run-mac.txt (its header, command and exit lines left out)
+$ sed -e 1,2d -e "\$d" ~/ch23-run-mac.txt > ~/run23-mac.txt; diff ~/run23-mac.txt ~/run23.txt; wc -l ~/run23-mac.txt ~/run23.txt
+98,101c98,101
+<  3989328 platodb-without-jit
+<  15134080 platodb
+<  19123408 total
+< == the suite in browsers: chromium webkit
+---
+>  4641320 platodb-without-jit
+> 20327072 platodb
+> 24968392 total
+> == the suite in browsers: chromium firefox webkit
+111a112,120
+> == firefox 159.0
+> jit=always:
+> 43 files, 833 cases: all pass
+> transcript: 3714 lines, crc32c 3973799b
+> JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+> jit=off:
+> 43 files, 833 cases: all pass
+> transcript: 3714 lines, crc32c 3973799b
+> JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+122a132,133
+> firefox, jit: the native transcript's bytes
+> firefox, off: the native transcript's bytes
+  124 /home/user/run23-mac.txt
+  135 /home/user/run23.txt
+  259 total
+[exit 0]
+== the transcripts: every one the same bytes, CRC32C as printed
+$ cd /mnt/ssd/ch23 && ls suite-*.txt && cksum suite-*.txt && wc -l < suite-jit.txt
+suite-jit-chromium.txt
+suite-jit-firefox.txt
+suite-jit-webkit.txt
+suite-jit.txt
+suite-off-chromium.txt
+suite-off-firefox.txt
+suite-off-webkit.txt
+suite-off.txt
+suite-wasm.txt
+3637246798 141087 suite-jit-chromium.txt
+3637246798 141087 suite-jit-firefox.txt
+3637246798 141087 suite-jit-webkit.txt
+3637246798 141087 suite-jit.txt
+3637246798 141087 suite-off-chromium.txt
+3637246798 141087 suite-off-firefox.txt
+3637246798 141087 suite-off-webkit.txt
+3637246798 141087 suite-off.txt
+3637246798 141087 suite-wasm.txt
+3714
+[exit 0]
+== the browser module without and with the JIT (section 23.5): platodb-web, profile web, uncompressed
+$ cargo build -q --locked --target wasm32-unknown-unknown --profile web -p platodb-web && wc -c < target/wasm32-unknown-unknown/web/platodb_web.wasm && sha256sum target/wasm32-unknown-unknown/web/platodb_web.wasm
+1281275
+c0f6edf9ebb01abd77d30712c09992e62d7c9fabfba4a49c60cd4dc6dc06f48a  target/wasm32-unknown-unknown/web/platodb_web.wasm
+[exit 0]
+$ cargo build -q --locked --target wasm32-unknown-unknown --profile web -p platodb-web --features jit && wc -c < target/wasm32-unknown-unknown/web/platodb_web.wasm && sha256sum target/wasm32-unknown-unknown/web/platodb_web.wasm
+1384238
+aa9066e561deaa59a92862f053e9c5a2eba2cec7edaf2f64c79e6c2aa5621eaa  target/wasm32-unknown-unknown/web/platodb_web.wasm
+[exit 0]
+== README.md's More commands
+$ cargo run -q --locked --release -p platodb-jit --example wat ../ch23-jit/sum.pasm > ~/sum.wat; head -1 ~/sum.wat; wc -l < ~/sum.wat; grep -n -A40 "i32.load offset=48" ~/sum.wat | head -42
+;; sum: 8 of 9 instructions compiled, in 2 blocks; 822 bytes, 364 WebAssembly instructions
+376
+154:        i32.load offset=48
+155-        local.get 1
+156-        i32.load offset=80
+157-        i32.and
+158-        i32.eqz
+159-        if ;; label = @3
+160-          local.get 1
+161-          i32.const 0
+162-          i32.store offset=48
+163-        else
+164-          local.get 1
+165-          i64.load offset=56
+166-          local.set 6
+167-          local.get 1
+168-          i64.load offset=88
+169-          local.set 7
+170-          local.get 6
+171-          local.get 7
+172-          i64.add
+173-          local.set 8
+174-          local.get 6
+175-          local.get 8
+176-          i64.xor
+177-          local.get 7
+178-          local.get 8
+179-          i64.xor
+180-          i64.and
+181-          i64.const 0
+182-          i64.lt_s
+183-          if ;; label = @4
+184-            local.get 1
+185-            local.get 3
+186-            i64.store
+187-            local.get 1
+188-            local.get 4
+189-            i64.store offset=8
+190-            local.get 1
+191-            local.get 5
+192-            i64.store offset=16
+193-            i32.const 4
+194-            return
+--
+[exit 0]
+$ cargo run -q --locked --release -p platodb-jit --example diff 100000 7
+random programs: 100000, seed 7
+rejected by the verifier: 0
+the same rows, error and counts both ways: 100000 (55935 ended in an error, 5017 of them out of fuel)
+instructions run: 3159978, by compiled code: 2740119, entries into it: 350201
+programs that ran differently: 0
+[exit 0]
+$ cargo run -q --locked --release -p platodb-jit --example cost ../ch23-jit/sum.pasm
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+[exit 0]
+$ PLATODB_COLUMNS=off PLATODB_JIT=always PLATODB_TRACE=jit PLATODB_PAGES=1 target/release/platodb sql /mnt/ssd/ch23/lineitem.db "$(sed -n 6p ../ch19-columns/tpch.sql)"
+jit: compiled select.lineitem after 0 instructions: 80 of 128 instructions in 40 blocks, 8624 bytes of WebAssembly (3795 instructions), wasmtime (Cranelift)
+columns: l_returnflag text, l_linestatus text, sum_qty float, sum_base_price float, sum_disc_price float, sum_charge float, avg_qty float, avg_price float, avg_disc float, count_order int
+('A', 'F', 3790435.0, 5345870014.560011, 5078702008.467264, 5281658051.968627, 25.49271288007694, 35953.84945933411, 0.04997377040365341, 148687)
+('N', 'F', 96445.0, 135256465.8799999, 128376536.18829963, 133621263.404602, 25.623007438894792, 35934.236418703484, 0.05075717321997898, 3764)
+('N', 'O', 7403621.0, 10437108238.400122, 9914563048.050932, 10311224516.949566, 25.494826048478462, 35940.82665592317, 0.05002827164200096, 290397)
+('R', 'F', 3792145.0, 5344039982.880072, 5076606804.831667, 5280009431.237636, 25.51021849689207, 35950.003921104806, 0.050022737669241236, 148652)
+4 rows, 0 changes, 31390953 instructions, 1860220 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups), 23676590 of them compiled (entered 1782775 times)
+[exit 0]
+$ PLATODB_JIT=always PLATODB_TRACE=jit PLATODB_PAGES=1 target/release/platodb sql /mnt/ssd/ch23/lineitem.db "$(sed -n 6p ../ch19-columns/tpch.sql)"
+jit: compiled select.lineitem after 0 instructions: 78 of 127 instructions in 39 blocks, 8532 bytes of WebAssembly (3753 instructions), wasmtime (Cranelift)
+columns: l_returnflag text, l_linestatus text, sum_qty float, sum_base_price float, sum_disc_price float, sum_charge float, avg_qty float, avg_price float, avg_disc float, count_order int
+('A', 'F', 3790435.0, 5345870014.560011, 5078702008.467264, 5281658051.968627, 25.49271288007694, 35953.84945933411, 0.04997377040365341, 148687)
+('N', 'F', 96445.0, 135256465.8799999, 128376536.18829963, 133621263.404602, 25.623007438894792, 35934.236418703484, 0.05075717321997898, 3764)
+('N', 'O', 7403621.0, 10437108238.400122, 9914563048.050932, 10311224516.949566, 25.494826048478462, 35940.82665592317, 0.05002827164200096, 290397)
+('R', 'F', 3792145.0, 5344039982.880072, 5076606804.831667, 5280009431.237636, 25.51021849689207, 35950.003921104806, 0.050022737669241236, 148652)
+4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups), 22477092 of them compiled (entered 1183026 times)
+[exit 0]
+$ PLATODB_JIT=bogus target/release/platodb --version; PLATODB_FUEL=1000 PLATODB_JIT=always target/release/platodb run /mnt/ssd/ch23/sum.db ../ch23-jit/sum.pasm
+platodb: PLATODB_JIT is off, on, always or a number, not 'bogus'
+platodb: error 54000: instruction 4 (add r1, r1, r3): the run used up its fuel of 1000 instructions
+[exit 1]
+== done
+== the script
+$ cat v23.sh
+#!/bin/bash
+# Verifier's pass for chapter 23 on dbv18: fmt, clippy (the workspace
+# natively and for wasm32-wasip2, wasm32-unknown-unknown,
+# x86_64-pc-windows-msvc and x86_64-apple-darwin; platodb-cli and
+# platodb-conformance with the feature jit; platodb with capi;
+# platodb-web for wasm32-unknown-unknown with the features suite and
+# jit), build.sh, the tests summed, run.sh with
+# BROWSERS="chromium firefox webkit" and WORK on the Local SSD, run.sh's
+# output against results/raw/ch23-run-mac.txt, the browser module's size
+# without and with the JIT, and README.md's More commands.
+# Every step prints its command and exit.
+cd ~/code/platodb
+step() { echo "== $1"; }
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+F='grep -v "^ *Running\|^ *Finished\|^ *Compiling\|^ *Checking\|^ *Doc-tests\|^running 0 tests\|^test result: ok. 0 passed\|^$"'
+H=$HOME/code/ch23-jit
+W=/mnt/ssd/ch23
+step machine
+r 'nproc; lscpu | grep "Model name"; free -m | head -2; lsb_release -ds; uname -m; findmnt -no SOURCE,TARGET,FSTYPE --target ~/code/platodb; readlink -f ~/code'
+step tools
+r "rustc --version; cargo --version; rustup show active-toolchain; rustup target list --installed | tr '\n' ' '; echo; wasmtime --version; node --version; (cd ~/code/ch20-browser && npx playwright --version); hyperfine --version"
+step 'cargo fmt --all --check'
+r 'cargo fmt --all --check'
+step 'cargo clippy -D warnings, the targets and features the chapter names'
+for t in '' '--target wasm32-wasip2' '--target wasm32-unknown-unknown' '--target x86_64-pc-windows-msvc' '--target x86_64-apple-darwin'; do
+  r "cargo clippy -q --locked --workspace --all-targets $t -- -D warnings"
+done
+r 'cargo clippy -q --locked -p platodb-cli -p platodb-conformance --all-targets --features jit -- -D warnings'
+r 'cargo clippy -q --locked -p platodb --features capi --all-targets -- -D warnings'
+r 'cargo clippy -q --locked -p platodb-web --target wasm32-unknown-unknown --features "suite jit" -- -D warnings'
+step './build.sh'
+r "cd $H && ./build.sh 2>&1 | $F"
+step 'tests passed, summed'
+r 'cargo test --locked 2>&1 | awk "/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}"'
+r 'cargo test --locked -p platodb-jit 2>&1 | grep -E "^test |^test result: ok. [1-9]"'
+r 'cargo test --locked -p platodb-conformance --test suite 2>&1 | grep -E "^test |^test result: ok. [1-9]"'
+step './run.sh (BROWSERS="chromium firefox webkit", WORK on the Local SSD)'
+r "cd $H && BROWSERS=\"chromium firefox webkit\" WORK=$W ./run.sh > ~/run23.txt 2>&1; s=\$?; cat ~/run23.txt; exit \$s"
+step 'run.sh against results/raw/ch23-run-mac.txt (its header, command and exit lines left out)'
+r 'sed -e 1,2d -e "\$d" ~/ch23-run-mac.txt > ~/run23-mac.txt; diff ~/run23-mac.txt ~/run23.txt; wc -l ~/run23-mac.txt ~/run23.txt'
+step 'the transcripts: every one the same bytes, CRC32C as printed'
+r "cd $W && ls suite-*.txt && cksum suite-*.txt && wc -l < suite-jit.txt"
+step "the browser module without and with the JIT (section 23.5): platodb-web, profile web, uncompressed"
+r 'cargo build -q --locked --target wasm32-unknown-unknown --profile web -p platodb-web && wc -c < target/wasm32-unknown-unknown/web/platodb_web.wasm && sha256sum target/wasm32-unknown-unknown/web/platodb_web.wasm'
+r 'cargo build -q --locked --target wasm32-unknown-unknown --profile web -p platodb-web --features jit && wc -c < target/wasm32-unknown-unknown/web/platodb_web.wasm && sha256sum target/wasm32-unknown-unknown/web/platodb_web.wasm'
+step "README.md's More commands"
+r 'cargo run -q --locked --release -p platodb-jit --example wat ../ch23-jit/sum.pasm > ~/sum.wat; head -1 ~/sum.wat; wc -l < ~/sum.wat; grep -n -A40 "i32.load offset=48" ~/sum.wat | head -42'
+r 'cargo run -q --locked --release -p platodb-jit --example diff 100000 7'
+r 'cargo run -q --locked --release -p platodb-jit --example cost ../ch23-jit/sum.pasm'
+r "PLATODB_COLUMNS=off PLATODB_JIT=always PLATODB_TRACE=jit PLATODB_PAGES=1 target/release/platodb sql $W/lineitem.db \"\$(sed -n 6p ../ch19-columns/tpch.sql)\""
+r "PLATODB_JIT=always PLATODB_TRACE=jit PLATODB_PAGES=1 target/release/platodb sql $W/lineitem.db \"\$(sed -n 6p ../ch19-columns/tpch.sql)\""
+r "PLATODB_JIT=bogus target/release/platodb --version; PLATODB_FUEL=1000 PLATODB_JIT=always target/release/platodb run $W/sum.db ../ch23-jit/sum.pasm"
+step done
+#### FINDING 1: timing.sh's time_it as tagged, one run with its output shown
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 18:02 UTC
+$ hyperfine -N -r 1 --show-output "env $*"   (as time_it builds it)
+Benchmark 1: env PLATODB_COLUMNS=off PLATODB_JIT=off /home/user/code/platodb/target/release/platodb sql lineitem.db SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price, sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order FROM lineitem WHERE l_shipdate <= TIMESTAMP '1998-09-02 00:00:00' GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus
+error 42601: syntax error at or near ":"
+LINE 1: SELECT l_returnflag, l_linestatus, sum(l_quantity) AS sum_qty, sum(l_extendedprice) AS sum_base_price, sum(l_extendedprice * (1.0 - l_discount)) AS sum_disc_price, sum(l_extendedprice * (1.0 - l_discount) * (1.0 + l_tax)) AS sum_charge, avg(l_quantity) AS avg_qty, avg(l_extendedprice) AS avg_price, avg(l_discount) AS avg_disc, count(*) AS count_order FROM lineitem WHERE l_shipdate <= TIMESTAMP 1998-09-02 00:00:00 GROUP BY l_returnflag, l_linestatus ORDER BY l_returnflag, l_linestatus
+                                                                                                                                                                                                                                                                                                                                                                                                                                  ^
+platodb: 1 statement failed
+Error: Command terminated with non-zero exit code: 1. Use the '-i'/'--ignore-failure' option if you want to ignore this. Alternatively, use the '--show-output' option to debug what went wrong.
+[exit 0]
+#### pass 2: ~/ch23b.log, after the fixes of 962a025 (the script ~/v23b.sh, listed at the end)
+# VM dbv18, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 18:52 UTC
+== the fixes as pushed
+$ grep -n 'AFTER: u64' platodb-jit/src/lib.rs; grep -n 'lineitem.db "' /home/user/code/ch23-jit/timing.sh
+23:pub const AFTER: u64 = 40_000;
+57:      PLATODB_DISABLE=hashagg PLATODB_JIT=off "$P" sql lineitem.db "\"$text\""
+59:      PLATODB_JIT=off "$P" sql lineitem.db "\"$text\""
+61:      PLATODB_JIT=always "$P" sql lineitem.db "\"$text\""
+63:      "$P" sql lineitem.db "\"$text\""
+[exit 0]
+== cargo fmt --all --check; clippy (workspace; cli and conformance with jit)
+$ cargo fmt --all --check
+[exit 0]
+$ cargo clippy -q --locked --workspace --all-targets -- -D warnings
+[exit 0]
+$ cargo clippy -q --locked -p platodb-cli -p platodb-conformance --all-targets --features jit -- -D warnings
+[exit 0]
+== ./build.sh, the tests summed
+$ cd /home/user/code/ch23-jit && ./build.sh > ~/build23b.txt 2>&1; s=$?; awk '/^test result:/ {p+=$4; f+=$6; i+=$8} END {print p" passed, "f" failed, "i" ignored"}' ~/build23b.txt; tail -1 ~/build23b.txt; exit $s
+189 passed, 0 failed, 0 ignored
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+[exit 0]
+== ./run.sh again (BROWSERS="chromium firefox webkit", WORK on the Local SSD), against pass 1
+$ cp ~/run23.txt ~/run23-pass1.txt; cd /home/user/code/ch23-jit && BROWSERS="chromium firefox webkit" WORK=/mnt/ssd/ch23 ./run.sh > ~/run23.txt 2>&1; s=$?; cat ~/run23.txt; exit $s
+== platodb with the JIT
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+== sum.pasm: interpreted, then compiled
+created sum.db: 1 page of 4096 bytes
+(333333833333500000)
+1 row, 0 changes, 4000005 instructions
+jit: compiled sum after 0 instructions: 8 of 9 instructions in 2 blocks, 822 bytes of WebAssembly (364 instructions), wasmtime (Cranelift)
+(333333833333500000)
+1 row, 0 changes, 4000005 instructions, 4000004 of them compiled (entered 1 time)
+-- fuel for 1,000 instructions, both ways
+platodb: error 54000: instruction 4 (add r1, r1, r3): the run used up its fuel of 1000 instructions
+platodb: error 54000: instruction 4 (add r1, r1, r3): the run used up its fuel of 1000 instructions
+== the WebAssembly the JIT wrote for sum.pasm (sum.wat)
+;; sum: 8 of 9 instructions compiled, in 2 blocks; 822 bytes, 364 WebAssembly instructions
+376 lines
+== the conformance suite, interpreted, then compiled
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+interpreted and compiled: the same 3714 lines
+== the same suite, wasm32-wasip2 build (interpreted only)
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+native compiled and wasm interpreted: the same lines
+== 10,000 random programs, interpreted and compiled
+random programs: 10000, seed 23
+rejected by the verifier: 0
+the same rows, error and counts both ways: 10000 (5567 ended in an error, 491 of them out of fuel)
+instructions run: 316171, by compiled code: 274195, entries into it: 35075
+programs that ran differently: 0
+== lineitem: Q1 and Q6 derived from TPC-H (chapter 19)
+150000 orders, 599749 lines, 11398831 instructions
+analyzed lineitem (599749 rows)
+-- on the rows
+1 scan lineitem, filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 1799247)
+then group by, in a group table (est 6 groups)
+then order by, in a sorter
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+4 rows, 0 changes, 42037958 instructions, 1860217 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+-- this plan, interpreted
+4 rows, 0 changes, 31390953 instructions, 1860217 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups)
+-- this plan, compiled after 40,000 instructions (the default)
+jit: compiled select.lineitem after 40000 instructions: 80 of 128 instructions in 40 blocks, 8624 bytes of WebAssembly (3795 instructions), wasmtime (Cranelift)
+4 rows, 0 changes, 31390953 instructions, 1860217 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups), 23646424 of them compiled (entered 1780503 times)
+interpreted and compiled: the same rows, bit for bit
+1 scan lineitem, filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 1799247)
+then aggregate
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches
+-- this plan, interpreted
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches
+-- this plan, compiled after 40,000 instructions (the default)
+jit: compiled select.lineitem after 40000 instructions: 25 of 36 instructions in 12 blocks, 2154 bytes of WebAssembly (941 instructions), wasmtime (Cranelift)
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches, 2431660 of them compiled (entered 606683 times)
+interpreted and compiled: the same rows, bit for bit
+table lineitem: layout columnar, built its column copy lineitem_columns (599749 rows in 586 groups)
+-- on the column copy
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_tax, l_returnflag, l_linestatus, l_shipdate), batch filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 9376)
+then group by, in a group table (est 6 groups)
+then order by, in a sorter
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+4 rows, 0 changes, 39632471 instructions, 24944 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read), 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values)
+-- this plan, interpreted
+4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups)
+-- this plan, compiled after 40,000 instructions (the default)
+jit: compiled select.lineitem after 40000 instructions: 78 of 127 instructions in 39 blocks, 8532 bytes of WebAssembly (3753 instructions), wasmtime (Cranelift)
+4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups), 22446082 of them compiled (entered 1181393 times)
+interpreted and compiled: the same rows, bit for bit
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_shipdate), batch filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 5860)
+then aggregate
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values)
+-- this plan, interpreted
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values)
+-- this plan, compiled after 40,000 instructions (the default)
+jit: compiled select.lineitem after 40000 instructions: 15 of 30 instructions in 7 blocks, 1672 bytes of WebAssembly (712 instructions), wasmtime (Cranelift)
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values), 33151 of them compiled (entered 6631 times)
+interpreted and compiled: the same rows, bit for bit
+-- Q1's program, assembled from EXPLAIN: what compiling it takes
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+select.lineitem: 127 instructions, 78 compiled, 39 blocks; 8532 bytes of WebAssembly, 3753 instructions
+== the top three texts of this week (chapter 19), social example
+1 scan posts, filter at >= ts:1796601600000000 (est 82790 rows, cost 749520)
+then group by, in a group table (est 64 groups)
+then order by, the first 3 in a top-N sorter
+-- PLATODB_DISABLE=hashagg,topn
+3 rows, 0 changes, 2165332 instructions, 755980 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read)
+-- PLATODB_DISABLE=hashagg
+3 rows, 0 changes, 2165332 instructions, 755980 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read), 61 pairs dropped by a top-N sorter
+-- PLATODB_DISABLE=topn
+3 rows, 0 changes, 1666349 instructions, 755980 page fetches, 64 pairs sorted, 83153 rows into 64 groups (81785 lookups)
+-- PLATODB_DISABLE=none
+3 rows, 0 changes, 1666349 instructions, 755980 page fetches, 64 pairs sorted, 83153 rows into 64 groups (81785 lookups), 61 pairs dropped by a top-N sorter
+== the command line's size, without and with the JIT
+ 4641320 platodb-without-jit
+20327072 platodb
+24968392 total
+== the suite in browsers: chromium firefox webkit
+1429627 bytes: platodb-suite-jit.wasm
+== chromium 159.0.8154.6
+jit=always:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+jit=off:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+== firefox 159.0
+jit=always:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+jit=off:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+== webkit 27.2
+jit=always:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+jit=off:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+chromium, jit: the native transcript's bytes
+chromium, off: the native transcript's bytes
+firefox, jit: the native transcript's bytes
+firefox, off: the native transcript's bytes
+webkit, jit: the native transcript's bytes
+webkit, off: the native transcript's bytes
+[exit 0]
+$ diff ~/run23-pass1.txt ~/run23.txt; wc -l ~/run23-pass1.txt ~/run23.txt
+45,47c45,47
+< -- this plan, compiled after 10,000 instructions (the default)
+< jit: compiled select.lineitem after 10000 instructions: 80 of 128 instructions in 40 blocks, 8624 bytes of WebAssembly (3795 instructions), wasmtime (Cranelift)
+< 4 rows, 0 changes, 31390953 instructions, 1860217 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups), 23669052 of them compiled (entered 1782208 times)
+---
+> -- this plan, compiled after 40,000 instructions (the default)
+> jit: compiled select.lineitem after 40000 instructions: 80 of 128 instructions in 40 blocks, 8624 bytes of WebAssembly (3795 instructions), wasmtime (Cranelift)
+> 4 rows, 0 changes, 31390953 instructions, 1860217 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups), 23646424 of them compiled (entered 1780503 times)
+55,57c55,57
+< -- this plan, compiled after 10,000 instructions (the default)
+< jit: compiled select.lineitem after 10000 instructions: 25 of 36 instructions in 12 blocks, 2154 bytes of WebAssembly (941 instructions), wasmtime (Cranelift)
+< 1 row, 0 changes, 5459808 instructions, 1860217 page fetches, 2445203 of them compiled (entered 610037 times)
+---
+> -- this plan, compiled after 40,000 instructions (the default)
+> jit: compiled select.lineitem after 40000 instructions: 25 of 36 instructions in 12 blocks, 2154 bytes of WebAssembly (941 instructions), wasmtime (Cranelift)
+> 1 row, 0 changes, 5459808 instructions, 1860217 page fetches, 2431660 of them compiled (entered 606683 times)
+68,70c68,70
+< -- this plan, compiled after 10,000 instructions (the default)
+< jit: compiled select.lineitem after 10000 instructions: 78 of 127 instructions in 39 blocks, 8532 bytes of WebAssembly (3753 instructions), wasmtime (Cranelift)
+< 4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups), 22469348 of them compiled (entered 1182617 times)
+---
+> -- this plan, compiled after 40,000 instructions (the default)
+> jit: compiled select.lineitem after 40000 instructions: 78 of 127 instructions in 39 blocks, 8532 bytes of WebAssembly (3753 instructions), wasmtime (Cranelift)
+> 4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups), 22446082 of them compiled (entered 1181393 times)
+78,80c78,80
+< -- this plan, compiled after 10,000 instructions (the default)
+< jit: compiled select.lineitem after 10000 instructions: 15 of 30 instructions in 7 blocks, 1672 bytes of WebAssembly (712 instructions), wasmtime (Cranelift)
+< 1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values), 51083 of them compiled (entered 10218 times)
+---
+> -- this plan, compiled after 40,000 instructions (the default)
+> jit: compiled select.lineitem after 40000 instructions: 15 of 30 instructions in 7 blocks, 1672 bytes of WebAssembly (712 instructions), wasmtime (Cranelift)
+> 1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values), 33151 of them compiled (entered 6631 times)
+  135 /home/user/run23-pass1.txt
+  135 /home/user/run23.txt
+  270 total
+[exit 0]
+== ./timing.sh again (WORK=/mnt/ssd/ch23)
+$ cd /home/user/code/ch23-jit && WORK=/mnt/ssd/ch23 ./timing.sh
+Linux 7.0.0-1021-gcp
+2
+hyperfine 1.18.0
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+/dev/nvme0n1    369G  8.5G  341G   3% /mnt/ssd
+q1-rows-ch19: median 4819.555 ms (4781.905 to 4884.412), 20 runs
+q1-rows-interpreted: median 3055.580 ms (3038.236 to 3100.135), 20 runs
+q1-rows-always: median 2510.768 ms (2494.765 to 2545.447), 20 runs
+ 
+  Warning: The first benchmarking run for this command was significantly slower than the rest (2.719 s). This could be caused by (filesystem) caches that were not filled until after the first run. You are already using the '--warmup' option which helps to fill these caches before the actual benchmark. You can either try to increase the warmup count further or re-run this benchmark on a quiet system in case it was a random outlier. Alternatively, consider using the '--prepare' option to clear the caches before each timing run.
+q1-rows-default: median 2513.025 ms (2497.181 to 2719.406), 20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q6-rows-ch19: median 1121.271 ms (1112.367 to 1364.860), 20 runs
+q6-rows-interpreted: median 1120.155 ms (1112.946 to 1135.194), 20 runs
+q6-rows-always: median 1123.039 ms (1117.827 to 1158.965), 20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q6-rows-default: median 1124.666 ms (1116.193 to 1358.072), 20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q1-copy-ch19: median 3235.749 ms (3226.379 to 3487.990), 20 runs
+q1-copy-interpreted: median 1582.899 ms (1577.247 to 1621.161), 20 runs
+q1-copy-always: median 1044.727 ms (1037.158 to 1058.189), 20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q1-copy-default: median 1041.897 ms (1037.020 to 1289.432), 20 runs
+q6-copy-ch19: median 70.211 ms (69.852 to 71.184), 20 runs
+q6-copy-interpreted: median 70.355 ms (69.826 to 72.534), 20 runs
+ 
+  Warning: Statistical outliers were detected. Consider re-running this benchmark on a quiet system without any interferences from other programs. It might help to use the '--warmup' or '--prepare' options.
+q6-copy-always: median 72.967 ms (72.348 to 76.793), 20 runs
+q6-copy-default: median 73.139 ms (72.762 to 74.012), 20 runs
+sum-interpreted: median 177.288 ms (176.646 to 180.402), 20 runs
+sum-compiled: median 21.548 ms (21.023 to 22.030), 20 runs
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+  write 7.7 us, compile 1469.6 us (with the writing), instance 12.2 us
+  4000005 instructions: interpreted 174815.2 us (43.70 ns each), compiled 17896.3 us with the compiling, 16414.4 us without (4.10 ns each)
+  break-even after 37420 instructions
+select.lineitem: 127 instructions, 78 compiled, 39 blocks; 8532 bytes of WebAssembly, 3753 instructions
+  write 65.0 us, compile 7327.9 us (with the writing), instance 8.5 us
+  not run here (it needs its tables): error 42P01: instruction 3 (open c0): keyspace "lineitem_columns" does not exist
+[exit 0]
+== done
+== the script
+$ cat v23b.sh
+#!/bin/bash
+# Verifier's pass 2 for chapter 23 on dbv18, after the fixes on top of
+# tag ch23 (timing.sh's quoting; the default threshold 40,000, from
+# cost --time's break-even point): fmt, clippy with the feature jit,
+# build.sh with the tests summed, run.sh as in pass 1 (BROWSERS="chromium
+# firefox webkit", WORK on the Local SSD) against pass 1's output, then
+# timing.sh again. Every step prints its command and exit.
+cd ~/code/platodb
+step() { echo "== $1"; }
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+H=$HOME/code/ch23-jit
+W=/mnt/ssd/ch23
+step 'the fixes as pushed'
+r "grep -n 'AFTER: u64' platodb-jit/src/lib.rs; grep -n 'lineitem.db \"' $H/timing.sh"
+step 'cargo fmt --all --check; clippy (workspace; cli and conformance with jit)'
+r 'cargo fmt --all --check'
+r 'cargo clippy -q --locked --workspace --all-targets -- -D warnings'
+r 'cargo clippy -q --locked -p platodb-cli -p platodb-conformance --all-targets --features jit -- -D warnings'
+step './build.sh, the tests summed'
+r "cd $H && ./build.sh > ~/build23b.txt 2>&1; s=\$?; awk '/^test result:/ {p+=\$4; f+=\$6; i+=\$8} END {print p\" passed, \"f\" failed, \"i\" ignored\"}' ~/build23b.txt; tail -1 ~/build23b.txt; exit \$s"
+step './run.sh again (BROWSERS="chromium firefox webkit", WORK on the Local SSD), against pass 1'
+r "cp ~/run23.txt ~/run23-pass1.txt; cd $H && BROWSERS=\"chromium firefox webkit\" WORK=$W ./run.sh > ~/run23.txt 2>&1; s=\$?; cat ~/run23.txt; exit \$s"
+r 'diff ~/run23-pass1.txt ~/run23.txt; wc -l ~/run23-pass1.txt ~/run23.txt'
+step './timing.sh again (WORK=/mnt/ssd/ch23)'
+r "cd $H && WORK=$W ./timing.sh"
+step done

@@ -108,7 +108,10 @@ pub fn run(src: &str) -> Result<Tally, String> {
                 threshold =
                     n.parse().map_err(|_| format!("bad line: {first}"))?;
             }
-            ["halt"] if !skip => break,
+            // `onlyif mssql` then `halt`: stop only if the condition
+            // holds (chapter 24 met it in 6 files of the evidence part).
+            ["halt"] if skip => {}
+            ["halt"] => break,
             ["statement", kind] => {
                 if skip {
                     t.skipped += 1;
@@ -170,7 +173,29 @@ pub fn run(src: &str) -> Result<Tally, String> {
 
 /// The rows of a statement, or the SQLSTATE of its error.
 fn exec(db: &Database, sql: &str) -> Result<Vec<Vec<Value>>, String> {
-    let code = |e: platodb::Error| e.code().unwrap_or("XX000").to_string();
+    // Chapter 24: the SQLSTATE and what the message says, with numbers
+    // as N, so that a large run can count why records fail: "0A000
+    // subqueries", "42601 syntax error at or near "DISTINCT"".
+    let code = |e: platodb::Error| {
+        let c = e.code().unwrap_or("XX000").to_string();
+        let m = e.to_string();
+        let m = m.rsplit(&format!("{c}: ")).next().unwrap_or("");
+        let m = m.lines().next().unwrap_or("");
+        if c == "0A000" {
+            let what = m.split(" is not").next().unwrap_or("");
+            let what = what.split(" are not").next().unwrap_or("");
+            return format!("0A000 {what}");
+        }
+        let mut why = String::new();
+        for ch in m.chars() {
+            if !ch.is_ascii_digit() {
+                why.push(ch);
+            } else if !why.ends_with('N') {
+                why.push('N');
+            }
+        }
+        format!("{c} {}", why.chars().take(60).collect::<String>())
+    };
     let mut st = db.prepare(platodb::Source::sql(sql)).map_err(code)?;
     let mut rows = Vec::new();
     while st.step().map_err(code)? {

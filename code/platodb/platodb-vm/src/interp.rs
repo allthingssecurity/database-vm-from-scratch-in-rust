@@ -936,7 +936,11 @@ impl<'p, 'h> Machine<'p, 'h> {
         let [a, b, c] = ins.a.map(|x| x as usize);
         // The tree of the cursor operand, for the cursor instructions.
         let tree = |n: usize| trees.get(n).and_then(Option::as_ref);
-        if let Some(c) = temp_misuse(self.p, &ins)
+        // A verified program cannot misuse a temp cursor (spec 10), and
+        // `rule` is false for it: skip the search of OPS that
+        // `temp_misuse` makes, before every instruction.
+        if self.checked
+            && let Some(c) = temp_misuse(self.p, &ins)
             && self.rule()
         {
             return Err(not_for_temp(self.p, &ins, c));

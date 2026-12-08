@@ -1,0 +1,57 @@
+# Chapter 24: coverage-guided fuzzing with cargo-fuzz and libFuzzer.
+# Its own workspace (cargo-fuzz builds it with the nightly compiler and
+# its own flags); `cargo +nightly fuzz run TARGET` from code/platodb.
+[package]
+name = "platodb-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.13"
+platodb = { path = "../platodb" }
+platodb-conformance = { path = "../platodb-conformance" }
+platodb-format = { path = "../platodb-format" }
+platodb-store = { path = "../platodb-store" }
+platodb-vm = { path = "../platodb-vm" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "format"
+path = "fuzz_targets/format.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "program"
+path = "fuzz_targets/program.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "asm"
+path = "fuzz_targets/asm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "file"
+path = "fuzz_targets/file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sql"
+path = "fuzz_targets/sql.rs"
+test = false
+doc = false
+bench = false

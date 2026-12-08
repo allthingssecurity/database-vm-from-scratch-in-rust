@@ -491,6 +491,8 @@ impl Parser {
     /// | CROSS JOIN t}] [WHERE e]`
     fn select(&mut self) -> Result<Select, SqlError> {
         self.word("select")?;
+        // Chapter 24: ALL is the default; DISTINCT is not supported.
+        self.eat_word("all");
         let items = self.list(Self::item)?;
         let mut from = Vec::new();
         if self.eat_word("from") {
@@ -1376,6 +1378,8 @@ impl Parser {
             let args = if self.eat_sym(")") {
                 Vec::new()
             } else {
+                // Chapter 24: `sum(ALL x)` is `sum(x)`.
+                self.eat_word("all");
                 let a = self.list(|p| p.expr(0))?;
                 self.sym(")")?;
                 a

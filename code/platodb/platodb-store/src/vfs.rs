@@ -192,6 +192,14 @@ pub struct Faults {
     /// (fsyncgate, chapter 8).
     pub fail_sync: Option<u64>,
     pub syncs: u64,
+    /// Chapter 24: fail the read with this number (counting from 0),
+    /// once, as a disk does with a sector it cannot read (EIO).
+    pub fail_read: Option<u64>,
+    /// Chapter 24: the read with this number returns wrong bytes in the
+    /// second half of the buffer and reports success: a lying read (a
+    /// misdirected or corrupted transfer), which checksums must catch.
+    pub lying_read: Option<u64>,
+    pub reads: u64,
 }
 
 /// A change to a file that no sync has made durable yet.
@@ -380,7 +388,20 @@ impl FaultFile {
 
 impl VfsFile for FaultFile {
     fn read_at(&self, buf: &mut [u8], off: u64) -> io::Result<()> {
+        let (fail, lie) = {
+            let mut f = self.faults.lock().expect("lock");
+            let n = f.reads;
+            f.reads += 1;
+            (f.fail_read == Some(n), f.lying_read == Some(n))
+        };
+        if fail {
+            return Err(io::Error::other("injected read failure"));
+        }
         self.inner.read_at(buf, off)?;
+        if lie {
+            let half = buf.len() / 2;
+            buf[half..].iter_mut().for_each(|b| *b ^= 0xa5);
+        }
         let at = self.faults.lock().expect("lock").flip_on_read;
         if let Some(at) = at
             && at >= off

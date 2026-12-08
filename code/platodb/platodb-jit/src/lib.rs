@@ -20,7 +20,9 @@ pub use codegen::{Wasm, compile};
 /// JIT compiles it when PLATODB_JIT does not say. On the Linux lab VM
 /// compiling sum.pasm paid for itself after 38,145 and 37,420
 /// instructions in two runs (`cost --time`, chapter 23.12): 40,000.
-pub const AFTER: u64 = 40_000;
+/// Chapter 24's faster interpreter (24.10) moved that to 58,632 to
+/// 60,569 in five runs (median 59,005): 60,000.
+pub const AFTER: u64 = 60_000;
 
 /// The tier PLATODB_JIT asks for: None for `off`; an error for a value
 /// that is none of `off`, `on`, `always` or a number.

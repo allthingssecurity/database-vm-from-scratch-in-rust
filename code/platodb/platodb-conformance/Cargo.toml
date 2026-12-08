@@ -17,3 +17,11 @@ platodb-vm = { path = "../platodb-vm" }
 # Chapter 23: the JIT, natively through wasmtime. Off unless asked for
 # (`--features jit`): it adds wasmtime and Cranelift to the binary.
 platodb-jit = { path = "../platodb-jit", optional = true }
+
+# Chapter 24: SQLite 3.54.1, built from its amalgamation, whose answers
+# examples/versus.rs compares with platodb's. Test only, and native only:
+# the wasm builds never compile it.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+# Property tests with shrinking (tests/props.rs).
+proptest = "1.12"

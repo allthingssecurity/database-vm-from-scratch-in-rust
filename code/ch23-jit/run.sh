@@ -83,7 +83,7 @@ tpch() {
     PLATODB_JIT=off PLATODB_PAGES=1 "$P" sql lineitem.db "$q" \
       < /dev/null > out-off.txt 2>&1
     tail -1 out-off.txt
-    echo "-- this plan, compiled after 40,000 instructions (the default)"
+    echo "-- this plan, compiled after 60,000 instructions (the default)"
     PLATODB_TRACE=jit PLATODB_PAGES=1 "$P" sql lineitem.db "$q" \
       < /dev/null > out-jit.txt 2>&1
     grep -v '^(' out-jit.txt | grep -v '^columns'

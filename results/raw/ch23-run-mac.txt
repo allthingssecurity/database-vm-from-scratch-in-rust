@@ -1,0 +1,127 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, wasmtime 51.0.0 (command; the platodb-jit crate uses wasmtime 51.0.1), Node.js v22.16.0 with Playwright 1.65.2 (chapter 20's install), 2026-12-07 17:20 UTC. code/ch23-jit/run.sh with BROWSERS="chromium webkit", wasmtime on the PATH and WORK set to a scratch folder. Every number is a count; nothing here is timed. Firefox is not in BROWSERS: under Playwright it did not start on this Mac, as in chapter 20 (LINUX-VERIFY in section 23.14).
+$ BROWSERS="chromium webkit" ./run.sh
+== platodb with the JIT
+platodb 0.1.0 (JIT: wasmtime with Cranelift)
+== sum.pasm: interpreted, then compiled
+created sum.db: 1 page of 4096 bytes
+(333333833333500000)
+1 row, 0 changes, 4000005 instructions
+jit: compiled sum after 0 instructions: 8 of 9 instructions in 2 blocks, 822 bytes of WebAssembly (364 instructions), wasmtime (Cranelift)
+(333333833333500000)
+1 row, 0 changes, 4000005 instructions, 4000004 of them compiled (entered 1 time)
+-- fuel for 1,000 instructions, both ways
+platodb: error 54000: instruction 4 (add r1, r1, r3): the run used up its fuel of 1000 instructions
+platodb: error 54000: instruction 4 (add r1, r1, r3): the run used up its fuel of 1000 instructions
+== the WebAssembly the JIT wrote for sum.pasm (sum.wat)
+;; sum: 8 of 9 instructions compiled, in 2 blocks; 822 bytes, 364 WebAssembly instructions
+376 lines
+== the conformance suite, interpreted, then compiled
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+interpreted and compiled: the same 3714 lines
+== the same suite, wasm32-wasip2 build (interpreted only)
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+native compiled and wasm interpreted: the same lines
+== 10,000 random programs, interpreted and compiled
+random programs: 10000, seed 23
+rejected by the verifier: 0
+the same rows, error and counts both ways: 10000 (5567 ended in an error, 491 of them out of fuel)
+instructions run: 316171, by compiled code: 274195, entries into it: 35075
+programs that ran differently: 0
+== lineitem: Q1 and Q6 derived from TPC-H (chapter 19)
+150000 orders, 599749 lines, 11398831 instructions
+analyzed lineitem (599749 rows)
+-- on the rows
+1 scan lineitem, filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 1799247)
+then group by, in a group table (est 6 groups)
+then order by, in a sorter
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+4 rows, 0 changes, 42037958 instructions, 1860217 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read)
+-- this plan, interpreted
+4 rows, 0 changes, 31390953 instructions, 1860217 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups)
+-- this plan, compiled after 10,000 instructions (the default)
+jit: compiled select.lineitem after 10000 instructions: 80 of 128 instructions in 40 blocks, 8624 bytes of WebAssembly (3795 instructions), wasmtime (Cranelift)
+4 rows, 0 changes, 31390953 instructions, 1860217 page fetches, 4 pairs sorted, 591500 rows into 4 groups (214014 lookups), 23669052 of them compiled (entered 1782208 times)
+interpreted and compiled: the same rows, bit for bit
+1 scan lineitem, filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 1799247)
+then aggregate
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches
+-- this plan, interpreted
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches
+-- this plan, compiled after 10,000 instructions (the default)
+jit: compiled select.lineitem after 10000 instructions: 25 of 36 instructions in 12 blocks, 2154 bytes of WebAssembly (941 instructions), wasmtime (Cranelift)
+1 row, 0 changes, 5459808 instructions, 1860217 page fetches, 2445203 of them compiled (entered 610037 times)
+interpreted and compiled: the same rows, bit for bit
+table lineitem: layout columnar, built its column copy lineitem_columns (599749 rows in 586 groups)
+-- on the column copy
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_tax, l_returnflag, l_linestatus, l_shipdate), batch filter l_shipdate <= ts:904694400000000 (est 582110 rows, cost 9376)
+then group by, in a group table (est 6 groups)
+then order by, in a sorter
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+4 rows, 0 changes, 39632471 instructions, 24944 page fetches, 591504 pairs sorted in 16 runs (11557 pages written, 11557 pages read), 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values)
+-- this plan, interpreted
+4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups)
+-- this plan, compiled after 10,000 instructions (the default)
+jit: compiled select.lineitem after 10000 instructions: 78 of 127 instructions in 39 blocks, 8532 bytes of WebAssembly (3753 instructions), wasmtime (Cranelift)
+4 rows, 0 changes, 28985466 instructions, 24944 page fetches, 4 pairs sorted, 586 groups (4102 chunks read, 0 filters skipped by zone maps, 4148749 values), 591500 rows into 4 groups (214014 lookups), 22469348 of them compiled (entered 1182617 times)
+interpreted and compiled: the same rows, bit for bit
+1 scan lineitem by its column copy lineitem_columns (l_quantity, l_extendedprice, l_discount, l_shipdate), batch filter l_shipdate >= ts:757382400000000 AND l_shipdate < ts:788918400000000 AND l_discount >= 0.05 AND l_discount <= 0.07 AND l_quantity < 24.0 (est 12680 rows, cost 5860)
+then aggregate
+-- chapter 19's plan (PLATODB_DISABLE=hashagg), interpreted
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values)
+-- this plan, interpreted
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values)
+-- this plan, compiled after 10,000 instructions (the default)
+jit: compiled select.lineitem after 10000 instructions: 15 of 30 instructions in 7 blocks, 1672 bytes of WebAssembly (712 instructions), wasmtime (Cranelift)
+1 row, 0 changes, 95403 instructions, 17912 page fetches, 586 groups (2344 chunks read, 0 filters skipped by zone maps, 1219114 values), 51083 of them compiled (entered 10218 times)
+interpreted and compiled: the same rows, bit for bit
+-- Q1's program, assembled from EXPLAIN: what compiling it takes
+sum: 9 instructions, 8 compiled, 2 blocks; 822 bytes of WebAssembly, 364 instructions
+select.lineitem: 127 instructions, 78 compiled, 39 blocks; 8532 bytes of WebAssembly, 3753 instructions
+== the top three texts of this week (chapter 19), social example
+1 scan posts, filter at >= ts:1796601600000000 (est 82790 rows, cost 749520)
+then group by, in a group table (est 64 groups)
+then order by, the first 3 in a top-N sorter
+-- PLATODB_DISABLE=hashagg,topn
+3 rows, 0 changes, 2165332 instructions, 755980 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read)
+-- PLATODB_DISABLE=hashagg
+3 rows, 0 changes, 2165332 instructions, 755980 page fetches, 83217 pairs sorted in 2 runs (611 pages written, 611 pages read), 61 pairs dropped by a top-N sorter
+-- PLATODB_DISABLE=topn
+3 rows, 0 changes, 1666349 instructions, 755980 page fetches, 64 pairs sorted, 83153 rows into 64 groups (81785 lookups)
+-- PLATODB_DISABLE=none
+3 rows, 0 changes, 1666349 instructions, 755980 page fetches, 64 pairs sorted, 83153 rows into 64 groups (81785 lookups), 61 pairs dropped by a top-N sorter
+== the command line's size, without and with the JIT
+ 3989328 platodb-without-jit
+ 15134080 platodb
+ 19123408 total
+== the suite in browsers: chromium webkit
+1429627 bytes: platodb-suite-jit.wasm
+== chromium 159.0.8154.6
+jit=always:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+jit=off:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+== webkit 27.2
+jit=always:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+jit=off:
+43 files, 833 cases: all pass
+transcript: 3714 lines, crc32c 3973799b
+JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+chromium, jit: the native transcript's bytes
+chromium, off: the native transcript's bytes
+webkit, jit: the native transcript's bytes
+webkit, off: the native transcript's bytes
+# exit 0

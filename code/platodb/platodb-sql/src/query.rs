@@ -171,10 +171,18 @@ pub fn cursors(
 }
 
 /// Can the index give every column in `cols` from its key alone?
+/// Chapter 24: not a float outside the primary key. A key keeps no sign
+/// of zero (spec 3.2.3) and a row does, so a covering index would give
+/// 0.0 where reading the row gives -0.0: the plan would change the
+/// answer. (The table's own key loses the sign too, on every plan.)
 pub fn covers(s: &Schema, i: usize, cols: &[usize]) -> bool {
     let ix = &s.indexes[i];
-    cols.iter()
-        .all(|&c| ix.reads(c) || (!ix.unique && s.table.key.contains(&c)))
+    let t = &s.table;
+    cols.iter().all(|&c| {
+        let in_key = t.key.contains(&c);
+        (ix.reads(c) && (in_key || t.ty(c) != Type::Float))
+            || (!ix.unique && in_key)
+    })
 }
 
 /// Stage 1, written after `begin` and the cursors' `open`: positions
@@ -814,6 +822,50 @@ pub fn bind(
     b.aggs = Err("GROUP BY");
     let mut groups = Vec::new();
     for g in &s.group {
+        // Chapter 24: an integer constant names a select item by its
+        // position, as in PostgreSQL (and ORDER BY 1 above); any other
+        // constant is refused. Before, GROUP BY 1 made one group of every
+        // row, an answer no other database gives.
+        let g = match &g.kind {
+            ast::Kind::Int(n) => {
+                let item = usize::try_from(*n)
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|i| s.items.get(i));
+                match item {
+                    Some(ast::Item::Expr { expr, .. }) => expr,
+                    Some(ast::Item::Star(_)) => {
+                        return Err(err(
+                            "0A000",
+                            "GROUP BY a position of * is not supported \
+                             in platodb",
+                            g.pos,
+                        ));
+                    }
+                    None => {
+                        return Err(err(
+                            "42P10",
+                            format!(
+                                "GROUP BY position {n} is not in select list"
+                            ),
+                            g.pos,
+                        ));
+                    }
+                }
+            }
+            ast::Kind::Null
+            | ast::Kind::Bool(_)
+            | ast::Kind::Float(_)
+            | ast::Kind::Str(_)
+            | ast::Kind::Bytes(_) => {
+                return Err(err(
+                    "42601",
+                    "non-integer constant in GROUP BY",
+                    g.pos,
+                ));
+            }
+            _ => g,
+        };
         groups.push(vz(b.bind(g, None)?));
     }
     let grouped = !s.group.is_empty()

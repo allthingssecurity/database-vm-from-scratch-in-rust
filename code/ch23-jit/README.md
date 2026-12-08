@@ -25,7 +25,7 @@ What changed in platodb:
   exits back to it. `platodb-jit/src/codegen.rs` writes the WebAssembly with `wasm-encoder`; `lib.rs` runs it in
   wasmtime 51 (feature `native`, on by default, never on a wasm target). The command line and the conformance program
   have a cargo feature `jit`, off by default: `cargo build -p platodb-cli --features jit`.
-  `PLATODB_JIT=off|on|always|N` (on: compile a program once its runs have executed 40,000 instructions),
+  `PLATODB_JIT=off|on|always|N` (on: compile a program once its runs have executed 60,000 instructions),
   `PLATODB_TRACE=jit` prints a line per program compiled.
 - **The browser** (`platodb-web`, feature `jit`): four more imports (`jit_compile`, `jit_instance`, `jit_enter`,
   `jit_free`) and the export `pdb_jit`; `web/suite-worker.js` here provides the imports with `new

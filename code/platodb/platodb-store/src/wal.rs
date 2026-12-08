@@ -525,13 +525,18 @@ impl Wal {
     /// frame's CRC covers its page, so the frames after an overwritten one
     /// carry CRCs that no longer match (SQLite's walRewriteChecksums).
     fn rechain(&mut self) -> Result<(), StoreError> {
-        let Some(from) = self.rechain_from.take() else {
+        let Some(from) = self.rechain_from else {
             return Ok(());
         };
         let mut buf = vec![0u8; FRAME_LEN];
         for n in from..self.frames {
             let off = frame_offset(n);
             self.file()?.read_at(&mut buf, off)?;
+            // Chapter 24: a CRC over bytes the disk misread would bless
+            // them. The page's own checksum says whether the read was
+            // true; if not, the chain stays to be redone.
+            let pgno = u32::from_le_bytes(buf[..4].try_into().expect("4"));
+            check_page(&buf[FRAME_HEADER_LEN..], pgno)?;
             let crc = frame_crc(
                 self.prev_crc(n),
                 &buf[..20],
@@ -541,6 +546,7 @@ impl Wal {
             self.crcs[n as usize] = crc;
             self.stats.rechained += 1;
         }
+        self.rechain_from = None;
         Ok(())
     }
 
@@ -653,6 +659,10 @@ impl Wal {
         let mut buf = vec![0u8; PAGE_SIZE];
         for &(pgno, f) in &newest {
             self.read(f, &mut buf)?;
+            // Chapter 24: the simulation found a read that returned wrong
+            // bytes here copied into the file, and then the WAL, the
+            // only good copy, started over. Check before copying.
+            check_page(&buf, pgno)?;
             db.write_at(&buf, pgno as u64 * PAGE_SIZE as u64)?;
         }
         let len = pages as u64 * PAGE_SIZE as u64;

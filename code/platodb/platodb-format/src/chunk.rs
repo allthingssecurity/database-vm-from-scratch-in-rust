@@ -472,7 +472,10 @@ pub fn decode(buf: &[u8]) -> Result<Chunk, FormatError> {
             for i in 0..runs.len() {
                 let at = pos;
                 let l = varint::get(buf, &mut pos)? as usize;
-                if l == 0 || codes.len() + l > n {
+                // Chapter 24: `codes.len() + l` wrapped around for a huge
+                // l (the fuzzer's 0xff... varint), passed, and
+                // `repeat_n` then asked for more memory than exists.
+                if l == 0 || l > n - codes.len() {
                     return Err(bad("run lengths do not add up", at));
                 }
                 codes.extend(std::iter::repeat_n(i as u32, l));
