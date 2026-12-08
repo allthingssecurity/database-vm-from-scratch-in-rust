@@ -1,0 +1,11 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, OpenJDK 21.0.11 (Homebrew openjdk@21), elle-cli 0.1.11 (release asset elle-cli-bin-0.1.11.zip, SHA-256 9d3c72eaf3ccc4d0c7dc1da710264dee01f03af58c9fa177fec3f78ff5af1779), 2026-12-08 UTC. examples/elle.rs with 8 threads, 1,000 transactions each, seed 24, on a file in a scratch folder (the real disk, PLATODB_SYNC unset: full syncs); the history (16,000 lines) was checked by elle-cli with the list-append model for strict serializability. Then a 200-transaction history (4 threads, 50 each, seed 1) checked as is, and once more with one read list of one committed transaction reordered by hand ([1 2] made [2 1]) to see that the checker does report a broken history. Which transactions commit depends on how the threads meet the writer lock, so another run gives other counts.
+$ cargo run -q --release -p platodb-conformance --example elle -- DIR 8 1000 24 > h8.edn
+elle history: 8 threads, 8000 transactions: 5774 ok, 2226 failed before COMMIT, 0 unknown
+$ wc -l < h8.edn
+16000
+$ java -jar elle-cli-0.1.11-standalone.jar -m list-append -f edn -c strict-serializable h8.edn
+h8.edn 	 true
+$ java -jar elle-cli-0.1.11-standalone.jar -m list-append -f edn -c strict-serializable h.edn
+h.edn 	 true
+$ java -jar elle-cli-0.1.11-standalone.jar -m list-append -f edn -c strict-serializable tampered.edn
+tampered.edn 	 false

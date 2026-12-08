@@ -1,0 +1,40 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, 2026-12-07 UTC. Longer runs at the chapter 24 build than run.sh makes: the simulation for 2,000 rounds of seed 2, the isolation model for 1,000 rounds of seed 24 (on a scratch folder on the real disk), the random SQL for seeds 2 to 4 at 20,000 queries each, and the comparison with SQLite and PostgreSQL 19.0 (Homebrew) for seed 1 at 20,000 queries. Counts only.
+$ platodb-conformance --sim 2000 2
+simulation: seed 2, 2000 rounds, 6000 lives with a fault armed, 157444 commits
+  read fails   errors: 58030 1096
+  read lies    errors: XX001 93
+  write fails  errors: 58030 1200
+  sync fails   errors: 58030 1200
+  lives whose fault never came: 1211
+power cuts: unsynced writes kept 420, lost 366, torn 368
+after recovery: 6000 checks passed; commits in doubt found 125, not found 2261
+broken promises: 0
+$ platodb-conformance --txn-model 1000 24 DIR
+transactions: seed 24, 1000 rounds of 3 connections, 200000 statements, 24676 commits
+outcomes the model predicted: 25P02 20200, 40001 1272, 55P03 14116, ok 111821, rows 52591
+differences from the model: 0
+$ platodb-conformance --random-sql 20000 2
+random SQL: seed 2, 400 databases, 20000 queries
+setup statements that failed: 22012 3
+tlp    agree  19670, disagree 0, errors: 22012 330
+norec  agree  19783, disagree 0, errors: 22012 217
+limit  agree  13173, disagree 0, errors: 22012 115
+transcript: 53291 lines, crc32c 3497e52f
+$ platodb-conformance --random-sql 20000 3
+random SQL: seed 3, 400 databases, 20000 queries
+setup statements that failed: 22012 3
+tlp    agree  19664, disagree 0, errors: 22012 336
+norec  agree  19787, disagree 0, errors: 22012 213
+limit  agree  13192, disagree 0, errors: 22012 109
+transcript: 53304 lines, crc32c 7296b39f
+$ platodb-conformance --random-sql 20000 4
+random SQL: seed 4, 400 databases, 20000 queries
+setup statements that failed: 22012 4
+tlp    agree  19671, disagree 0, errors: 22012 329
+norec  agree  19789, disagree 0, errors: 22012 211
+limit  agree  13196, disagree 0, errors: 22012 115
+transcript: 53315 lines, crc32c 894ba2a7
+$ versus 20000 1 pg=...
+platodb against SQLite 3.54.1: seed 1, 20000 queries
+400 databases, 34201 statements compared: 34201 the same, 0 different
+against PostgreSQL 19.0 (Homebrew): 34201 statements compared: 34201 the same, 0 different; setup errors: 0

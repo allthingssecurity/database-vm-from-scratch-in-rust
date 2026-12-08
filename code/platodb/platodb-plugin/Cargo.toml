@@ -1,0 +1,20 @@
+[package]
+name = "platodb-plugin"
+description = "platodb's plugins: front ends loaded at run time as WebAssembly modules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+platodb = { path = "../platodb" }
+platodb-sql = { path = "../platodb-sql" }
+platodb-vm = { path = "../platodb-vm" }
+# Chapter 25: the plugin's sandbox. The same wasmtime as the JIT's
+# (chapter 23), with the same features: Cranelift compiles the plugin,
+# the runtime meters its fuel and limits its memory.
+wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+[dev-dependencies]
+# Tests build small modules by hand, each with one way of misbehaving.
+wasm-encoder = { version = "0.263.0", default-features = false }

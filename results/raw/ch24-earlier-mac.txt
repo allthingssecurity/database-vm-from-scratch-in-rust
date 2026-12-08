@@ -1,0 +1,448 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, 2026-12-07 UTC. The earlier chapters' run.sh on the chapter 24 build, each with WORK set to a scratch folder and PLATODB_SYNC=off; chapters 18, 19 and 23 with wasmtime 51.0.0 on the PATH, the others without it (their wasm parts skip); SQLITE3 and DUCKDB not set; chapters 20, 21 and 23 with BROWSERS="chromium webkit"; chapter 22 with PYTHON set to an absolute venv python (psycopg 3.3.9). The same scripts were run on tag ch23 (962a025, in a temporary worktree) on this Mac the same day, and the differences follow the runs. Every run exits 0. Every difference is one of: a count that depends on when a kill lands, on the clock or on pgbench's random choices (chapters 5, 6, 8, 10, 14, 18, 19, 20, 22); a test's duration (3, 5); the suite's new totals (44 files, 856 cases, 3,798 lines, CRC32C 26c47ab8, with the new file sql/found.sql); chapter 14 and 15's sqllogictest lines, where --slt now names the feature of a 0A000 ('0A000 subqueries'); the JIT's totals over the larger suite (23); and the size of the built libraries and wasm modules (20, 21, 23). No plan, answer or error of an earlier chapter changed.
+$ code/ch02-lab/run.sh   (exit 0)
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch03-format/run.sh   (exit 0)
+== the same new.db from the wasm32-wasip2 build
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch04-bufferpool/run.sh   (exit 0)
+== the same in WebAssembly (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch05-btree/run.sh   (exit 0)
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch06-wal/run.sh   (exit 0)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch07-txn/run.sh   (exit 0)
+ok
+1 = 1, 2 = 2
+$ code/ch08-durability/run.sh   (exit 0)
+per commit: median 16 us, p99 47 us, max 102 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+$ code/ch09-bytecode/run.sh   (exit 0)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch10-semantics/run.sh   (exit 0)
+2 rows, 0 changes, 8 instructions
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch11-verifier/run.sh   (exit 0)
+  their 51 steps made 170 checks unverified, 90 verified (0 of the fuel)
+verdicts: 10510 lines, crc32c 4bf7ab43
+$ code/ch12-catalog/run.sh   (exit 0)
+transcript: 3798 lines, crc32c 26c47ab8
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch13-sql/run.sh   (exit 0)
+transcript: 3798 lines, crc32c 26c47ab8
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch14-indexes/run.sh   (exit 0)
+transcript: 3798 lines, crc32c 26c47ab8
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch15-planner/run.sh   (exit 0)
+transcript: 3798 lines, crc32c 26c47ab8
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch16-documents/run.sh   (exit 0)
+transcript: 3798 lines, crc32c 26c47ab8
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch17-graph/run.sh   (exit 0)
+transcript: 3798 lines, crc32c 26c47ab8
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch18-cross-model/run.sh   (exit 0)
+suite: native and wasm identical, 3798 lines
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch19-columns/run.sh   (exit 0)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+DUCKDB is not set: the DuckDB comparison is skipped (README.md)
+$ code/ch20-browser/run.sh   (exit 0)
+== a private window
+(Firefox only, and Firefox is not in BROWSERS)
+$ code/ch21-cli/run.sh   (exit 0)
+different bytes: shared.db 5636096, restored.db 5611520
+restored.db: ok, 183568 keys, height 3; pages: 1369 tree, 0 overflow, 0 free
+$ code/ch22-server/run.sh   (exit 0)
+6|1|57411|2015
+4242|Lora|Lisbon
+$ code/ch23-jit/run.sh   (exit 0)
+webkit, jit: the native transcript's bytes
+webkit, off: the native transcript's bytes
+
+== differences: tag ch23 build (<) and chapter 24 build (>)
+-- chapter 02: 0 lines differ
+-- chapter 03: 2 lines differ
+< test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.75s
+> test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
+-- chapter 04: 0 lines differ
+-- chapter 05: 4 lines differ
+< test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 17.81s
+> test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 18.47s
+< test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+> test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.29s
+-- chapter 06: 518 lines differ
+(not shown: lines that depend on when a kill lands, with the kinds of difference named in the header)
+-- chapter 07: 0 lines differ
+-- chapter 08: 16 lines differ
+< 300 commits in 0.986 s: 304 commits/s, sync mode full
+< per commit: median 3023 us, p99 4980 us, max 6016 us
+> 300 commits in 0.928 s: 323 commits/s, sync mode full
+> per commit: median 3005 us, p99 4048 us, max 4966 us
+< 300 commits in 0.097 s: 3098 commits/s, sync mode barrier
+< per commit: median 287 us, p99 569 us, max 1321 us
+> 300 commits in 0.069 s: 4369 commits/s, sync mode barrier
+> per commit: median 190 us, p99 456 us, max 549 us
+< 300 commits in 0.020 s: 15102 commits/s, sync mode fsync
+< per commit: median 63 us, p99 132 us, max 394 us
+> 300 commits in 0.012 s: 25025 commits/s, sync mode fsync
+> per commit: median 38 us, p99 75 us, max 265 us
+< 300 commits in 0.009 s: 31859 commits/s, sync mode off
+< per commit: median 28 us, p99 95 us, max 205 us
+> 300 commits in 0.005 s: 58944 commits/s, sync mode off
+> per commit: median 16 us, p99 47 us, max 102 us
+-- chapter 09: 0 lines differ
+-- chapter 10: 20 lines differ
+>   sql/found.sql         23 statements pass
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+>   sql/found.sql         23 statements pass
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+< transcript: native and x86 identical, 3714 lines, 141087 bytes
+> transcript: native and x86 identical, 3798 lines, 143792 bytes
+< (-4549883841893904563, ts:1796670242986597)
+< (ts:1799262242986597)
+> (-5764009630950953299, ts:1796674700750064)
+> (ts:1799266700750064)
+< (3127563055471190724, ts:1796670242993595)
+< (ts:1799262242993595)
+> (-7707353220720553941, ts:1796674700754293)
+> (ts:1799266700754293)
+-- chapter 11: 4 lines differ
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+-- chapter 12: 4 lines differ
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+-- chapter 13: 4 lines differ
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+-- chapter 14: 20 lines differ
+< 100 kills, 12712 statements, every reported statement present, the table equal to the model and 2 indexes in step with it after each kill
+< statements on disk but not yet reported: 2
+< most rows in the table at a kill: 114
+< crash.db: index t_a on t: ok, 84 entries for 84 rows
+< crash.db: index t_b on t: ok, 84 entries for 84 rows
+< crash.db: ok, 255 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+> 100 kills, 96443 statements, every reported statement present, the table equal to the model and 2 indexes in step with it after each kill
+> statements on disk but not yet reported: 5
+> most rows in the table at a kill: 125
+> crash.db: index t_a on t: ok, 92 entries for 92 rows
+> crash.db: index t_b on t: ok, 92 entries for 92 rows
+> crash.db: ok, 279 keys, height 2; pages: 15 tree, 0 overflow, 1 free
+<      360 0A000    first: SELECT pk FROM tab0 WHERE (col1 >= 70.99) AND (col4 = 12....
+>      360 0A000 subqueries first: SELECT pk FROM tab0 WHERE (col1 >= 70.99) AND (col4 = 12....
+<     1600 0A000    first: SELECT pk FROM tab0 WHERE ((((((col0 >= 3 OR ((col4 > 5.3...
+>     1600 0A000 subqueries first: SELECT pk FROM tab0 WHERE ((((((col0 >= 3 OR ((col4 > 5.3...
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+-- chapter 15: 8 lines differ
+<      360 0A000    first: SELECT pk FROM tab0 WHERE (col1 >= 70.99) AND (col4 = 12....
+>      360 0A000 subqueries first: SELECT pk FROM tab0 WHERE (col1 >= 70.99) AND (col4 = 12....
+<     1600 0A000    first: SELECT pk FROM tab0 WHERE ((((((col0 >= 3 OR ((col4 > 5.3...
+>     1600 0A000 subqueries first: SELECT pk FROM tab0 WHERE ((((((col0 >= 3 OR ((col4 > 5.3...
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+-- chapter 16: 4 lines differ
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+-- chapter 17: 4 lines differ
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+-- chapter 18: 22 lines differ
+< 100 kills, 44688 transactions (6384 failed on purpose), platodb check clean after each kill
+> 100 kills, 51241 transactions (7320 failed on purpose), platodb check clean after each kill
+< transactions on disk but not yet reported: 11
+< most new users in the file at a kill: 38304
+< xcrash.db: wal 530 frames committed by 74 commits, seq 329 (scan stopped: frame 530 has an old salt)
+< xcrash.db: index follows_dst on follows: ok, 76608 entries for 76608 rows
+< xcrash.db: ok, 306460 keys, height 3; pages: 2464 tree, 0 overflow, 0 free
+> transactions on disk but not yet reported: 2
+> most new users in the file at a kill: 43921
+> xcrash.db: wal 642 frames committed by 87 commits, seq 362 (scan stopped: frame 642 has an old salt)
+> xcrash.db: index follows_dst on follows: ok, 87842 entries for 87842 rows
+> xcrash.db: ok, 351396 keys, height 3; pages: 2843 tree, 0 overflow, 0 free
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+< suite: native and wasm identical, 3714 lines
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+> suite: native and wasm identical, 3798 lines
+-- chapter 19: 34 lines differ
+< 100 kills, 505 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+> 100 kills, 668 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+< most rows in the table at a kill: 3968
+< crash.db: wal empty (seq 96, scan stopped: frame 1 fails the crc chain)
+< crash.db: index t_a on t: ok, 3625 entries for 3625 rows
+< crash.db: index t_b on t: ok, 3625 entries for 3625 rows
+< crash.db: column copy t_columns of t: ok, 3625 rows in 6 groups
+< crash.db: ok, 10903 keys, height 3; pages: 336 tree, 73 overflow, 0 free
+< t: 3625 rows, 311642 bytes of keys and rows, 161 pages
+< t_columns: 6 groups, 1438 bytes of headers, 295843 bytes of chunks, 78 pages
+<   id int           4210 bytes for 3625 values (0 NULL): delta 6
+<   a  int           2151 bytes for 3625 values (0 NULL): dictionary 5, frame 1
+<   b  text        289482 bytes for 3625 values (928 NULL): plain 6
+> most rows in the table at a kill: 4462
+> crash.db: wal empty (seq 98, scan stopped: frame 3 fails the crc chain)
+> crash.db: index t_a on t: ok, 4281 entries for 4281 rows
+> crash.db: index t_b on t: ok, 4281 entries for 4281 rows
+> crash.db: column copy t_columns of t: ok, 4281 rows in 8 groups
+> crash.db: ok, 12879 keys, height 3; pages: 410 tree, 57 overflow, 0 free
+> t: 4281 rows, 247890 bytes of keys and rows, 216 pages
+> t_columns: 8 groups, 1910 bytes of headers, 228084 bytes of chunks, 63 pages
+>   id int           4967 bytes for 4281 values (0 NULL): delta 8
+>   a  int           2517 bytes for 4281 values (0 NULL): dictionary 6, frame 2
+>   b  text        220600 bytes for 4281 values (2212 NULL): plain 8
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+< suite: native and wasm identical, 3714 lines
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+> suite: native and wasm identical, 3798 lines
+-- chapter 20: 128 lines differ
+< 
+< added 2 packages in 3s
+<  1281275 web/pkg/platodb.wasm
+<  1326399 web/pkg/platodb-suite.wasm
+<  2607674 total
+>  1282529 web/pkg/platodb.wasm
+>  1327770 web/pkg/platodb-suite.wasm
+>  2610299 total
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+< round 1: crash.db: wal 236 frames committed by 236 commits, seq 2 (scan stopped: frame 236 is empty); rows 236, max id 236, acknowledged 236; crash.db: ok, 237 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 634 frames committed by 625 commits, seq 3 (scan stopped: frame 634 is empty); rows 861, max id 861, acknowledged 861; crash.db: ok, 862 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 605 frames committed by 596 commits, seq 4 (scan stopped: frame 605 has an old salt); rows 1457, max id 1457, acknowledged 1457; crash.db: ok, 1458 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 814 frames committed by 805 commits, seq 5 (scan stopped: frame 814 is empty); rows 2262, max id 2262, acknowledged 2262; crash.db: ok, 2263 keys, height 2; pages: 12 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 559 frames committed by 550 commits, seq 6 (scan stopped: frame 559 has an old salt); rows 2812, max id 2812, acknowledged 2812; crash.db: ok, 2813 keys, height 2; pages: 15 tree, 0 overflow, 0 free
+< round 6: crash.db: wal 943 frames committed by 931 commits, seq 7 (scan stopped: frame 943 is empty); rows 3743, max id 3743, acknowledged 3743; crash.db: ok, 3744 keys, height 2; pages: 19 tree, 0 overflow, 0 free
+< round 7: crash.db: wal 849 frames committed by 840 commits, seq 8 (scan stopped: frame 849 has an old salt); rows 4583, max id 4583, acknowledged 4583; crash.db: ok, 4584 keys, height 2; pages: 22 tree, 0 overflow, 0 free
+< round 8: crash.db: wal 297 frames committed by 291 commits, seq 9 (scan stopped: frame 297 has an old salt); rows 4874, max id 4874, acknowledged 4874; crash.db: ok, 4875 keys, height 2; pages: 24 tree, 0 overflow, 0 free
+< round 9: crash.db: wal 982 frames committed by 970 commits, seq 10 (scan stopped: frame 982 is empty); rows 5844, max id 5844, acknowledged 5844; crash.db: ok, 5845 keys, height 2; pages: 28 tree, 0 overflow, 0 free
+< round 10: crash.db: wal 917 frames committed by 905 commits, seq 11 (scan stopped: frame 917 has an old salt); rows 6749, max id 6749, acknowledged 6749; crash.db: ok, 6750 keys, height 2; pages: 32 tree, 0 overflow, 0 free
+< round 11: crash.db: wal 467 frames committed by 461 commits, seq 12 (scan stopped: frame 467 has an old salt); rows 7210, max id 7210, acknowledged 7210; crash.db: ok, 7211 keys, height 2; pages: 34 tree, 0 overflow, 0 free
+< round 12: crash.db: wal 230 frames committed by 227 commits, seq 14 (scan stopped: frame 230 has an old salt); rows 8425, max id 8425, acknowledged 8425; crash.db: ok, 8426 keys, height 2; pages: 39 tree, 0 overflow, 0 free
+< round 13: crash.db: wal 54 frames committed by 54 commits, seq 16 (scan stopped: frame 54 has an old salt); rows 9464, max id 9464, acknowledged 9464; crash.db: ok, 9465 keys, height 2; pages: 44 tree, 0 overflow, 0 free
+< round 14: crash.db: wal 347 frames committed by 341 commits, seq 17 (scan stopped: frame 347 has an old salt); rows 9805, max id 9805, acknowledged 9805; crash.db: ok, 9806 keys, height 2; pages: 46 tree, 0 overflow, 0 free
+< round 15: crash.db: wal 571 frames committed by 565 commits, seq 18 (scan stopped: frame 571 has an old salt); rows 10370, max id 10370, acknowledged 10370; crash.db: ok, 10371 keys, height 2; pages: 48 tree, 0 overflow, 0 free
+< round 16: crash.db: wal 399 frames committed by 393 commits, seq 19 (scan stopped: frame 399 has an old salt); rows 10763, max id 10763, acknowledged 10763; crash.db: ok, 10764 keys, height 2; pages: 50 tree, 0 overflow, 0 free
+< round 17: crash.db: wal 16 frames committed by 16 commits, seq 21 (scan stopped: frame 16 has an old salt); rows 11764, max id 11764, acknowledged 11764; crash.db: ok, 11765 keys, height 2; pages: 55 tree, 0 overflow, 0 free
+< round 18: crash.db: wal 851 frames committed by 839 commits, seq 22 (scan stopped: frame 851 has an old salt); rows 12603, max id 12603, acknowledged 12603; crash.db: ok, 12604 keys, height 2; pages: 59 tree, 0 overflow, 0 free
+< round 19: crash.db: wal 616 frames committed by 610 commits, seq 23 (scan stopped: frame 616 has an old salt); rows 13213, max id 13213, acknowledged 13213; crash.db: ok, 13214 keys, height 2; pages: 61 tree, 0 overflow, 0 free
+< round 20: crash.db: wal 875 frames committed by 863 commits, seq 24 (scan stopped: frame 875 has an old salt); rows 14076, max id 14076, acknowledged 14076; crash.db: ok, 14077 keys, height 2; pages: 65 tree, 0 overflow, 0 free
+< chromium: 20 kills, 14076 rows at the end, every acknowledged insert present, every check ok
+> round 1: crash.db: wal 287 frames committed by 284 commits, seq 2 (scan stopped: frame 287 is empty); rows 284, max id 284, acknowledged 284; crash.db: ok, 285 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 679 frames committed by 673 commits, seq 3 (scan stopped: frame 679 is empty); rows 957, max id 957, acknowledged 957; crash.db: ok, 958 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 668 frames committed by 659 commits, seq 4 (scan stopped: frame 668 has an old salt); rows 1616, max id 1616, acknowledged 1616; crash.db: ok, 1617 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 894 frames committed by 882 commits, seq 5 (scan stopped: frame 894 is empty); rows 2498, max id 2498, acknowledged 2498; crash.db: ok, 2499 keys, height 2; pages: 13 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 584 frames committed by 575 commits, seq 6 (scan stopped: frame 584 has an old salt); rows 3073, max id 3073, acknowledged 3073; crash.db: ok, 3074 keys, height 2; pages: 16 tree, 0 overflow, 0 free
+> round 6: crash.db: wal 33 frames committed by 33 commits, seq 8 (scan stopped: frame 33 has an old salt); rows 4094, max id 4094, acknowledged 4094; crash.db: ok, 4095 keys, height 2; pages: 20 tree, 0 overflow, 0 free
+> round 7: crash.db: wal 910 frames committed by 898 commits, seq 9 (scan stopped: frame 910 has an old salt); rows 4992, max id 4992, acknowledged 4992; crash.db: ok, 4993 keys, height 2; pages: 24 tree, 0 overflow, 0 free
+> round 8: crash.db: wal 312 frames committed by 306 commits, seq 10 (scan stopped: frame 312 has an old salt); rows 5298, max id 5298, acknowledged 5298; crash.db: ok, 5299 keys, height 2; pages: 26 tree, 0 overflow, 0 free
+> round 9: crash.db: wal 173 frames committed by 170 commits, seq 12 (scan stopped: frame 173 has an old salt); rows 6456, max id 6456, acknowledged 6456; crash.db: ok, 6457 keys, height 2; pages: 31 tree, 0 overflow, 0 free
+> round 10: crash.db: wal 83 frames committed by 83 commits, seq 14 (scan stopped: frame 83 has an old salt); rows 7527, max id 7527, acknowledged 7527; crash.db: ok, 7528 keys, height 2; pages: 35 tree, 0 overflow, 0 free
+> round 11: crash.db: wal 599 frames committed by 590 commits, seq 15 (scan stopped: frame 599 has an old salt); rows 8117, max id 8117, acknowledged 8117; crash.db: ok, 8118 keys, height 2; pages: 38 tree, 0 overflow, 0 free
+> round 12: crash.db: wal 469 frames committed by 463 commits, seq 17 (scan stopped: frame 469 has an old salt); rows 9568, max id 9568, acknowledged 9568; crash.db: ok, 9569 keys, height 2; pages: 44 tree, 0 overflow, 0 free
+> round 13: crash.db: wal 394 frames committed by 388 commits, seq 19 (scan stopped: frame 394 has an old salt); rows 10941, max id 10941, acknowledged 10941; crash.db: ok, 10942 keys, height 2; pages: 51 tree, 0 overflow, 0 free
+> round 14: crash.db: wal 384 frames committed by 378 commits, seq 20 (scan stopped: frame 384 has an old salt); rows 11319, max id 11319, acknowledged 11319; crash.db: ok, 11320 keys, height 2; pages: 53 tree, 0 overflow, 0 free
+> round 15: crash.db: wal 718 frames committed by 709 commits, seq 21 (scan stopped: frame 718 has an old salt); rows 12028, max id 12028, acknowledged 12028; crash.db: ok, 12029 keys, height 2; pages: 56 tree, 0 overflow, 0 free
+> round 16: crash.db: wal 401 frames committed by 395 commits, seq 22 (scan stopped: frame 401 has an old salt); rows 12423, max id 12423, acknowledged 12423; crash.db: ok, 12424 keys, height 2; pages: 58 tree, 0 overflow, 0 free
+> round 17: crash.db: wal 913 frames committed by 901 commits, seq 23 (scan stopped: frame 913 has an old salt); rows 13324, max id 13324, acknowledged 13324; crash.db: ok, 13325 keys, height 2; pages: 62 tree, 0 overflow, 0 free
+> round 18: crash.db: wal 799 frames committed by 787 commits, seq 24 (scan stopped: frame 799 has an old salt); rows 14111, max id 14111, acknowledged 14111; crash.db: ok, 14112 keys, height 2; pages: 66 tree, 0 overflow, 0 free
+> round 19: crash.db: wal 709 frames committed by 700 commits, seq 25 (scan stopped: frame 709 has an old salt); rows 14811, max id 14811, acknowledged 14811; crash.db: ok, 14812 keys, height 2; pages: 69 tree, 0 overflow, 0 free
+> round 20: crash.db: wal 207 frames committed by 204 commits, seq 27 (scan stopped: frame 207 has an old salt); rows 16003, max id 16003, acknowledged 16003; crash.db: ok, 16004 keys, height 2; pages: 74 tree, 0 overflow, 0 free
+> chromium: 20 kills, 16003 rows at the end, every acknowledged insert present, every check ok
+< round 1: crash.db: wal 718 frames committed by 712 commits, seq 2 (scan stopped: frame 718 is empty); rows 712, max id 712, acknowledged 712; crash.db: ok, 713 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 767 frames committed by 758 commits, seq 4 (scan stopped: frame 767 has an old salt); rows 2455, max id 2455, acknowledged 2455; crash.db: ok, 2456 keys, height 2; pages: 13 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 138 frames committed by 135 commits, seq 6 (scan stopped: frame 138 has an old salt); rows 3578, max id 3578, acknowledged 3578; crash.db: ok, 3579 keys, height 2; pages: 18 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 300 frames committed by 297 commits, seq 9 (scan stopped: frame 300 has an old salt); rows 5848, max id 5848, acknowledged 5848; crash.db: ok, 5849 keys, height 2; pages: 28 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 597 frames committed by 588 commits, seq 10 (scan stopped: frame 597 has an old salt); rows 6436, max id 6436, acknowledged 6436; crash.db: ok, 6437 keys, height 2; pages: 31 tree, 0 overflow, 0 free
+< round 6: crash.db: wal 275 frames committed by 272 commits, seq 12 (scan stopped: frame 275 has an old salt); rows 7696, max id 7696, acknowledged 7696; crash.db: ok, 7697 keys, height 2; pages: 36 tree, 0 overflow, 0 free
+< round 7: crash.db: wal 862 frames committed by 850 commits, seq 13 (scan stopped: frame 862 has an old salt); rows 8546, max id 8546, acknowledged 8546; crash.db: ok, 8547 keys, height 2; pages: 40 tree, 0 overflow, 0 free
+< round 8: crash.db: wal 495 frames committed by 489 commits, seq 14 (scan stopped: frame 495 has an old salt); rows 9035, max id 9035, acknowledged 9035; crash.db: ok, 9036 keys, height 2; pages: 42 tree, 0 overflow, 0 free
+< round 9: crash.db: wal 715 frames committed by 706 commits, seq 16 (scan stopped: frame 715 has an old salt); rows 10728, max id 10728, acknowledged 10728; crash.db: ok, 10729 keys, height 2; pages: 50 tree, 0 overflow, 0 free
+< round 10: crash.db: wal 777 frames committed by 768 commits, seq 17 (scan stopped: frame 777 has an old salt); rows 11496, max id 11496, acknowledged 11496; crash.db: ok, 11497 keys, height 2; pages: 53 tree, 0 overflow, 0 free
+< round 11: crash.db: wal 329 frames committed by 326 commits, seq 20 (scan stopped: frame 329 has an old salt); rows 13792, max id 13792, acknowledged 13792; crash.db: ok, 13793 keys, height 2; pages: 64 tree, 0 overflow, 0 free
+< round 12: crash.db: wal 597 frames committed by 588 commits, seq 21 (scan stopped: frame 597 has an old salt); rows 14380, max id 14380, acknowledged 14380; crash.db: ok, 14381 keys, height 2; pages: 67 tree, 0 overflow, 0 free
+< round 13: crash.db: wal 246 frames committed by 243 commits, seq 24 (scan stopped: frame 246 has an old salt); rows 16596, max id 16596, acknowledged 16596; crash.db: ok, 16597 keys, height 2; pages: 77 tree, 0 overflow, 0 free
+< round 14: crash.db: wal 639 frames committed by 630 commits, seq 26 (scan stopped: frame 639 has an old salt); rows 18211, max id 18211, acknowledged 18211; crash.db: ok, 18212 keys, height 2; pages: 85 tree, 0 overflow, 0 free
+< round 15: crash.db: wal 900 frames committed by 888 commits, seq 27 (scan stopped: frame 900 has an old salt); rows 19099, max id 19099, acknowledged 19099; crash.db: ok, 19100 keys, height 2; pages: 89 tree, 0 overflow, 0 free
+< round 16: crash.db: wal 939 frames committed by 927 commits, seq 29 (scan stopped: frame 939 has an old salt); rows 21011, max id 21011, acknowledged 21011; crash.db: ok, 21012 keys, height 2; pages: 98 tree, 0 overflow, 0 free
+< round 17: crash.db: wal 843 frames committed by 831 commits, seq 30 (scan stopped: frame 843 has an old salt); rows 21842, max id 21842, acknowledged 21842; crash.db: ok, 21843 keys, height 2; pages: 102 tree, 0 overflow, 0 free
+< round 18: crash.db: wal 359 frames committed by 353 commits, seq 33 (scan stopped: frame 359 has an old salt); rows 24168, max id 24168, acknowledged 24168; crash.db: ok, 24169 keys, height 2; pages: 113 tree, 0 overflow, 0 free
+< round 19: crash.db: wal 357 frames committed by 354 commits, seq 36 (scan stopped: frame 357 has an old salt); rows 26495, max id 26495, acknowledged 26495; crash.db: ok, 26496 keys, height 2; pages: 123 tree, 0 overflow, 0 free
+< round 20: crash.db: wal 187 frames committed by 184 commits, seq 37 (scan stopped: frame 187 has an old salt); rows 26679, max id 26679, acknowledged 26679; crash.db: ok, 26680 keys, height 2; pages: 124 tree, 0 overflow, 0 free
+< webkit: 20 kills, 26679 rows at the end, every acknowledged insert present, every check ok
+> round 1: crash.db: wal 934 frames committed by 925 commits, seq 2 (scan stopped: frame 934 is empty); rows 925, max id 925, acknowledged 925; crash.db: ok, 926 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 337 frames committed by 334 commits, seq 5 (scan stopped: frame 337 has an old salt); rows 3232, max id 3232, acknowledged 3232; crash.db: ok, 3233 keys, height 2; pages: 16 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 395 frames committed by 389 commits, seq 7 (scan stopped: frame 395 has an old salt); rows 4606, max id 4606, acknowledged 4606; crash.db: ok, 4607 keys, height 2; pages: 23 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 588 frames committed by 579 commits, seq 10 (scan stopped: frame 588 has an old salt); rows 7161, max id 7161, acknowledged 7161; crash.db: ok, 7162 keys, height 2; pages: 34 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 580 frames committed by 574 commits, seq 11 (scan stopped: frame 580 has an old salt); rows 7735, max id 7735, acknowledged 7735; crash.db: ok, 7736 keys, height 2; pages: 36 tree, 0 overflow, 0 free
+> round 6: crash.db: wal 347 frames committed by 344 commits, seq 13 (scan stopped: frame 347 has an old salt); rows 9064, max id 9064, acknowledged 9064; crash.db: ok, 9065 keys, height 2; pages: 42 tree, 0 overflow, 0 free
+> round 7: crash.db: wal 276 frames committed by 273 commits, seq 15 (scan stopped: frame 276 has an old salt); rows 10322, max id 10322, acknowledged 10322; crash.db: ok, 10323 keys, height 2; pages: 48 tree, 0 overflow, 0 free
+> round 8: crash.db: wal 539 frames committed by 533 commits, seq 16 (scan stopped: frame 539 has an old salt); rows 10855, max id 10855, acknowledged 10855; crash.db: ok, 10856 keys, height 2; pages: 50 tree, 0 overflow, 0 free
+> round 9: crash.db: wal 733 frames committed by 724 commits, seq 18 (scan stopped: frame 733 has an old salt); rows 12564, max id 12564, acknowledged 12564; crash.db: ok, 12565 keys, height 2; pages: 58 tree, 0 overflow, 0 free
+> round 10: crash.db: wal 808 frames committed by 796 commits, seq 19 (scan stopped: frame 808 has an old salt); rows 13360, max id 13360, acknowledged 13360; crash.db: ok, 13361 keys, height 2; pages: 62 tree, 0 overflow, 0 free
+> round 11: crash.db: wal 723 frames committed by 711 commits, seq 22 (scan stopped: frame 723 has an old salt); rows 16044, max id 16044, acknowledged 16044; crash.db: ok, 16045 keys, height 2; pages: 75 tree, 0 overflow, 0 free
+> round 12: crash.db: wal 752 frames committed by 743 commits, seq 23 (scan stopped: frame 752 has an old salt); rows 16787, max id 16787, acknowledged 16787; crash.db: ok, 16788 keys, height 2; pages: 78 tree, 0 overflow, 0 free
+> round 13: crash.db: wal 618 frames committed by 609 commits, seq 26 (scan stopped: frame 618 has an old salt); rows 19369, max id 19369, acknowledged 19369; crash.db: ok, 19370 keys, height 2; pages: 90 tree, 0 overflow, 0 free
+> round 14: crash.db: wal 870 frames committed by 858 commits, seq 28 (scan stopped: frame 870 has an old salt); rows 21212, max id 21212, acknowledged 21212; crash.db: ok, 21213 keys, height 2; pages: 99 tree, 0 overflow, 0 free
+> round 15: crash.db: wal 104 frames committed by 101 commits, seq 30 (scan stopped: frame 104 has an old salt); rows 22301, max id 22301, acknowledged 22301; crash.db: ok, 22302 keys, height 2; pages: 104 tree, 0 overflow, 0 free
+> round 16: crash.db: wal 512 frames committed by 506 commits, seq 33 (scan stopped: frame 512 has an old salt); rows 24780, max id 24780, acknowledged 24780; crash.db: ok, 24781 keys, height 2; pages: 115 tree, 0 overflow, 0 free
+> round 17: crash.db: wal 92 frames committed by 92 commits, seq 35 (scan stopped: frame 92 has an old salt); rows 25857, max id 25857, acknowledged 25857; crash.db: ok, 25858 keys, height 2; pages: 120 tree, 0 overflow, 0 free
+> round 18: crash.db: wal 805 frames committed by 796 commits, seq 38 (scan stopped: frame 805 has an old salt); rows 28623, max id 28623, acknowledged 28623; crash.db: ok, 28624 keys, height 2; pages: 133 tree, 0 overflow, 0 free
+> round 19: crash.db: wal 688 frames committed by 679 commits, seq 41 (scan stopped: frame 688 has an old salt); rows 31272, max id 31272, acknowledged 31272; crash.db: ok, 31273 keys, height 2; pages: 146 tree, 0 overflow, 0 free
+> round 20: crash.db: wal 315 frames committed by 309 commits, seq 43 (scan stopped: frame 315 has an old salt); rows 32569, max id 32569, acknowledged 32569; crash.db: ok, 32570 keys, height 2; pages: 152 tree, 0 overflow, 0 free
+> webkit: 20 kills, 32569 rows at the end, every acknowledged insert present, every check ok
+< round 1: crash.db: wal 119 frames committed by 119 commits, seq 2 (scan stopped: frame 119 is empty); rows 119, max id 119, acknowledged 119; crash.db: ok, 120 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 351 frames committed by 348 commits, seq 3 (scan stopped: frame 351 is empty); rows 467, max id 467, acknowledged 467; crash.db: ok, 468 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 357 frames committed by 351 commits, seq 4 (scan stopped: frame 357 is empty); rows 818, max id 818, acknowledged 818; crash.db: ok, 819 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 493 frames committed by 487 commits, seq 5 (scan stopped: frame 493 is empty); rows 1305, max id 1305, acknowledged 1305; crash.db: ok, 1306 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 334 frames committed by 331 commits, seq 6 (scan stopped: frame 334 has an old salt); rows 1636, max id 1636, acknowledged 1636; crash.db: ok, 1637 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+< chromium: 5 kills, 1636 rows at the end, every acknowledged insert present, every check ok
+> round 1: crash.db: wal 142 frames committed by 142 commits, seq 2 (scan stopped: frame 142 is empty); rows 142, max id 142, acknowledged 142; crash.db: ok, 143 keys, height 1; pages: 2 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 336 frames committed by 333 commits, seq 3 (scan stopped: frame 336 is empty); rows 475, max id 475, acknowledged 475; crash.db: ok, 476 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 347 frames committed by 341 commits, seq 4 (scan stopped: frame 347 is empty); rows 816, max id 816, acknowledged 816; crash.db: ok, 817 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 511 frames committed by 505 commits, seq 5 (scan stopped: frame 511 is empty); rows 1321, max id 1321, acknowledged 1321; crash.db: ok, 1322 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 375 frames committed by 369 commits, seq 6 (scan stopped: frame 375 has an old salt); rows 1690, max id 1690, acknowledged 1690; crash.db: ok, 1691 keys, height 2; pages: 10 tree, 0 overflow, 0 free
+> chromium: 5 kills, 1690 rows at the end, every acknowledged insert present, every check ok
+< round 1: crash.db: wal 297 frames committed by 294 commits, seq 2 (scan stopped: frame 297 is empty); rows 294, max id 294, acknowledged 294; crash.db: ok, 295 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+< round 2: crash.db: wal 320 frames committed by 317 commits, seq 3 (scan stopped: frame 320 is empty); rows 611, max id 611, acknowledged 611; crash.db: ok, 612 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 3: crash.db: wal 103 frames committed by 103 commits, seq 4 (scan stopped: frame 103 has an old salt); rows 714, max id 714, acknowledged 714; crash.db: ok, 715 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+< round 4: crash.db: wal 321 frames committed by 315 commits, seq 5 (scan stopped: frame 321 is empty); rows 1029, max id 1029, acknowledged 1029; crash.db: ok, 1030 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+< round 5: crash.db: wal 272 frames committed by 269 commits, seq 6 (scan stopped: frame 272 has an old salt); rows 1298, max id 1298, acknowledged 1298; crash.db: ok, 1299 keys, height 2; pages: 8 tree, 0 overflow, 0 free
+< webkit: 5 kills, 1298 rows at the end, every acknowledged insert present, every check ok
+> round 1: crash.db: wal 354 frames committed by 351 commits, seq 2 (scan stopped: frame 354 is empty); rows 351, max id 351, acknowledged 351; crash.db: ok, 352 keys, height 2; pages: 4 tree, 0 overflow, 0 free
+> round 2: crash.db: wal 332 frames committed by 329 commits, seq 3 (scan stopped: frame 332 has an old salt); rows 680, max id 680, acknowledged 680; crash.db: ok, 681 keys, height 2; pages: 5 tree, 0 overflow, 0 free
+> round 3: crash.db: wal 106 frames committed by 103 commits, seq 4 (scan stopped: frame 106 has an old salt); rows 783, max id 783, acknowledged 783; crash.db: ok, 784 keys, height 2; pages: 6 tree, 0 overflow, 0 free
+> round 4: crash.db: wal 369 frames committed by 366 commits, seq 5 (scan stopped: frame 369 is empty); rows 1149, max id 1149, acknowledged 1149; crash.db: ok, 1150 keys, height 2; pages: 7 tree, 0 overflow, 0 free
+> round 5: crash.db: wal 348 frames committed by 342 commits, seq 6 (scan stopped: frame 348 has an old salt); rows 1491, max id 1491, acknowledged 1491; crash.db: ok, 1492 keys, height 2; pages: 9 tree, 0 overflow, 0 free
+> webkit: 5 kills, 1491 rows at the end, every acknowledged insert present, every check ok
+-- chapter 21: 4 lines differ
+< 23208864 libplatodb.a
+< 2501584 libplatodb.dylib
+> 23211504 libplatodb.a
+> 2501616 libplatodb.dylib
+-- chapter 22: 28 lines differ
+< the sessions' WALs: 1000 commits (0 made durable by another session's sync), 1012 syncs of the WAL
+< accounts 100000 rows, sum -62925; tellers 10 rows, sum -62925; branches 1 rows, sum -62925; history 1000 rows, sum -62925
+> the sessions' WALs: 1000 commits (0 made durable by another session's sync), 1014 syncs of the WAL
+> accounts 100000 rows, sum -60890; tellers 10 rows, sum -60890; branches 1 rows, sum -60890; history 1000 rows, sum -60890
+< accounts 100000 rows, sum 6530; tellers 10 rows, sum 6530; branches 1 rows, sum 6530; history 2000 rows, sum 6530
+> accounts 100000 rows, sum -182728; tellers 10 rows, sum -182728; branches 1 rows, sum -182728; history 2000 rows, sum -182728
+< accounts 100000 rows, sum 38554; tellers 10 rows, sum 38554; branches 1 rows, sum 38554; history 3000 rows, sum 38554
+> accounts 100000 rows, sum -230470; tellers 10 rows, sum -230470; branches 1 rows, sum -230470; history 3000 rows, sum -230470
+< the sessions' WALs: 1000 commits (0 made durable by another session's sync), 1010 syncs of the WAL
+> the sessions' WALs: 1000 commits (0 made durable by another session's sync), 1009 syncs of the WAL
+< social.db: ok, 287581 keys, height 3; pages: 2059 tree, 0 overflow, 125 free
+> social.db: ok, 287581 keys, height 3; pages: 2064 tree, 0 overflow, 120 free
+< round 1: server killed; pgbench logged 1873 transactions as done, 4 clients aborted
+< round 2: server killed; pgbench logged 2639 transactions as done, 4 clients aborted
+< round 3: server killed; pgbench logged 2876 transactions as done, 4 clients aborted
+< social.db: ok, 294969 keys, height 3; pages: 2165 tree, 0 overflow, 19 free
+< history rows: 3000 before, 10388 after: 7388 new; pgbench logged 7388 as done
+> round 1: server killed; pgbench logged 2466 transactions as done, 4 clients aborted
+> round 2: server killed; pgbench logged 2258 transactions as done, 4 clients aborted
+> round 3: server killed; pgbench logged 2359 transactions as done, 4 clients aborted
+> social.db: ok, 294664 keys, height 3; pages: 2163 tree, 0 overflow, 21 free
+> history rows: 3000 before, 10083 after: 7083 new; pgbench logged 7083 as done
+< accounts 100000 rows, sum -258003; tellers 10 rows, sum -258003; branches 1 rows, sum -258003; history 10388 rows, sum -258003
+> accounts 100000 rows, sum -577653; tellers 10 rows, sum -577653; branches 1 rows, sum -577653; history 10083 rows, sum -577653
+< 10388
+< 3|1|89941|-1388
+> 10083
+> 6|1|57411|2015
+-- chapter 23: 50 lines differ
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+< JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+< JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+< interpreted and compiled: the same 3714 lines
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+> JIT: 0 programs compiled; 0 of the runs' 243254 instructions ran as compiled code, entered 0 times
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+> JIT: 418 programs compiled; 133756 of the runs' 243254 instructions ran as compiled code, entered 24119 times
+> interpreted and compiled: the same 3798 lines
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+<  3989328 platodb-without-jit
+<  15134080 platodb
+<  19123408 total
+>  3989376 platodb-without-jit
+>  15134368 platodb
+>  19123744 total
+< 1429627 bytes: platodb-suite-jit.wasm
+> 1430998 bytes: platodb-suite-jit.wasm
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+< JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+> JIT: 418 programs compiled; 133756 of the runs' 243254 instructions ran as compiled code, entered 24119 times
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+< JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+> JIT: 0 programs compiled; 0 of the runs' 243254 instructions ran as compiled code, entered 0 times
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+< JIT: 406 programs compiled; 133627 of the runs' 242743 instructions ran as compiled code, entered 24048 times
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+> JIT: 418 programs compiled; 133756 of the runs' 243254 instructions ran as compiled code, entered 24119 times
+< 43 files, 833 cases: all pass
+< transcript: 3714 lines, crc32c 3973799b
+< JIT: 0 programs compiled; 0 of the runs' 242743 instructions ran as compiled code, entered 0 times
+> 44 files, 856 cases: all pass
+> transcript: 3798 lines, crc32c 26c47ab8
+> JIT: 0 programs compiled; 0 of the runs' 243254 instructions ran as compiled code, entered 0 times

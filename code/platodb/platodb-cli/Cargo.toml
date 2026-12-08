@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [features]
 jit = ["dep:platodb-jit"]
+plugin = ["dep:platodb-plugin"]
 
 [dependencies]
 platodb = { path = "../platodb" }
@@ -23,6 +24,9 @@ platodb-vm = { path = "../platodb-vm" }
 # Chapter 23: the JIT, natively through wasmtime. Off unless asked for
 # (`--features jit`): it adds wasmtime and Cranelift to the binary.
 platodb-jit = { path = "../platodb-jit", optional = true }
+# Chapter 25: `platodb plugin`, front ends as WebAssembly modules, run by
+# wasmtime. Off unless asked for (`--features plugin`), as the JIT is.
+platodb-plugin = { path = "../platodb-plugin", optional = true }
 # Chapter 21: line editing and history for `platodb shell`, on a terminal.
 # No default features: the history file is all we use of them.
 rustyline = { version = "19.0.0", default-features = false, features = ["with-file-history"] }

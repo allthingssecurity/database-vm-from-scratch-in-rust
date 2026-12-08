@@ -736,6 +736,7 @@ dependencies = [
  "platodb",
  "platodb-format",
  "platodb-jit",
+ "platodb-plugin",
  "platodb-server",
  "platodb-sql",
  "platodb-store",
@@ -771,6 +772,17 @@ dependencies = [
  "wasm-encoder",
  "wasmparser",
  "wasmprinter",
+ "wasmtime",
+]
+
+[[package]]
+name = "platodb-plugin"
+version = "0.1.0"
+dependencies = [
+ "platodb",
+ "platodb-sql",
+ "platodb-vm",
+ "wasm-encoder",
  "wasmtime",
 ]
 

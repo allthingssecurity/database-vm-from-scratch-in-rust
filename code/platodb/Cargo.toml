@@ -8,6 +8,7 @@ members = [
     "platodb-conformance",
     "platodb-format",
     "platodb-jit",
+    "platodb-plugin",
     "platodb-server",
     "platodb-sql",
     "platodb-store",

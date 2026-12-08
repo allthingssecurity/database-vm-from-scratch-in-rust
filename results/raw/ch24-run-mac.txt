@@ -1,0 +1,45 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, 2026-12-07 UTC. code/ch24-testing/run.sh at the chapter 24 build with wasmtime 51.0.0 on the PATH and PG naming a local PostgreSQL 19.0 (Homebrew) on a Unix socket; WORK a scratch folder. Every number is a count; the 'finished in' times cargo test prints are not measurements.
+$ PG=... code/ch24-testing/run.sh
+== 20,000 random queries, seed 1, three oracles
+random SQL: seed 1, 400 databases, 20000 queries
+setup statements that failed: 22012 5
+tlp    agree  19628, disagree 0, errors: 22012 372
+norec  agree  19742, disagree 0, errors: 22012 258
+limit  agree  13208, disagree 0, errors: 22012 107
+transcript: 53320 lines, crc32c 21dedd2a
+== the same queries with every program compiled by the JIT
+transcript: 53320 lines, crc32c 21dedd2a
+interpreted and compiled: the same 53320 lines
+== the same queries, wasm32-wasip2 build
+transcript: 53320 lines, crc32c 21dedd2a
+native and wasm32-wasip2: the same lines
+== 2,000 random databases against SQLite and PostgreSQL, seed 24
+platodb against SQLite 3.54.1: seed 24, 2000 queries
+40 databases, 3427 statements compared: 3427 the same, 0 different
+against PostgreSQL 19.0 (Homebrew): 3427 statements compared: 3427 the same, 0 different; setup errors: 0
+== property tests (proptest)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.57s
+== the deterministic simulation: 200 rounds, seed 1
+simulation: seed 1, 200 rounds, 600 lives with a fault armed, 15764 commits
+  read fails   errors: 58030 102
+  read lies    errors: XX001 6
+  write fails  errors: 58030 120
+  sync fails   errors: 58030 120
+  lives whose fault never came: 132
+power cuts: unsynced writes kept 26, lost 33, torn 40
+after recovery: 600 checks passed; commits in doubt found 13, not found 217
+broken promises: 0
+== three connections against a model of isolation: 100 rounds, seed 24
+transactions: seed 24, 100 rounds of 3 connections, 20000 statements, 2440 commits
+outcomes the model predicted: 25P02 1973, 40001 137, 55P03 1341, ok 11216, rows 5333
+differences from the model: 0
+== the fuzz targets' seed inputs and the inputs kept in fuzz/regress
+seeds: format 43, program 136, asm 136, sql 575, file 2
+1 inputs replayed
+892 more from seeds
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+== the conformance suite, with sql/found.sql
+  sql/update.sql        23 statements pass
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+(exit 0)

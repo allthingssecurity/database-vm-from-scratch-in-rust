@@ -15,6 +15,8 @@
 //! the catalog queries of psql's `\dt`, `\di` and `\d TABLE`. Not
 //! implemented: passwords, TLS, cancel requests, COPY, LISTEN/NOTIFY,
 //! function calls, `pg_catalog` beyond psql's three commands.
+// Chapter 25: no unsafe code here, and the compiler keeps it so.
+#![forbid(unsafe_code)]
 
 mod catalog;
 mod session;

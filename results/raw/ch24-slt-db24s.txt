@@ -1,0 +1,297 @@
+# Linux 7.0.0-1021-gcp (Ubuntu 24.04), e2-standard-8 lab VM db24s (8 vCPUs, AMD EPYC 7B12, 32 GB; deleted afterwards), rustc 1.100.1, 2026-12-07 UTC. code/ch24-testing/slt.sh with JOBS=8 on all 622 files of the sqllogictest mirror (github.com/gregrahn/sqllogictest at commit c93ac416f05635ff5cc490009add936d9753d01d), each file on a new database in memory. Two runs: the first on the build before ALL was accepted (commit of 2026-12-07, otherwise the same code), the second on the chapter 24 build. Each part's line sums the files' counts; the lines under it count the failing records by SQLSTATE and message (numbers as N; 'wrong' is an answer other than the file's). Then the per-file lines of the evidence part from the second run.
+## run 1: before ALL
+$ JOBS=8 SLT=~/slt code/ch24-testing/slt.sh
+Mon Dec  7 19:34:41 UTC 2026
+index: 214 files, statements 160361/204101 ok, queries 1630871/1854206 ok, 0 skipped, 0 files that failed or ran out of time
+      14580 42P01 table "view_N_tabN_N" does not exist
+       4860 42601 syntax error at or near "ALL"
+        620 42883 function all(int) does not exist
+       9460 42601 syntax error at or near "UNION"
+       4860 42601 syntax error at or near "SELECT"
+       4095 42601 syntax error at or near "N"
+       4535 42883 operator does not exist: + text
+      23815 42703 column "all" does not exist
+       6375 42601 syntax error at or near "("
+      29080 42601 syntax error at or near "DISTINCT"
+      43740 42601 syntax error at or near "VIEW"
+        450 42601 syntax error at or near "CAST"
+        660 42601 syntax error at or near "*"
+      89516 0A000 subqueries
+        355 42601 syntax error at or near "+"
+         40 42883 function all(text) does not exist
+      26969 42601 syntax error at or near "FROM"
+       1970 42601 syntax error at or near "AS"
+        125 42883 function all(float) does not exist
+        650 42601 syntax error at or near "colN"
+         90 42601 syntax error at or near "-"
+        225 42601 syntax error at or near "/"
+          5 22012 instruction N (div rN, rN, rN): division by zero
+select: 5 files, statements 1822/1822 ok, queries 3650/8884 ok, 0 skipped, 0 files that failed or ran out of time
+         39 42883 function coalesce(int, int, int, int, int) does not exist
+        519 42601 syntax error at or near "UNION"
+       1561 42601 syntax error at or near "SELECT"
+        509 42883 function abs(int) does not exist
+        722 42601 syntax error at or near "+"
+        249 42601 syntax error at or near "EXCEPT"
+        752 42601 syntax error at or near "a"
+        232 42601 syntax error at or near "INTERSECT"
+        651 42601 syntax error at or near "c"
+random: 391 files, statements 4692/4692 ok, queries 1523882/3865685 ok, 0 skipped, 0 files that failed or ran out of time
+          4 42883 function coalesce(unknown, float) does not exist
+        133 42883 function all(float) does not exist
+          1 42883 function coalesce(int, int, int, unknown, int) does not exis
+          2 42883 function coalesce(int, float, unknown) does not exist
+         21 42883 function coalesce(unknown, unknown) does not exist
+        361 42883 function coalesce(unknown, int, int) does not exist
+         30 42601 syntax error at or near "corN"
+        147 42883 function nullif(float, int) does not exist
+     142238 0A000 aggregates need a FROM clause in platodb
+          1 42883 function coalesce(float, float) does not exist
+       1014 42883 function coalesce(int, int, int, int) does not exist
+          1 42883 function coalesce(int, int, unknown, int, int) does not exis
+       1011 42883 function nullif(int, float) does not exist
+      40951 42601 syntax error at or near "+"
+        426 42601 syntax error at or near "COALESCE"
+      34352 42883 function nullif(int, int) does not exist
+          9 42883 function coalesce(unknown, unknown, int) does not exist
+         13 42883 function coalesce(int, int, unknown, int) does not exist
+         49 42883 function coalesce(unknown, int, int, int) does not exist
+      16478 42601 syntax error at or near "CAST"
+          1 42883 function coalesce(int, unknown, float) does not exist
+      21398 42601 syntax error at or near "-"
+        799 42883 function coalesce(unknown, int) does not exist
+        200 42601 syntax error at or near "SUM"
+          1 42883 function coalesce(unknown, unknown, int, int) does not exist
+       1023 42601 syntax error at or near "NOT"
+        246 42601 syntax error at or near "NULL"
+       7196 42601 syntax error at or near "/"
+       5770 42601 syntax error at or near "AS"
+        425 42601 syntax error at or near "CASE"
+         37 42883 function coalesce(int, int, int, int, int) does not exist
+        117 42883 function coalesce(int, float) does not exist
+          4 42883 function coalesce(int, unknown, unknown) does not exist
+        200 42601 syntax error at or near "MAX"
+      29366 42883 function all(int) does not exist
+         11 42601 syntax error at or near "tabN"
+          4 42883 function coalesce(int, int, float, int) does not exist
+         26 42883 function coalesce(float, int) does not exist
+         10 42883 function coalesce(int, float, int, int) does not exist
+         33 22012 instruction N (div rN, rN, rN): division by zero
+      20531 42883 function coalesce(int, int) does not exist
+         97 0A000 LEFT JOIN
+          4 42883 function coalesce(int, int, int, float) does not exist
+        479 42883 function all(unknown) does not exist
+          8 42883 function nullif(float, float) does not exist
+          9 42883 function nullif(float, unknown) does not exist
+        217 42601 syntax error at or near "AVG"
+      11494 42601 syntax error at or near "WHEN"
+          6 42883 function coalesce(unknown, int, unknown) does not exist
+         21 42883 function coalesce(int, int, int, unknown) does not exist
+          1 42883 function coalesce(int, unknown, unknown, int) does not exist
+        451 42883 function coalesce(int, unknown) does not exist
+         35 42883 function coalesce(int, int, float) does not exist
+          3 42883 function coalesce(unknown, int, int, int, int) does not exis
+      53833 42601 syntax error at or near "("
+          2 42883 function coalesce(unknown, float, int) does not exist
+         37 42883 function coalesce(int, float, int) does not exist
+        186 42883 function coalesce(int, unknown, int) does not exist
+          1 42883 function coalesce(float, int, int, int) does not exist
+          7 42883 function coalesce(float, int, int) does not exist
+       1339 42883 function nullif(unknown, int) does not exist
+     179178 42601 syntax error at or near "N"
+      33688 42601 syntax error at or near "*"
+        155 42803 column "tabN.colN" must appear in the GROUP BY clause or be
+        529 42601 syntax error at or near "NULLIF"
+          5 42883 function coalesce(unknown, int, float) does not exist
+     992170 42601 syntax error at or near "DISTINCT"
+         38 42883 function nullif(unknown, float) does not exist
+       1462 42601 syntax error at or near "COUNT"
+      18212 42601 syntax error at or near "."
+       5928 42601 syntax error at or near "colN"
+         28 42883 function coalesce(int, unknown, int, int) does not exist
+       8215 42883 function coalesce(int, int, int) does not exist
+         37 42883 function nullif(unknown, unknown) does not exist
+          1 42883 function coalesce(unknown, int, unknown, int) does not exist
+        195 42601 syntax error at or near "MIN"
+      58699 42601 syntax error at or near "FROM"
+     649388 42703 column "all" does not exist
+        185 42883 function coalesce(int, int, unknown) does not exist
+        820 42883 function nullif(int, unknown) does not exist
+evidence: 12 files, statements 100/155 ok, queries 76/169 ok, 0 skipped, 0 files that failed or ran out of time
+          9 42P01 table "tN" does not exist
+          1 42601 multiple assignments to same column "x"
+          1 42601 syntax error at or near "REINDEX"
+          6 42P01 table "tNn" does not exist
+          8 42601 syntax error at or near ")"
+          6 42601 syntax error at or near "VIEW"
+         77 0A000 subqueries
+          2 42601 syntax error at or near "REPLACE"
+          6 wrong
+         23 42601 syntax error at or near "TRIGGER"
+          2 42601 syntax error at or near "OR"
+          2 42P01 table "viewN" does not exist
+          5 42601 syntax error at or near "UNIQUE"
+Mon Dec  7 19:38:55 UTC 2026
+
+## run 2: the chapter 24 build
+$ JOBS=8 SLT=~/slt code/ch24-testing/slt.sh
+Mon Dec  7 19:44:16 UTC 2026
+index: 214 files, statements 160361/204101 ok, queries 1690050/1854206 ok, 0 skipped, 0 files that failed or ran out of time
+      14580 42P01 table "view_N_tabN_N" does not exist
+       4860 42601 syntax error at or near "ALL"
+       9460 42601 syntax error at or near "UNION"
+       4860 42601 syntax error at or near "SELECT"
+       4865 42601 syntax error at or near "("
+       6720 42883 operator does not exist: + text
+      29285 42601 syntax error at or near "DISTINCT"
+      43740 42601 syntax error at or near "VIEW"
+      89516 0A000 subqueries
+         10 22012 instruction N (div rN, rN, rN): division by zero
+select: 5 files, statements 1822/1822 ok, queries 3650/8884 ok, 0 skipped, 0 files that failed or ran out of time
+         39 42883 function coalesce(int, int, int, int, int) does not exist
+        519 42601 syntax error at or near "UNION"
+       1561 42601 syntax error at or near "SELECT"
+        509 42883 function abs(int) does not exist
+        722 42601 syntax error at or near "+"
+        249 42601 syntax error at or near "EXCEPT"
+        752 42601 syntax error at or near "a"
+        232 42601 syntax error at or near "INTERSECT"
+        651 42601 syntax error at or near "c"
+random: 391 files, statements 4692/4692 ok, queries 2404939/3865685 ok, 0 skipped, 0 files that failed or ran out of time
+          7 42883 function coalesce(unknown, float) does not exist
+          1 42883 function coalesce(int, int, int, unknown, int) does not exis
+          2 42883 function coalesce(unknown, int, int, unknown) does not exist
+          5 42883 function coalesce(int, float, unknown) does not exist
+         37 42883 function coalesce(unknown, unknown) does not exist
+          2 42883 function coalesce(unknown, unknown, unknown) does not exist
+        591 42883 function coalesce(unknown, int, int) does not exist
+         30 42601 syntax error at or near "corN"
+        261 42883 function nullif(float, int) does not exist
+     259495 0A000 aggregates need a FROM clause in platodb
+          1 42883 function coalesce(float, float) does not exist
+       1709 42883 function coalesce(int, int, int, int) does not exist
+          1 42883 function coalesce(int, int, unknown, int, int) does not exis
+       1692 42883 function nullif(int, float) does not exist
+      16680 42601 syntax error at or near "+"
+        311 42601 syntax error at or near "COALESCE"
+      56274 42883 function nullif(int, int) does not exist
+         13 42883 function coalesce(unknown, unknown, int) does not exist
+         37 42883 function coalesce(int, int, unknown, int) does not exist
+         75 42883 function coalesce(unknown, int, int, int) does not exist
+       1238 42601 syntax error at or near "CAST"
+          1 42883 function coalesce(int, unknown, float) does not exist
+      16454 42601 syntax error at or near "-"
+       1355 42883 function coalesce(unknown, int) does not exist
+        206 42601 syntax error at or near "SUM"
+          2 42883 function coalesce(unknown, unknown, int, int) does not exist
+       1158 42601 syntax error at or near "NOT"
+        271 42601 syntax error at or near "NULL"
+        366 42601 syntax error at or near "CASE"
+         62 42883 function coalesce(int, int, int, int, int) does not exist
+        174 42883 function coalesce(int, float) does not exist
+          5 42883 function coalesce(int, unknown, unknown) does not exist
+        226 42601 syntax error at or near "MAX"
+         11 42601 syntax error at or near "tabN"
+          1 42883 function coalesce(unknown, float, int, int) does not exist
+          6 42883 function coalesce(int, int, float, int) does not exist
+         43 42883 function coalesce(float, int) does not exist
+         15 42883 function coalesce(int, float, int, int) does not exist
+         55 22012 instruction N (div rN, rN, rN): division by zero
+      33552 42883 function coalesce(int, int) does not exist
+        133 0A000 LEFT JOIN
+          7 42883 function coalesce(int, int, int, float) does not exist
+          1 42883 function coalesce(float, int, int, unknown) does not exist
+          1 42883 function coalesce(int, float, float) does not exist
+         12 42883 function nullif(float, float) does not exist
+          9 42883 function nullif(float, unknown) does not exist
+        228 42601 syntax error at or near "AVG"
+      12991 42601 syntax error at or near "WHEN"
+         11 42883 function coalesce(unknown, int, unknown) does not exist
+         40 42883 function coalesce(int, int, int, unknown) does not exist
+          1 42883 function coalesce(int, unknown, unknown, int) does not exist
+        759 42883 function coalesce(int, unknown) does not exist
+         64 42883 function coalesce(int, int, float) does not exist
+          3 42883 function coalesce(unknown, int, int, int, int) does not exis
+       6483 42601 syntax error at or near "("
+          3 42883 function coalesce(unknown, float, int) does not exist
+         64 42883 function coalesce(int, float, int) does not exist
+        313 42883 function coalesce(int, unknown, int) does not exist
+          1 42883 function coalesce(float, int, int, int) does not exist
+         12 42883 function coalesce(float, int, int) does not exist
+       2185 42883 function nullif(unknown, int) does not exist
+      23400 42601 syntax error at or near "N"
+        256 42803 column "tabN.colN" must appear in the GROUP BY clause or be
+        366 42601 syntax error at or near "NULLIF"
+          8 42883 function coalesce(unknown, int, float) does not exist
+    1003506 42601 syntax error at or near "DISTINCT"
+         66 42883 function nullif(unknown, float) does not exist
+       1578 42601 syntax error at or near "COUNT"
+         28 42601 syntax error at or near "colN"
+         47 42601 syntax error at or near "."
+          1 42883 function coalesce(float, unknown) does not exist
+         52 42883 function coalesce(int, unknown, int, int) does not exist
+      13775 42883 function coalesce(int, int, int) does not exist
+         67 42883 function nullif(unknown, unknown) does not exist
+          3 42883 function coalesce(unknown, int, unknown, int) does not exist
+        209 42601 syntax error at or near "MIN"
+        304 42883 function coalesce(int, int, unknown) does not exist
+       1334 42883 function nullif(int, unknown) does not exist
+evidence: 12 files, statements 100/155 ok, queries 76/169 ok, 0 skipped, 0 files that failed or ran out of time
+          9 42P01 table "tN" does not exist
+          1 42601 multiple assignments to same column "x"
+          1 42601 syntax error at or near "REINDEX"
+          6 42P01 table "tNn" does not exist
+          8 42601 syntax error at or near ")"
+          6 42601 syntax error at or near "VIEW"
+         77 0A000 subqueries
+          2 42601 syntax error at or near "REPLACE"
+          6 wrong
+         23 42601 syntax error at or near "TRIGGER"
+          2 42601 syntax error at or near "OR"
+          2 42P01 table "viewN" does not exist
+          5 42601 syntax error at or near "UNIQUE"
+Mon Dec  7 19:48:39 UTC 2026
+
+## run 2: work/slt-evidence.txt
+== evidence/in1.test
+in1.test: statements 7/27 ok, queries 29/105 ok, 84 skipped
+      76 0A000 subqueries first: SELECT 1 IN (SELECT * FROM t1)
+       5 42601 syntax error at or near "UNIQUE" first: CREATE TABLE t3(z INTEGER UNIQUE)
+       9 42P01 table "tN" does not exist first: INSERT INTO t4 VALUES(2)
+       6 42P01 table "tNn" does not exist first: INSERT INTO t4n SELECT * FROM t4
+== evidence/in2.test
+in2.test: statements 8/8 ok, queries 36/45 ok, 1 skipped
+       1 0A000 subqueries first: SELECT 1 FROM t1 WHERE 1 IN (SELECT 1)
+       8 42601 syntax error at or near ")" first: SELECT 1 FROM t1 WHERE 1 IN ()
+== evidence/slt_lang_aggfunc.test
+slt_lang_aggfunc.test: statements 5/5 ok, queries 0/0 ok, 0 skipped
+== evidence/slt_lang_createtrigger.test
+slt_lang_createtrigger.test: statements 6/26 ok, queries 0/0 ok, 0 skipped
+      20 42601 syntax error at or near "TRIGGER" first: CREATE TRIGGER t1r1 UPDATE ON t1 BEGIN SELECT 1; END;
+== evidence/slt_lang_createview.test
+slt_lang_createview.test: statements 11/13 ok, queries 1/2 ok, 10 skipped
+       2 42601 syntax error at or near "VIEW" first: CREATE VIEW view1 AS SELECT x FROM t1 WHERE x>0
+       1 42P01 table "viewN" does not exist first: SELECT x FROM view1
+== evidence/slt_lang_dropindex.test
+slt_lang_dropindex.test: statements 8/8 ok, queries 0/0 ok, 0 skipped
+== evidence/slt_lang_droptable.test
+slt_lang_droptable.test: statements 12/12 ok, queries 0/0 ok, 0 skipped
+== evidence/slt_lang_droptrigger.test
+slt_lang_droptrigger.test: statements 9/12 ok, queries 0/0 ok, 0 skipped
+       3 42601 syntax error at or near "TRIGGER" first: CREATE TRIGGER t1r1 UPDATE ON t1 BEGIN SELECT 1; END;
+== evidence/slt_lang_dropview.test
+slt_lang_dropview.test: statements 7/11 ok, queries 1/2 ok, 0 skipped
+       4 42601 syntax error at or near "VIEW" first: CREATE VIEW view1 AS SELECT x FROM t1 WHERE x>0
+       1 42P01 table "viewN" does not exist first: SELECT x FROM view2
+== evidence/slt_lang_reindex.test
+slt_lang_reindex.test: statements 6/7 ok, queries 0/0 ok, 0 skipped
+       1 42601 syntax error at or near "REINDEX" first: REINDEX t1i1
+== evidence/slt_lang_replace.test
+slt_lang_replace.test: statements 4/8 ok, queries 2/6 ok, 0 skipped
+       2 42601 syntax error at or near "OR" first: INSERT OR REPLACE INTO t1 VALUES(2, 'insert or replace')
+       2 42601 syntax error at or near "REPLACE" first: REPLACE INTO t1 VALUES(2, 'replace')
+       4 wrong    first: SELECT x, y FROM t1 WHERE x=2
+== evidence/slt_lang_update.test
+slt_lang_update.test: statements 17/18 ok, queries 7/9 ok, 0 skipped
+       1 42601 multiple assignments to same column "x" first: UPDATE t1 SET x=3, x=4, x=5
+       2 wrong    first: SELECT count(*) FROM t1 WHERE x=4

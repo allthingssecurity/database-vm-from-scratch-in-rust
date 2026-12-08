@@ -1,0 +1,27 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, proptest 1.12.0, 2026-12-07 18:07 UTC. tests/props.rs run once with the chapter 24 fix to covers() (platodb-sql/src/query.rs) taken out again, so that the property meets the bug the random SQL found (warstories-ch24.md, bug 1). proptest picks its own random seed for each run, so another run fails after another number of successes; the shrunk input is the same smallest case. The fix was put back at once.
+$ cargo test --release -p platodb-conformance --test props an_index
+running 1 test
+an_index_changes_no_answer --- FAILED
+failures:
+---- an_index_changes_no_answer stdout ----
+thread 'an_index_changes_no_answer' (3427272) panicked at platodb-conformance/tests/props.rs:75:1:
+Test failed: assertion failed: `(left == right)` 
+  left: `["0 | float 0x8000000000000000"]`, 
+ right: `["0 | float 0x0"]`: SELECT id, b FROM t WHERE a BETWEEN -1 AND -1 ORDER BY id at platodb-conformance/tests/props.rs:98.
+minimal failing input: rows = [
+    (
+        -1,
+        Some(
+            -0.0,
+        ),
+        None,
+    ),
+], lo = -1, width = 0
+	successes: 4
+	local rejects: 0
+	global rejects: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+failures:
+    an_index_changes_no_answer
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.06s
+error: test failed, to rerun pass `-p platodb-conformance --test props`

@@ -1,0 +1,25 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, 2026-12-07 UTC. Counts only, no timings: the chapter 24 build with the interpreter fix of research/perf-ch23-interp.patch (Machine::step skips temp_misuse for a verified program), built with --features jit. The conformance suite interpreted and with every program compiled, the 10,000 random programs of chapter 23's diff (seed 23), the random SQL of seed 1, and sum.pasm interpreted. The speed was measured by the investigation on the n2-standard-2 lab VM dbperf (research/perf-ch23-interp.md), not here.
+$ PLATODB_JIT=off platodb-conformance conformance --transcript suite-off.txt
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 0 programs compiled; 0 of the runs' 243254 instructions ran as compiled code, entered 0 times
+$ PLATODB_JIT=always platodb-conformance conformance --transcript suite-always.txt
+44 files, 856 cases: all pass
+transcript: 3798 lines, crc32c 26c47ab8
+JIT: 418 programs compiled; 133756 of the runs' 243254 instructions ran as compiled code, entered 24119 times
+$ cmp suite-off.txt suite-always.txt
+(the same bytes)
+$ diff 10000 23
+the same rows, error and counts both ways: 10000 (5567 ended in an error, 491 of them out of fuel)
+instructions run: 316171, by compiled code: 274195, entries into it: 35075
+programs that ran differently: 0
+$ PLATODB_JIT=off platodb-conformance --random-sql 20000 1 out.txt
+random SQL: seed 1, 400 databases, 20000 queries
+setup statements that failed: 22012 5
+tlp    agree  19628, disagree 0, errors: 22012 372
+norec  agree  19742, disagree 0, errors: 22012 258
+limit  agree  13208, disagree 0, errors: 22012 107
+transcript: 53320 lines, crc32c 21dedd2a
+$ platodb init sum.db; PLATODB_JIT=off platodb run sum.db ../ch23-jit/sum.pasm
+(333333833333500000)
+1 row, 0 changes, 4000005 instructions

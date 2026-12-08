@@ -28,6 +28,8 @@ mod front;
 mod hermitage;
 mod inspect;
 mod kv;
+#[cfg(feature = "plugin")]
+mod plugin;
 mod pool;
 mod serve;
 mod session;
@@ -86,6 +88,9 @@ usage: platodb [--version | --help]
        platodb store FILE PROGRAM...   verify and keep programs in the file
        platodb call FILE NAME [ARG...]  verify and run a stored program
        platodb programs FILE           the stored programs
+       platodb plugin [explain] FILE PLUGIN.wasm REQUEST
+                                       a request in a plugin's language
+                                (a build with --features plugin)
        platodb debug key VALUE...      encode a key, part by part
        platodb debug decode HEX        decode a key
        platodb debug sort VALUE...     sort values by their key bytes
@@ -146,6 +151,8 @@ enum Command {
     Serve(Vec<String>),
     /// Chapter 21: `export FILE OUT`, `import FILE FROM`.
     Copy(String, String, String),
+    /// Chapter 25: `plugin [explain] FILE PLUGIN.wasm REQUEST`.
+    Plugin(Vec<String>),
     /// `asm`, `disasm`, `run`: the virtual machine (chapter 9); `verify`,
     /// `store`, `call`, `programs` (chapter 11).
     Vm(String, Vec<String>),
@@ -182,6 +189,7 @@ fn parse(args: &[String]) -> Command {
             c @ ("asm" | "disasm" | "run" | "verify" | "store" | "call"
             | "programs"),
         ) => Command::Vm(c.to_string(), rest()),
+        Some("plugin") => Command::Plugin(rest()),
         Some(c @ ("check" | "wal" | "checkpoint")) if args.len() == 2 => {
             Command::File(c.to_string(), rest())
         }
@@ -253,6 +261,13 @@ fn main() -> ExitCode {
             "programs" => vm::programs(&args),
             _ => vm::run(&args),
         },
+        // Chapter 25: plugins, in a build that has them.
+        #[cfg(feature = "plugin")]
+        Command::Plugin(args) => plugin::run(&args),
+        #[cfg(not(feature = "plugin"))]
+        Command::Plugin(_) => Err("this platodb has no plugins; build it \
+                                   with --features plugin"
+            .into()),
         Command::File(cmd, args) => match cmd.as_str() {
             "check" => tree::check_file(&args),
             "columns" => columns::report(&args),

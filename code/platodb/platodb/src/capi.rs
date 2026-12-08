@@ -334,6 +334,8 @@ unsafe fn handles<'a>(
 ) -> Option<(&'a mut pdb_stmt, &'a pdb_db)> {
     // SAFETY: a live statement, whose database outlives it (pdb_close).
     let s = unsafe { st.as_mut() }?;
+    // SAFETY: the same: s.db is the live database s was prepared on
+    // (chapter 25's count found this block without its comment).
     let db = unsafe { &*s.db };
     Some((s, db))
 }

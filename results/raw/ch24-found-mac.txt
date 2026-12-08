@@ -1,0 +1,117 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, SQLite 3.54.1 (rusqlite 0.43.0, bundled), PostgreSQL 19.0 (Homebrew), 2026-12-07 and 2026-12-08 UTC. The bugs chapter 24 found, each shown by a run on a build without its fix. Bugs 2 and 3 were found by the runs below as they first happened (examples/versus.rs, generator as it was then). Bugs 1, 4 and 5 were shown again on 2026-12-08 by taking the fix out of the finished chapter 24 code for one run and putting it back: bug 1 was first found with seed 3 by the generator's first version (no GROUP BY yet); the finished generator finds it with seed 5 (seeds 2, 3, 4 and 7 at 20,000 queries do not, seed 6 does too). Counts only; nothing is timed.
+
+== Bug 1: a covering index loses the sign of -0.0 (fix in platodb-sql/src/query.rs covers() taken out)
+$ platodb-conformance --random-sql 20000 5
+random SQL: seed 5, 400 databases, 20000 queries
+setup statements that failed: 22012 6
+tlp    agree  19666, disagree 1, errors: 22012 333
+norec  agree  19784, disagree 0, errors: 22012 216
+limit  agree  13195, disagree 0, errors: 22012 104
+== disagreement
+tlp: whole: 4 rows; parts: 0 + 4 + 0 rows
+-- reduced to:
+CREATE TABLE t0 (id int, c1 bool, c2 text, PRIMARY KEY (id)) WITH (layout = columnar);
+CREATE TABLE t1 (id int, c1 bool, c2 float, c3 text, PRIMARY KEY (id));
+INSERT INTO t1 VALUES (5, FALSE, NULL, 'b');
+INSERT INTO t1 VALUES (6, TRUE, (-0.0), 'a');
+CREATE INDEX t1_i0 ON t1 (c3, c2);
+CREATE TABLE t2 (id int, c1 int, c2 bool, c3 float, PRIMARY KEY (id)) WITH (layout = columnar);
+ANALYZE;
+SELECT t1.c2 FROM t1 JOIN t1 AS t1x ON t1.c3 = t1x.c3;
+--   (Null)
+--   (Float(0.0))
+--   2 rows
+SELECT t1.c2 FROM t1 JOIN t1 AS t1x ON t1.c3 = t1x.c3 WHERE (t1.id < 0.0);
+--   0 rows
+SELECT t1.c2 FROM t1 JOIN t1 AS t1x ON t1.c3 = t1x.c3 WHERE (NOT (t1.id < 0.0));
+--   (Null)
+--   (Float(-0.0))
+--   2 rows
+SELECT t1.c2 FROM t1 JOIN t1 AS t1x ON t1.c3 = t1x.c3 WHERE ((t1.id < 0.0) IS NULL);
+--   0 rows
+-- now: Some(Differ("whole: 2 rows; parts: 0 + 2 + 0 rows"))
+
+transcript: 53305 lines, crc32c 6d590386
+
+== Bug 2: GROUP BY an integer constant (before the fix in query.rs, the GROUP BY binding); first 3 of 50 differences
+$ versus 2000 24
+platodb against SQLite 3.54.1: seed 24, 2000 queries
+40 databases, 3367 statements compared: 3317 the same, 50 different
+== SQLite, database 1, query 4:
+  SELECT (-4), count((-(3.0 * 0.0))) FROM t0 GROUP BY (-4)
+  platodb: Ok(["-4|10"])
+  SQLite:  Err("1st GROUP BY term out of range - should be between 1 and 2 in SELECT (-4), count((-(3.0 * 0.0))) FROM t0 GROUP BY (-4) at offset 54")
+  setup: CREATE TABLE t0 (id int, c1 text, c2 int, c3 int, PRIMARY KEY (id)); INSERT INTO t0 VALUES (1, '', 4, 2); INSERT INTO t0 VALUES (2, NULL, (-3), (-10)); INSERT INTO t0 VALUES (3, 'a', 0, 9); INSERT INTO t0 VALUES (4, 'a', 6, 9); INSERT INTO t0 VALUES (5, NULL, NULL, 4); INSERT INTO t0 VALUES (6, 'a_', 4, 5); INSERT INTO t0 VALUES (7, 'aB', 5, 9); INSERT INTO t0 VALUES (8, 'a_', (-10), NULL); INSERT INTO t0 VALUES (9, 'abc', (-6), 9); INSERT INTO t0 VALUES (10, NULL, (-2), 0); CREATE INDEX t0_i0 ON t0 (c1); CREATE INDEX t0_i1 ON t0 (c1)
+== SQLite, database 3, query 117:
+  SELECT (-1), max(0.0) FROM t0 GROUP BY (-1)
+  platodb: Ok(["-1|0"])
+  SQLite:  Err("1st GROUP BY term out of range - should be between 1 and 2 in SELECT (-1), max(0.0) FROM t0 GROUP BY (-1) at offset 41")
+  setup: CREATE TABLE t0 (id int, c1 float, c2 int, PRIMARY KEY (id)); INSERT INTO t0 VALUES (1, 0.5, NULL); INSERT INTO t0 VALUES (2, 100.0, (-5)); INSERT INTO t0 VALUES (3, (-2.25), (-6)); INSERT INTO t0 VALUES (4, 100.0, NULL); INSERT INTO t0 VALUES (5, 0.5, 0); INSERT INTO t0 VALUES (6, NULL, NULL); INSERT INTO t0 VALUES (7, 3.0, NULL); INSERT INTO t0 VALUES (8, 0.5, (-3)); INSERT INTO t0 VALUES (9, 0.5, (-7)); INSERT INTO t0 VALUES (10, NULL, (-10)); INSERT INTO t0 VALUES (11, NULL, (-8)); INSERT INTO t0 VALUES (12, (-2.25), 7); CREATE INDEX t0_i0 ON t0 (c1)
+== SQLite, database 5, query 216:
+  SELECT 2, max(((-100.0) - 3.0)) FROM t0 GROUP BY 2
+  platodb: Ok(["2|-103"])
+  SQLite:  Err("aggregate functions are not allowed in the GROUP BY clause")
+  setup: CREATE TABLE t0 (id int, c1 bool, c2 int, PRIMARY KEY (id)); INSERT INTO t0 VALUES (1, NULL, (-1)); INSERT INTO t0 VALUES (2, NULL, 5); INSERT INTO t0 VALUES (3, TRUE, (-8)); INSERT INTO t0 VALUES (4, TRUE, (-7)); INSERT INTO t0 VALUES (5, FALSE, 10); INSERT INTO t0 VALUES (6, FALSE, NULL); INSERT INTO t0 VALUES (7, NULL, 6); INSERT INTO t0 VALUES (8, FALSE, NULL); INSERT INTO t0 VALUES (9, FALSE, (-5)); INSERT INTO t0 VALUES (10, FALSE, 10); INSERT INTO t0 VALUES (11, FALSE, (-7)); INSERT INTO t0 VALUES (12, TRUE, (-9)); INSERT INTO t0 VALUES (13, NULL, (-5)); INSERT INTO t0 VALUES (14, FALSE, (-9)); INSERT INTO t0 VALUES (15, NULL, 8); INSERT INTO t0 VALUES (16, TRUE, 2); INSERT INTO t0 VALUES (17, FALSE, NULL); DELETE FROM t0 WHERE (c1 IS NOT NULL); DELETE FROM t0 WHERE ((0.5 NOT IN (100.0, 100.0)) IS DISTINCT FROM (NOT FALSE))
+-- after the fix, with PostgreSQL too
+$ versus 2000 24 pg=...
+platodb against SQLite 3.54.1: seed 24, 2000 queries
+40 databases, 3427 statements compared: 3427 the same, 0 different
+against PostgreSQL 19.0 (Homebrew): 3427 statements compared: 3427 the same, 0 different; setup errors: 0
+
+== Bug 3: an UPDATE through a covering index changes nothing (before the fix in platodb-sql/src/write.rs row_key()); first 2 of 15 differences
+$ versus 20000 1 pg=...
+platodb against SQLite 3.54.1: seed 1, 20000 queries
+400 databases, 34201 statements compared: 34186 the same, 15 different
+against PostgreSQL 19.0 (Homebrew): 34201 statements compared: 34186 the same, 15 different; setup errors: 0
+== SQLite, database 250, table t0:
+  SELECT * FROM t0
+  platodb: Ok(["1|-9|' '", "2|-9|'ab'", "3|-6|'b'", "4|2|'b'"])
+  SQLite:  Ok(["1|-9|' '", "2|-9|'abcab'", "3|-6|'abcb'", "4|2|'abcb'"])
+  setup: CREATE TABLE t0 (id int, c1 int, c2 text, PRIMARY KEY (c1, id)); INSERT INTO t0 VALUES (1, (-9), ' '); INSERT INTO t0 VALUES (2, (-9), 'ab'); INSERT INTO t0 VALUES (3, (-6), 'b'); INSERT INTO t0 VALUES (4, 2, 'b'); CREATE INDEX t0_i0 ON t0 (c2); DELETE FROM t0 WHERE ((NOT TRUE) IN (NULL, TRUE, TRUE)); UPDATE t0 SET c2 = ('abc' || c2) WHERE ('A' < c2); CREATE TABLE t1 (id int, c1 text, c2 int); INSERT INTO t1 VALUES (1, 'ab', (-10)); INSERT INTO t1 VALUES (2, 'b', NULL); INSERT INTO t1 VALUES (3, 'a', NULL); INSERT INTO t1 VALUES (4, 'aB', (-7)); INSERT INTO t1 VALUES (5, ' ', (-4)); UPDATE t1 SET c2 = c2 WHERE ((c1 || id) IS DISTINCT FROM (c1 || ''))
+== SQLite, database 250, query 12451:
+  SELECT (t0.c2 <= (t0.c2 || t0.c2)), t0.c2, (0.5 + (-3.0)) FROM t0 WHERE (t0.c2 LIKE '%b')
+  platodb: Ok(["1|'ab'|-2.500000000e0", "1|'b'|-2.500000000e0", "1|'b'|-2.500000000e0"])
+  SQLite:  Ok(["1|'abcab'|-2.500000000e0", "1|'abcb'|-2.500000000e0", "1|'abcb'|-2.500000000e0"])
+  setup: CREATE TABLE t0 (id int, c1 int, c2 text, PRIMARY KEY (c1, id)); INSERT INTO t0 VALUES (1, (-9), ' '); INSERT INTO t0 VALUES (2, (-9), 'ab'); INSERT INTO t0 VALUES (3, (-6), 'b'); INSERT INTO t0 VALUES (4, 2, 'b'); CREATE INDEX t0_i0 ON t0 (c2); DELETE FROM t0 WHERE ((NOT TRUE) IN (NULL, TRUE, TRUE)); UPDATE t0 SET c2 = ('abc' || c2) WHERE ('A' < c2); CREATE TABLE t1 (id int, c1 text, c2 int); INSERT INTO t1 VALUES (1, 'ab', (-10)); INSERT INTO t1 VALUES (2, 'b', NULL); INSERT INTO t1 VALUES (3, 'a', NULL); INSERT INTO t1 VALUES (4, 'aB', (-7)); INSERT INTO t1 VALUES (5, ' ', (-4)); UPDATE t1 SET c2 = c2 WHERE ((c1 || id) IS DISTINCT FROM (c1 || ''))
+-- after the fix
+platodb against SQLite 3.54.1: seed 1, 20000 queries
+400 databases, 34201 statements compared: 34201 the same, 0 different
+against PostgreSQL 19.0 (Homebrew): 34201 statements compared: 34201 the same, 0 different; setup errors: 0
+
+== Bug 4: a checkpoint copies a page that a read returned wrong (check in platodb-store/src/wal.rs backfill() taken out)
+$ platodb-conformance --sim 200 1
+simulation: seed 1, 200 rounds, 599 lives with a fault armed, 15782 commits
+  read fails   errors: 58030 102
+  read lies    errors: XX001 4
+  write fails  errors: 58030 119
+  sync fails   errors: 58030 120
+  lives whose fault never came: 134
+power cuts: unsynced writes kept 26, lost 33, torn 39
+after recovery: 598 checks passed; commits in doubt found 13, not found 216
+broken promises: 1
+  round 80 (seed 1000083): platodb check: page 1: checksum mismatch (stored 0x13118ce2, computed 0x046bb85a): ["sim.db: wal 26 frames committed by 13 commits, seq 2 (scan stopped: frame 26 has an old salt)"]
+
+== Bug 5: errors of the disk without a SQLSTATE, and the first error lost (the error.rs codes and the platodb/src/lib.rs check_catalog fix taken out). Its 3 broken promises come from the simulation itself: it expects an error from an armed fault to carry a SQLSTATE, and these did not
+$ platodb-conformance --sim 200 1
+simulation: seed 1, 200 rounds, 594 lives with a fault armed, 16186 commits
+  read fails   errors: XX000 22, none (injected read failure) 57, none (instruction 0 (begin write): an earlier write or sync  1, none (instruction 2 (begin write): an earlier write or sync  1, none (instruction 7 (value r10, c0): injected read failure) 1
+  read lies    errors: none (instruction 2 (begin write): an earlier write or sync  1, none (page 0: checksum mismatch (stored 0x0c21b01e, computed 1, none (page 0: checksum mismatch (stored 0x647abf75, computed 1, none (page 0: checksum mismatch (stored 0xaef35e7e, computed 1
+  write fails  errors: none (injected write failure) 61, none (instruction 1 (begin write): an earlier write or sync  3, none (instruction 14 (halt): injected write failure) 13, none (instruction 16 (halt): injected write failure) 26, none (instruction 2 (begin write): an earlier write or sync  4, none (instruction 30 (halt): injected write failure) 12
+  sync fails   errors: 58030 100, none (instruction 0 (begin write): an earlier write or sync  2, none (instruction 1 (begin write): an earlier write or sync  4, none (instruction 2 (begin write): an earlier write or sync  14
+  lives whose fault never came: 149
+power cuts: unsynced writes kept 25, lost 30, torn 38
+after recovery: 594 checks passed; commits in doubt found 15, not found 210
+broken promises: 3
+  round 40 (seed 1000043): page 1: checksum mismatch (stored 0x13118ce2, computed 0x046bb85a)
+  round 83 (seed 1000086): injected read failure
+  round 133 (seed 1000136): injected read failure
+-- with every fix
+simulation: seed 1, 200 rounds, 600 lives with a fault armed, 15764 commits
+  read fails   errors: 58030 102
+  read lies    errors: XX001 6
+  write fails  errors: 58030 120
+  sync fails   errors: 58030 120
+  lives whose fault never came: 132
+power cuts: unsynced writes kept 26, lost 33, torn 40
+after recovery: 600 checks passed; commits in doubt found 13, not found 217
+broken promises: 0
