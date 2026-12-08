@@ -14,6 +14,13 @@
 //!
 //! Every count here is a function of the pairs and the budget alone, so
 //! `platodb` on any machine spills the same runs and pages.
+//!
+//! Chapter 23 adds the **top-N** sorter, for `ORDER BY ... LIMIT n`: it
+//! keeps only the first `n` pairs in key order and drops the others as
+//! they come, in a heap whose largest pair is the one to drop next. Its
+//! `n` pairs never spill (the planner asks for one only when `n` is at
+//! most `TOP_MAX`), and they come back exactly as the first `n` pairs of
+//! a full sort would: ties are broken by the order the pairs came in.
 
 use crate::eval::{Fault, fault};
 use crate::host::Host;
@@ -34,6 +41,8 @@ pub const PAGE: usize = 4096;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SortStats {
     pub pairs: u64,
+    /// Chapter 23: pairs a top-N sorter dropped.
+    pub dropped: u64,
     pub runs: u64,
     pub pages_written: u64,
     pub pages_read: u64,
@@ -60,8 +69,15 @@ struct Reader {
     next: u64,
 }
 
+/// The most pairs a top-N sorter keeps (spec 2.3.1).
+pub const TOP_MAX: u64 = 10_000;
+
 pub struct Sorter {
     budget: usize,
+    /// Chapter 23: a top-N sorter's `n`, and its heap of (key, order
+    /// number, value), the largest on top.
+    cap: Option<usize>,
+    heap: BinaryHeap<(Vec<u8>, u64, Vec<u8>)>,
     used: usize,
     mem: Vec<Pair>,
     runs: Vec<RunFile>,
@@ -87,12 +103,21 @@ impl Sorter {
     pub fn new(budget: u64) -> Sorter {
         Sorter {
             budget: usize::try_from(budget).unwrap_or(usize::MAX),
+            cap: None,
+            heap: BinaryHeap::new(),
             used: 0,
             mem: Vec::new(),
             runs: Vec::new(),
             read: None,
             stats: SortStats::default(),
         }
+    }
+
+    /// Chapter 23: a sorter that keeps only the first `n` pairs.
+    pub fn top(budget: u64, n: u64) -> Sorter {
+        let mut s = Sorter::new(budget);
+        s.cap = Some(usize::try_from(n.min(TOP_MAX)).unwrap_or(0));
+        s
     }
 
     /// `put`: one more pair, before the first `first`.
@@ -107,6 +132,25 @@ impl Sorter {
                 "55000",
                 "a sorter takes no pairs once it has been read",
             ));
+        }
+        if let Some(n) = self.cap {
+            self.stats.pairs += 1;
+            let seq = self.stats.pairs;
+            // Past the n-th pair so far: dropped, and never needed.
+            if self.heap.len() == n {
+                match self.heap.peek() {
+                    Some(top) if (k, seq) < (top.0.as_slice(), top.1) => {
+                        self.heap.pop();
+                    }
+                    _ => {
+                        self.stats.dropped += 1;
+                        return Ok(());
+                    }
+                }
+                self.stats.dropped += 1;
+            }
+            self.heap.push((k.to_vec(), seq, v.to_vec()));
+            return Ok(());
         }
         let cost = k.len() + v.len() + PAIR_COST;
         if self.used + cost > self.budget && !self.mem.is_empty() {
@@ -152,6 +196,10 @@ impl Sorter {
     /// pair; false if there are none. A second `first` reads again from
     /// the start.
     pub fn first(&mut self, host: &mut dyn Host) -> Result<bool, Fault> {
+        if self.read.is_none() && self.cap.is_some() {
+            let kept = std::mem::take(&mut self.heap).into_sorted_vec();
+            self.mem = kept.into_iter().map(|(k, _, v)| (k, v)).collect();
+        }
         if self.read.is_none() {
             if self.runs.is_empty() {
                 self.mem.sort_by(|a, b| a.0.cmp(&b.0));

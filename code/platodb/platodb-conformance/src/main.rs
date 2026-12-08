@@ -35,6 +35,12 @@ fn build() -> String {
 }
 
 fn main() -> ExitCode {
+    // Chapter 23: PLATODB_JIT=always runs every case compiled.
+    #[cfg(feature = "jit")]
+    if let Err(e) = platodb_jit::from_env() {
+        eprintln!("platodb-conformance: {e}");
+        return ExitCode::from(2);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--about"] => {
@@ -85,6 +91,16 @@ fn suite(args: &[String]) -> Result<bool, String> {
     }
     let r = run_suite(Path::new(&dir))?;
     print!("{}", platodb_conformance::summary(&r, &build()));
+    // Chapter 23: what the JIT did, in a build that has it.
+    #[cfg(feature = "jit")]
+    {
+        let (programs, steps, compiled, entries) = platodb_vm::jit::totals();
+        println!(
+            "JIT: {programs} programs compiled; {compiled} of the runs' \
+             {steps} instructions ran as compiled code, entered {entries} \
+             times"
+        );
+    }
     if let Some(path) = transcript {
         std::fs::write(&path, &r.transcript)
             .map_err(|e| format!("{path}: {e}"))?;

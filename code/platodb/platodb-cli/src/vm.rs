@@ -197,8 +197,16 @@ fn execute(db: &str, p: &Program, values: &[Value]) -> Result<(), String> {
     }
     .map_err(|e| e.to_string())?;
     pager.close().map_err(|e| e.to_string())?;
+    // Chapter 23: and how many of them compiled code ran, if any.
+    let compiled = match stats.compiled {
+        0 => String::new(),
+        n => format!(
+            ", {n} of them compiled (entered {})",
+            kv::count(stats.entries, "time")
+        ),
+    };
     println!(
-        "{}, {}, {}",
+        "{}, {}, {}{compiled}",
         kv::count(stats.rows, "row"),
         kv::count(stats.changes, "change"),
         kv::count(stats.steps, "instruction")

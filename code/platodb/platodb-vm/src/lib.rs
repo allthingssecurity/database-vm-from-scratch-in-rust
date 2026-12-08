@@ -12,17 +12,22 @@
 //! (`jsonpath`) and item cursors over the parts of a document.
 //! Chapter 18: linking (`link`), the programs of several requests, from
 //! any front ends, as one program and one transaction.
+//! Chapter 23: the JIT's side of the machine (`jit`): what compiled
+//! code runs and how it hands the rest back to the interpreter; the
+//! group table (`group`) and the top-N sorter.
 #![forbid(unsafe_code)]
 
 pub mod asm;
 mod colscan;
 pub mod disasm;
 mod eval;
+mod group;
 mod hash;
 pub mod host;
 pub mod input;
 pub mod interp;
 pub mod intrinsic;
+pub mod jit;
 pub mod jsonpath;
 pub mod link;
 pub mod op;
@@ -42,7 +47,7 @@ pub use interp::{Run, Stats, VmError, run, run_unverified};
 pub use link::link;
 pub use op::{Instr, Op};
 pub use program::{LoadError, Program, ResultCol};
-pub use sort::PAIR_COST;
+pub use sort::{PAIR_COST, TOP_MAX};
 pub use verify::{Rejected, Verified, VerifiedProgram, verify};
 
 /// A program from a file's bytes: a `.pbc` if they start with the

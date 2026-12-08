@@ -1,0 +1,30 @@
+[package]
+name = "platodb-jit"
+description = "platodb's JIT: verified bytecode to WebAssembly, and wasmtime to run it natively"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# The engine that runs compiled code natively: wasmtime with its
+# Cranelift compiler. The browser build leaves it out; there the
+# browser's own engine runs the same modules (platodb-web).
+default = ["native"]
+native = ["dep:wasmtime"]
+
+[dependencies]
+platodb-format = { path = "../platodb-format" }
+platodb-store = { path = "../platodb-store" }
+platodb-vm = { path = "../platodb-vm" }
+wasm-encoder = { version = "0.263.0", default-features = false }
+
+# Not on a wasm target: wasmtime does not run inside WebAssembly, and a
+# WASI program cannot make machine code (chapter 23).
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+wasmtime = { version = "51.0.0", default-features = false, features = ["cranelift", "runtime", "std"], optional = true }
+
+[dev-dependencies]
+platodb-conformance = { path = "../platodb-conformance" }
+wasmparser = "0.263.0"
+wasmprinter = "0.263.0"

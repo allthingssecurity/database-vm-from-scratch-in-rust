@@ -15,9 +15,14 @@ crate-type = ["cdylib", "rlib"]
 # The conformance suite as one more export (`pdb_suite`), for the page
 # that runs it in a browser; off in the database's own module.
 suite = ["dep:platodb-conformance"]
+# Chapter 23: the JIT, its modules compiled by the browser's own engine
+# (imports jit_*), and the export pdb_jit that turns it on.
+jit = ["dep:platodb-jit", "dep:platodb-vm"]
 
 [dependencies]
 platodb = { path = "../platodb" }
 platodb-format = { path = "../platodb-format" }
 platodb-store = { path = "../platodb-store" }
 platodb-conformance = { path = "../platodb-conformance", optional = true }
+platodb-jit = { path = "../platodb-jit", default-features = false, optional = true }
+platodb-vm = { path = "../platodb-vm", optional = true }

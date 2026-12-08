@@ -1,0 +1,84 @@
+# Chapter 22: python/isolation.py against platodb serve (this chapter's build) and PostgreSQL 19.0 (Homebrew, local cluster), macOS, 2026-12-07
+
+### platodb (no level asked)
+-- snapshot isolation and a write conflict
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: UPDATE acct SET bal = bal + 5 WHERE id = 1 -> committed
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: SELECT bal FROM acct WHERE id = 1 -> [(105,)]
+A: UPDATE acct SET bal = bal - 10 WHERE id = 1 -> 40001: could not serialize access due to concurrent update
+A: transaction status INERROR
+A: ROLLBACK; status IDLE
+-- one writer: B waits for A's COMMIT
+A: UPDATE id 1, transaction still open
+B: UPDATE id 2 sent
+B still waiting after A's UPDATE: True
+A: COMMIT
+B: UPDATE id 2 done
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 95), (2, 110)]
+-- A writes row 1 after B committed a change to row 2
+A: SELECT bal FROM acct WHERE id = 1 -> [(95,)]
+B: UPDATE acct SET bal = bal + 1 WHERE id = 2 -> committed
+A: UPDATE acct SET bal = bal + 1 WHERE id = 1 -> 40001: could not serialize access due to concurrent update
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 95), (2, 111)]
+### platodb repeatable-read
+-- snapshot isolation and a write conflict
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: UPDATE acct SET bal = bal + 5 WHERE id = 1 -> committed
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: SELECT bal FROM acct WHERE id = 1 -> [(105,)]
+A: UPDATE acct SET bal = bal - 10 WHERE id = 1 -> 40001: could not serialize access due to concurrent update
+A: transaction status INERROR
+A: ROLLBACK; status IDLE
+-- one writer: B waits for A's COMMIT
+A: UPDATE id 1, transaction still open
+B: UPDATE id 2 sent
+B still waiting after A's UPDATE: True
+A: COMMIT
+B: UPDATE id 2 done
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 95), (2, 110)]
+-- A writes row 1 after B committed a change to row 2
+A: SELECT bal FROM acct WHERE id = 1 -> [(95,)]
+B: UPDATE acct SET bal = bal + 1 WHERE id = 2 -> committed
+A: UPDATE acct SET bal = bal + 1 WHERE id = 1 -> 40001: could not serialize access due to concurrent update
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 95), (2, 111)]
+### PostgreSQL 19.0 read committed (the default)
+-- snapshot isolation and a write conflict
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: UPDATE acct SET bal = bal + 5 WHERE id = 1 -> committed
+A: SELECT bal FROM acct WHERE id = 1 -> [(105,)]
+B: SELECT bal FROM acct WHERE id = 1 -> [(105,)]
+A: UPDATE acct SET bal = bal - 10 WHERE id = 1 -> UPDATE 1
+-- one writer: B waits for A's COMMIT
+A: UPDATE id 1, transaction still open
+B: UPDATE id 2 sent
+B: UPDATE id 2 done
+B still waiting after A's UPDATE: False
+A: COMMIT
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 85), (2, 110)]
+-- A writes row 1 after B committed a change to row 2
+A: SELECT bal FROM acct WHERE id = 1 -> [(85,)]
+B: UPDATE acct SET bal = bal + 1 WHERE id = 2 -> committed
+A: UPDATE acct SET bal = bal + 1 WHERE id = 1 -> UPDATE 1
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 86), (2, 111)]
+### PostgreSQL 19.0 repeatable-read
+-- snapshot isolation and a write conflict
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: UPDATE acct SET bal = bal + 5 WHERE id = 1 -> committed
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: SELECT bal FROM acct WHERE id = 1 -> [(105,)]
+A: UPDATE acct SET bal = bal - 10 WHERE id = 1 -> 40001: could not serialize access due to concurrent update
+A: transaction status INERROR
+A: ROLLBACK; status IDLE
+-- one writer: B waits for A's COMMIT
+A: UPDATE id 1, transaction still open
+B: UPDATE id 2 sent
+B: UPDATE id 2 done
+B still waiting after A's UPDATE: False
+A: COMMIT
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 95), (2, 110)]
+-- A writes row 1 after B committed a change to row 2
+A: SELECT bal FROM acct WHERE id = 1 -> [(95,)]
+B: UPDATE acct SET bal = bal + 1 WHERE id = 2 -> committed
+A: UPDATE acct SET bal = bal + 1 WHERE id = 1 -> UPDATE 1
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 96), (2, 111)]

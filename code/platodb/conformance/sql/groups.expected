@@ -1,0 +1,149 @@
+> CREATE TABLE sales (id int PRIMARY KEY, region text, flag text, qty int, price float)
+created table sales (int) -> (text, text, int, float)
+> INSERT INTO sales VALUES (1, 'north', 'A', 3, 1.5), (2, 'south', 'B', 5, 0.1), (3, 'north', 'A', 2, 0.2), (4, NULL, 'B', 7, -0.0), (5, 'east', NULL, NULL, 0.0), (6, 'south', 'B', 1, 0.3), (7, NULL, 'A', 4, NULL), (8, 'north', 'B', 6, 1e308), (9, 'east', 'A', 9, 1e308), (10, 'south', 'A', 2, 0.7)
+0 rows, 10 changes
+> EXPLAIN QUERY PLAN SELECT region, count(*) FROM sales GROUP BY region
+1 scan sales (est 1000 rows, cost 3000)
+then group by, in a sorter
+> ANALYZE
+analyzed sales (10 rows)
+> EXPLAIN QUERY PLAN SELECT region, count(*) FROM sales GROUP BY region
+1 scan sales (est 10 rows, cost 30)
+then group by, in a group table (est 3 groups)
+> EXPLAIN SELECT region, count(*) FROM sales GROUP BY region
+.program select.sales
+.reg r0 text
+.reg r1 int
+.reg r2 text
+.reg r3 int
+.reg r4 int
+.reg r5 bool
+.reg r6 int
+.reg r7 int
+.reg r8 bytes
+.reg r9 text
+.reg r10 bytes
+.reg r11 text
+.const k0 0
+.const k1 1
+.cursor c0 sales read
+.group c1 r11 r6
+.result region text
+.result count int
+
+        begin read                   ; 0
+        open c0                      ; 1
+        open c1                      ; 2
+        load r3, k0                  ; 3
+        load r4, k1                  ; 4
+        first c0, L15                ; 5
+L6:     value r8, c0                 ; 6
+        column r2, r8, 0             ; 7
+        move r9, r2                  ; 8
+        make_key r10, r9..r9         ; 9
+        group c1, r10, L13           ; 10
+        move r11, r9                 ; 11
+        move r6, r3                  ; 12
+L13:    add r6, r6, r4               ; 13
+        next c0, L6                  ; 14
+L15:    first c1, L20                ; 15
+L16:    move r0, r11                 ; 16
+        move r1, r6                  ; 17
+        emit r0..r1                  ; 18
+        next c1, L16                 ; 19
+L20:    halt                         ; 20
+> SELECT region, count(*), count(qty), sum(qty), avg(qty), min(price), max(price) FROM sales GROUP BY region
+columns: region text, count int, count int, sum int, avg float, min float, max float
+(NULL, 2, 2, 11, 5.5, -0.0, -0.0)
+('east', 2, 1, 9, 9.0, 0.0, 1e308)
+('north', 3, 3, 11, 3.6666666666666665, 0.2, 1e308)
+('south', 3, 3, 8, 2.6666666666666665, 0.1, 0.7)
+4 rows, 0 changes
+> SELECT region, flag, sum(qty) FROM sales GROUP BY region, flag
+columns: region text, flag text, sum int
+(NULL, 'A', 4)
+(NULL, 'B', 7)
+('east', NULL, NULL)
+('east', 'A', 9)
+('north', 'A', 5)
+('north', 'B', 6)
+('south', 'A', 2)
+('south', 'B', 6)
+8 rows, 0 changes
+> SELECT flag, sum(price) FROM sales GROUP BY flag
+columns: flag text, sum float
+(NULL, 0.0)
+('A', 1e308)
+('B', 1e308)
+3 rows, 0 changes
+> SELECT price, count(*) FROM sales GROUP BY price
+columns: price float, count int
+(NULL, 1)
+(-0.0, 2)
+(0.1, 1)
+(0.2, 1)
+(0.3, 1)
+(0.7, 1)
+(1.5, 1)
+(1e308, 2)
+8 rows, 0 changes
+> SELECT region, sum(qty) AS s FROM sales GROUP BY region HAVING sum(qty) > 8
+columns: region text, s int
+(NULL, 11)
+('east', 9)
+('north', 11)
+3 rows, 0 changes
+> SELECT region, avg(price) FROM sales GROUP BY region ORDER BY 2 DESC NULLS LAST LIMIT 2
+columns: region text, avg float
+('east', 5e307)
+('north', 3.333333333333333e307)
+2 rows, 0 changes
+> SELECT qty % 2, count(*), sum(id) FROM sales GROUP BY qty % 2
+columns: ?column? int, count int, sum int
+(NULL, 1, 5)
+(0, 4, 28)
+(1, 5, 22)
+3 rows, 0 changes
+> SELECT region, sum(price * 10.0) FROM sales GROUP BY region
+columns: region text, sum float
+error 22003: instruction 11 (mul r12, r3, r4): value out of range: overflow
+> SELECT region, sum(qty * 4611686018427387904) FROM sales GROUP BY region
+columns: region text, sum int
+error 22003: instruction 11 (mul r12, r3, r4): integer out of range
+> SELECT region FROM sales WHERE id > 100 GROUP BY region
+columns: region text
+0 rows, 0 changes
+> EXPLAIN QUERY PLAN SELECT id, price FROM sales ORDER BY price DESC, id LIMIT 3
+1 scan sales (est 10 rows, cost 30)
+then order by, the first 3 in a top-N sorter
+> SELECT id, price FROM sales ORDER BY price DESC, id LIMIT 3
+columns: id int, price float
+(7, NULL)
+(8, 1e308)
+(9, 1e308)
+3 rows, 0 changes
+> SELECT id, qty FROM sales ORDER BY qty LIMIT 4
+columns: id int, qty int
+(6, 1)
+(3, 2)
+(10, 2)
+(1, 3)
+4 rows, 0 changes
+> SELECT id, region FROM sales ORDER BY region LIMIT 2 OFFSET 7
+columns: id int, region text
+(10, 'south')
+(4, NULL)
+2 rows, 0 changes
+> SELECT id FROM sales ORDER BY flag LIMIT 3 OFFSET 20
+columns: id int
+0 rows, 0 changes
+> SELECT id FROM sales ORDER BY id LIMIT 0
+columns: id int
+0 rows, 0 changes
+> SELECT region, count(*) FROM sales GROUP BY region ORDER BY 2 DESC, 1 LIMIT 1
+columns: region text, count int
+('north', 3)
+1 row, 0 changes
+> EXPLAIN QUERY PLAN SELECT id FROM sales ORDER BY id LIMIT $1
+1 scan sales (est 10 rows, cost 30)
+then order by, in a sorter

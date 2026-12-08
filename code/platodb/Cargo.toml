@@ -7,6 +7,7 @@ members = [
     "platodb-cli",
     "platodb-conformance",
     "platodb-format",
+    "platodb-jit",
     "platodb-server",
     "platodb-sql",
     "platodb-store",

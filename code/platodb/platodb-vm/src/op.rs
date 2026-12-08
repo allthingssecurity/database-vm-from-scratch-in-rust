@@ -68,6 +68,7 @@ pub enum Op {
     Next,
     Prev,
     NextBatch,
+    Group,
     Key,
     Value,
     Put,
@@ -166,6 +167,9 @@ pub const OPS: &[(Op, u8, &str, &[Arg])] = &[
     (Op::Value,      0x3a, "value",        &[Reg, Cur]),
     // a hash table's next batch (chapter 15, spec 2.3.2)
     (Op::NextBatch,  0x3b, "next_batch",   &[Cur, Label]),
+    // a group table's group for a key (chapter 23, spec 2.3.5): jumps
+    // when the group was already there
+    (Op::Group,      0x3c, "group",        &[Cur, Reg, Label]),
     // writes (8.2.8)
     (Op::Put,        0x40, "put",          &[Cur, Reg, Reg]),
     (Op::Insert,     0x41, "insert",       &[Cur, Reg, Reg]),

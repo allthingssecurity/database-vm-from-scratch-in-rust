@@ -36,15 +36,21 @@
 //! Chapter 17: the second intrinsic, `expand`, which copies all the
 //! edges of one vertex into a sorter in one dispatch, and pays fuel for
 //! each edge it copies.
+//!
+//! Chapter 23: a run whose program has executed enough instructions
+//! switches to compiled code (`jit.rs`, `exec_compiled`), which hands
+//! back to `one` every instruction it does not compile.
 
 use crate::colscan::ColScan;
 use crate::disasm::instr_text;
 use crate::eval::{self, Fault, fault};
+use crate::group::{Groups, parse_run};
 use crate::hash::HashTable;
 use crate::host::{Host, splitmix64};
+use crate::jit::{self, Code, Counter, Plan, Tier};
 use crate::jsonpath::Path;
 use crate::op::{Arg, Instr, Op};
-use crate::program::{Mode, Program, Type};
+use crate::program::{Mode, Program, Type, top_of};
 use crate::sort::Sorter;
 use crate::verify::Verified;
 use platodb_format::key::MAX_KEY_LEN;
@@ -54,6 +60,8 @@ use platodb_store::catalog::{self, CATALOG, KV};
 use platodb_store::columns;
 use platodb_store::{BTree, Cursor, Pager, Parked, Seek, StoreError, Txn};
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 /// Spec 3.5: the longest value a register may hold as a row.
 pub const MAX_VALUE_LEN: usize = 1_000_000_000;
@@ -97,6 +105,17 @@ pub struct Stats {
     pub chunks: u64,
     pub zone_skips: u64,
     pub values: u64,
+    /// Chapter 23: rows put into group tables (hash aggregation), the
+    /// hash lookups among them, and the groups made; the pairs top-N
+    /// sorters dropped.
+    pub grouped: u64,
+    pub group_probes: u64,
+    pub groups_made: u64,
+    pub sort_dropped: u64,
+    /// Chapter 23: instructions run as compiled code (included in
+    /// `steps`), and the times the run entered compiled code.
+    pub compiled: u64,
+    pub entries: u64,
     /// Chapter 22: the changes made through the program's first write
     /// cursor: for a SQL INSERT, UPDATE or DELETE, whose first write
     /// cursor is its table's, the rows it wrote (the server's command
@@ -178,6 +197,8 @@ enum Temp {
     Items(Items),
     /// Chapter 19: a column cursor's group, chunks and selection.
     Cols(ColScan),
+    /// Chapter 23: a group table (hash aggregation).
+    Group(Groups),
 }
 
 /// An item cursor (chapter 16, spec 2.3.3): its path, parsed once, and
@@ -229,6 +250,29 @@ pub struct Run {
     now: Option<i64>,
     rng: Option<u64>,
     ended: bool,
+    jit: Jit,
+}
+
+/// Chapter 23: a run's side of the JIT: when to compile, the program's
+/// counter and module (shared with its prepared statement), and the
+/// compiled code once the run has switched to it.
+struct Jit {
+    tier: Option<Tier>,
+    counter: Arc<Counter>,
+    /// The run's own steps at which to switch; u64::MAX: never.
+    at: u64,
+    code: Option<(Box<dyn Code>, Arc<Plan>)>,
+}
+
+impl Jit {
+    fn off() -> Jit {
+        Jit {
+            tier: None,
+            counter: Arc::default(),
+            at: u64::MAX,
+            code: None,
+        }
+    }
 }
 
 struct Machine<'p, 'h> {
@@ -255,6 +299,7 @@ struct Machine<'p, 'h> {
     now: Option<i64>,
     /// The random generator's state, seeded by the host once.
     rng: Option<u64>,
+    jit: Jit,
 }
 
 /// Runs a verified program on the database behind `pager`. `args` fill
@@ -315,7 +360,28 @@ impl Run {
             Some(b) if b <= budget => None,
             _ => Some(budget),
         };
-        Run::start(v.program(), false, budget, fuel, args, host)
+        let mut r = Run::start(v.program(), false, budget, fuel, args, host)?;
+        // Chapter 23: only a verified program is ever compiled.
+        r.set_tier(jit::tier(), v.counter());
+        Ok(r)
+    }
+
+    /// Chapter 23: compile after `tier.after` instructions of the
+    /// program (counting its earlier runs, through `counter`), or never.
+    pub fn set_tier(&mut self, tier: Option<Tier>, counter: Arc<Counter>) {
+        let at = match tier {
+            None => u64::MAX,
+            Some(_) if counter.ready() => 0,
+            Some(t) => t
+                .after
+                .saturating_sub(counter.steps.load(Ordering::Relaxed)),
+        };
+        self.jit = Jit {
+            tier,
+            counter,
+            at,
+            code: None,
+        };
     }
 
     /// A run of a program that was not verified, with chapter 9's
@@ -353,6 +419,7 @@ impl Run {
             now: None,
             rng: None,
             ended: false,
+            jit: Jit::off(),
         };
         let mut m = Machine::from_run(r, p, host, false);
         m.arguments(args)?;
@@ -385,8 +452,19 @@ impl Run {
             self.ended = true;
             self.parked.clear();
             self.temps.clear();
+            self.count_steps();
         }
         result
+    }
+
+    /// Chapter 23: the run's interpreted instructions go to its
+    /// program's counter, which decides when later runs compile.
+    fn count_steps(&mut self) {
+        let n = self.stats.steps - self.stats.compiled;
+        self.jit.counter.steps.fetch_add(n, Ordering::Relaxed);
+        let s = &self.stats;
+        jit::count_run(s.steps, s.compiled, s.entries);
+        self.jit.code = None;
     }
 
     /// Ends a run before its program did (`reset` or `finalize` of a
@@ -459,6 +537,7 @@ impl Run {
             now: None,
             rng: None,
             ended: true,
+            jit: Jit::off(),
         }
     }
 }
@@ -491,6 +570,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             host,
             now: r.now,
             rng: r.rng,
+            jit: r.jit,
         }
     }
 
@@ -511,6 +591,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             now: self.now,
             rng: self.rng,
             ended: false,
+            jit: self.jit,
         }
     }
 
@@ -623,7 +704,8 @@ impl<'p, 'h> Machine<'p, 'h> {
             | Mode::Sort
             | Mode::Hash
             | Mode::Items
-            | Mode::Columns => pager.begin()?,
+            | Mode::Columns
+            | Mode::Group => pager.begin()?,
             Mode::Write => {
                 pager.begin_write()?;
                 // Chapter 5's tree is made by the first write transaction
@@ -667,42 +749,180 @@ impl<'p, 'h> Machine<'p, 'h> {
         cur: &mut [Cur<'t>],
     ) -> Result<Stop, VmError> {
         loop {
-            // Past the last instruction is the same as halt (spec 11.1).
-            let Some(&ins) = self.p.code.get(self.pc) else {
-                return Ok(Stop::Halt);
-            };
-            let at = self.pc;
-            if let Some(fuel) = &mut self.fuel {
-                self.stats.checks += 1;
-                self.stats.fuel_checks += 1;
-                if *fuel == 0 {
-                    let msg = format!(
-                        "the run used up its fuel of {} instructions",
-                        self.budget
-                    );
-                    let f = Fault {
-                        code: Some("54000"),
-                        msg,
-                    };
-                    return Err(self.error(Some(at), f));
+            // Chapter 23: hot enough to compile (one compare a step).
+            if self.stats.steps >= self.jit.at && self.tier_up() {
+                return self.exec_compiled(trees, cur);
+            }
+            if let Some(stop) = self.one(trees, cur)? {
+                return Ok(stop);
+            }
+        }
+    }
+
+    /// One instruction, with its fuel, its count and its trace: the
+    /// body of `exec`, and what compiled code hands back to.
+    #[inline]
+    fn one<'t>(
+        &mut self,
+        trees: &'t [Option<BTree<'t>>],
+        cur: &mut [Cur<'t>],
+    ) -> Result<Option<Stop>, VmError> {
+        // Past the last instruction is the same as halt (spec 11.1).
+        let Some(&ins) = self.p.code.get(self.pc) else {
+            return Ok(Some(Stop::Halt));
+        };
+        let at = self.pc;
+        if let Some(fuel) = &mut self.fuel {
+            self.stats.checks += 1;
+            self.stats.fuel_checks += 1;
+            if *fuel == 0 {
+                let msg = format!(
+                    "the run used up its fuel of {} instructions",
+                    self.budget
+                );
+                let f = Fault {
+                    code: Some("54000"),
+                    msg,
+                };
+                return Err(self.error(Some(at), f));
+            }
+            *fuel -= 1;
+        }
+        self.pc += 1;
+        self.stats.steps += 1;
+        if let Some(p) = &mut self.profile {
+            p[at] += 1;
+        }
+        let r = self.step(ins, trees, cur);
+        if self.trace {
+            self.trace_line(at, &ins);
+        }
+        r.map_err(|f| self.error(Some(at), f))
+    }
+
+    /// Chapter 23: the compiled code, from the program's module (made
+    /// now if this is its first run to get here); false if there is
+    /// none, and then the run stays in the interpreter.
+    fn tier_up(&mut self) -> bool {
+        if self.jit.code.is_some() {
+            return !self.trace && self.profile.is_none();
+        }
+        self.jit.at = u64::MAX;
+        let Some(t) = self.jit.tier else {
+            return false;
+        };
+        if self.checked || self.trace || self.profile.is_some() {
+            return false;
+        }
+        let p = self.p;
+        let plan = Arc::new(Plan::new(p));
+        let after =
+            self.jit.counter.steps.load(Ordering::Relaxed) + self.stats.steps;
+        let Some(module) = self.jit.counter.module(t.engine, p, &plan, after)
+        else {
+            return false;
+        };
+        match module.instance(p) {
+            Ok(code) => {
+                self.jit.code = Some((code, plan));
+                self.jit.at = 0;
+                true
+            }
+            Err(e) => {
+                if jit::trace() {
+                    eprintln!("jit: {}: no instance: {e}", p.name);
                 }
-                *fuel -= 1;
+                false
             }
-            self.pc += 1;
-            self.stats.steps += 1;
-            if let Some(p) = &mut self.profile {
-                p[at] += 1;
+        }
+    }
+
+    /// Chapter 23: the run in compiled code, until an instruction needs
+    /// the pager (as `exec`). The word registers move into compiled
+    /// code's memory and back out at the end.
+    fn exec_compiled<'t>(
+        &mut self,
+        trees: &'t [Option<BTree<'t>>],
+        cur: &mut [Cur<'t>],
+    ) -> Result<Stop, VmError> {
+        let (mut code, plan) = self.jit.code.take().expect("tier_up made it");
+        {
+            let mem = code.slots();
+            for &r in &plan.words {
+                jit::put(mem, r, &self.regs[r]);
             }
-            let r = self.step(ins, trees, cur);
-            if self.trace {
-                self.trace_line(at, &ins);
+        }
+        let n = self.p.code.len();
+        let r = loop {
+            let pc = self.pc;
+            if pc < n && plan.leader[pc] && plan.compiled[pc] {
+                self.enter(&mut *code, &plan, pc);
+            }
+            if self.pc >= n {
+                break Ok(Stop::Halt);
+            }
+            // Handed back: one instruction in the interpreter, with the
+            // word registers it names copied across both ways.
+            let touches = &plan.touches[self.pc];
+            {
+                let mem = code.slots();
+                for &r in touches {
+                    self.regs[r] = jit::get(mem, r, self.p.regs[r].ty);
+                }
+            }
+            let r = self.one(trees, cur);
+            {
+                let mem = code.slots();
+                for &r in touches {
+                    jit::put(mem, r, &self.regs[r]);
+                }
             }
             match r {
                 Ok(None) => {}
-                Ok(Some(stop)) => return Ok(stop),
-                Err(f) => return Err(self.error(Some(at), f)),
+                Ok(Some(stop)) => break Ok(stop),
+                Err(e) => break Err(e),
+            }
+        };
+        {
+            let mem = code.slots();
+            for &r in &plan.words {
+                self.regs[r] = jit::get(mem, r, self.p.regs[r].ty);
             }
         }
+        self.jit.code = Some((code, plan));
+        r
+    }
+
+    /// One entry into compiled code at block `pc`: the fuel and the
+    /// counts go in through the header and come back out, less the
+    /// instructions it charged and did not run.
+    fn enter(&mut self, code: &mut dyn Code, plan: &Plan, pc: usize) {
+        let given = self
+            .fuel
+            .map_or(i64::MAX, |f| f.min(i64::MAX as u64) as i64);
+        {
+            let mem = code.slots();
+            jit::write_u64(mem, jit::FUEL, given as u64);
+            jit::write_u64(mem, jit::STEPS, 0);
+            jit::write_u64(mem, jit::BLOCKS, 0);
+        }
+        let exit = code.enter(pc).unwrap_or_else(|e| {
+            panic!("compiled code of {} failed at {pc}: {e}", self.p.name)
+        });
+        let mem = code.slots();
+        let refund = plan.refund(exit);
+        let left = jit::read_u64(mem, jit::FUEL) as i64 + refund as i64;
+        let steps = jit::read_u64(mem, jit::STEPS) - refund;
+        let blocks = jit::read_u64(mem, jit::BLOCKS);
+        self.stats.steps += steps;
+        self.stats.compiled += steps;
+        self.stats.entries += 1;
+        if let Some(f) = &mut self.fuel {
+            *f -= (given - left) as u64;
+            self.stats.checks += blocks;
+            self.stats.fuel_checks += blocks;
+        }
+        self.pc = exit;
     }
 
     /// One instruction (spec 8). Returns a `Stop` for the four that
@@ -815,9 +1035,20 @@ impl<'p, 'h> Machine<'p, 'h> {
                 // One budget for both (spec 13.2.4): PostgreSQL's
                 // work_mem also bounds its sorts and its hash tables.
                 let budget = self.host.sort_memory();
-                self.temps[a] = Some(match self.p.cursors[a].mode {
+                let d = &self.p.cursors[a];
+                self.temps[a] = Some(match d.mode {
                     Mode::Hash => Temp::Hash(HashTable::new(budget)),
-                    _ => Temp::Sort(Sorter::new(budget)),
+                    // Chapter 23: the registers each group keeps, and
+                    // the n of a top-N sorter.
+                    Mode::Group => {
+                        let run = parse_run(&d.keyspace, self.p.regs.len())
+                            .map_err(|m| fault("42P13", m))?;
+                        Temp::Group(Groups::new(run))
+                    }
+                    _ => match top_of(&d.keyspace) {
+                        Some(n) => Temp::Sort(Sorter::top(budget, n)),
+                        None => Temp::Sort(Sorter::new(budget)),
+                    },
                 });
                 cur[a] = Cur::Temp;
             }
@@ -1000,6 +1231,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             }
             Op::First if matches!(cur[a], Cur::Temp) => {
                 let found = match self.temps[a].as_mut() {
+                    Some(Temp::Group(g)) => g.first(&mut self.regs),
                     Some(Temp::Cols(cs)) => {
                         let t = tree(a).expect("a column copy's tree");
                         cs.first(t, &mut self.stats)?
@@ -1040,6 +1272,12 @@ impl<'p, 'h> Machine<'p, 'h> {
                         let t = tree(a).expect("a column copy's tree");
                         cs.next(t, a, &mut self.stats)?
                     }
+                    Some(Temp::Group(g)) => {
+                        if self.checked && g.key().is_none() {
+                            return Err(not_on_key(a));
+                        }
+                        g.next(&mut self.regs)
+                    }
                     None => unreachable!("an open temp cursor"),
                 };
                 if on {
@@ -1056,11 +1294,38 @@ impl<'p, 'h> Machine<'p, 'h> {
                 let v = Value::Json(it.list[i].clone());
                 self.set(a, v)?;
             }
+            // Chapter 23: a group's key.
+            Op::Key if matches!(self.temps[b], Some(Temp::Group(_))) => {
+                let Some(Temp::Group(g)) = self.temps[b].as_ref() else {
+                    unreachable!("matched above");
+                };
+                let Some(k) = g.key() else {
+                    return Err(not_on_key(b));
+                };
+                let v = Value::Bytes(k.to_vec());
+                self.set(a, v)?;
+            }
+            // Spec 2.3.5 (chapter 23): the group of key r`b` becomes the
+            // current one; jump to `c` if it was there before.
+            Op::Group => {
+                self.cursor(open(cur, a))?;
+                self.bytes(b, "a key")?;
+                let Some(Temp::Group(g)) = self.temps[a].as_mut() else {
+                    unreachable!("group on a group table only");
+                };
+                let Value::Bytes(k) = &self.regs[b] else {
+                    panic!("verifier bug: r{b} holds no key");
+                };
+                let k = k.clone();
+                if g.group(&k, &mut self.regs)? {
+                    self.pc = c;
+                }
+            }
             Op::Key | Op::Value if matches!(cur[b], Cur::Temp) => {
                 let pair = match self.temps[b].as_ref() {
                     Some(Temp::Sort(s)) => s.current(),
                     Some(Temp::Hash(h)) => h.current(),
-                    Some(Temp::Items(_) | Temp::Cols(_)) => {
+                    Some(Temp::Items(_) | Temp::Cols(_) | Temp::Group(_)) => {
                         unreachable!("refused above")
                     }
                     None => unreachable!("an open temp cursor"),
@@ -1479,8 +1744,14 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// did to the stats; its scratch files go with it.
     fn retire(&mut self, c: usize) {
         match self.temps.get_mut(c).and_then(Option::take) {
+            Some(Temp::Group(g)) => {
+                self.stats.grouped += g.stats.rows;
+                self.stats.group_probes += g.stats.probes;
+                self.stats.groups_made += g.stats.groups;
+            }
             Some(Temp::Sort(s)) => {
                 self.stats.sorted += s.stats.pairs;
+                self.stats.sort_dropped += s.stats.dropped;
                 self.stats.sort_runs += s.stats.runs;
                 self.stats.sort_pages_written += s.stats.pages_written;
                 self.stats.sort_pages_read += s.stats.pages_read;
@@ -1663,6 +1934,7 @@ pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
     let mode = |c: u32| p.cursors.get(c as usize).map(|d| d.mode);
     let temp = |c: u32| mode(c).is_some_and(Mode::is_temp);
     let items = |c: u32| mode(c) == Some(Mode::Items);
+    let group = |c: u32| mode(c) == Some(Mode::Group);
     // Chapter 19: a column cursor takes `open`, `close`, `first`, `next`
     // and the column instructions; those take nothing else.
     let mut slot = 0;
@@ -1679,6 +1951,22 @@ pub(crate) fn temp_misuse(p: &Program, ins: &Instr) -> Option<usize> {
         slot += if *arg == Arg::Regs { 2 } else { 1 };
     }
     let [a, b, _] = ins.a;
+    // Chapter 23: `group` is a group table's, which also takes `open`,
+    // `close`, `first`, `next` and `key`, and nothing else.
+    match ins.op {
+        Op::Group if !group(a) => return Some(a as usize),
+        Op::Open | Op::Close | Op::First | Op::Next | Op::Group => {}
+        Op::Key if group(b) => {}
+        _ => {
+            let mut slot = 0;
+            for arg in ins.op.args() {
+                if *arg == Arg::Cur && group(ins.a[slot]) {
+                    return Some(ins.a[slot] as usize);
+                }
+                slot += if *arg == Arg::Regs { 2 } else { 1 };
+            }
+        }
+    }
     match ins.op {
         Op::Last
         | Op::Prev
@@ -1728,6 +2016,18 @@ pub(crate) fn not_for_temp(p: &Program, ins: &Instr, c: usize) -> Fault {
         );
     }
     let what = match p.cursors.get(c).map(|d| d.mode) {
+        _ if ins.op == Op::Group
+            && c == ins.a[0] as usize
+            && p.cursors.get(c).map(|d| d.mode) != Some(Mode::Group) =>
+        {
+            return fault(
+                "42809",
+                format!(
+                    "c{c} is not a group table, and group is a group table's"
+                ),
+            );
+        }
+        Some(Mode::Group) => "a group table",
         _ if ins.op == Op::Expand && c == ins.a[0] as usize => {
             return fault(
                 "42809",

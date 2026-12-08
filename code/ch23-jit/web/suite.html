@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>platodb conformance suite, with the JIT</title>
+<h1>platodb conformance suite, with the JIT</h1>
+<p>Chapter 20's suite page, for chapter 23: the suite built for
+wasm32-unknown-unknown with the JIT, run in a dedicated worker. The
+query string picks when programs are compiled: <code>?jit=always</code>
+(before their first instruction), <code>?jit=off</code>, or
+<code>?jit=N</code> (after N instructions).</p>
+<pre id="out">running...</pre>
+<script type="module">
+const jit = new URLSearchParams(location.search).get("jit") || "always";
+const w = new Worker("./suite-worker.js", { type: "module" });
+w.postMessage(jit);
+w.onmessage = (e) => {
+  window.result = e.data;
+  document.getElementById("out").textContent = e.data.summary || e.data.error;
+};
+w.onerror = (e) => { window.result = { error: `worker: ${e.message}` }; };
+</script>

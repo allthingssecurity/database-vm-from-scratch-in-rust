@@ -229,11 +229,12 @@ pub extern "C" fn pdb_suite(len: u32) -> u32 {
     let answer = match crate::suite_files(&text) {
         Ok(files) => match platodb_conformance::run_suite_in(&files) {
             Ok(r) => format!(
-                "{}--\n{}",
+                "{}{}--\n{}",
                 platodb_conformance::summary(
                     &r,
                     &platodb_conformance::build_name()
                 ),
+                jit_line(),
                 r.transcript
             ),
             Err(e) => format!("platodb-conformance: {e}\n--\n"),
@@ -244,4 +245,162 @@ pub extern "C" fn pdb_suite(len: u32) -> u32 {
         *b = answer.into_bytes();
         b.len() as u32
     })
+}
+
+// Chapter 23: the JIT in a browser. platodb-jit writes each program as
+// a WebAssembly module, as natively; here the browser's own engine
+// compiles it to machine code (V8's, SpiderMonkey's or JavaScriptCore's
+// tiers), and the instance imports this module's memory, so compiled
+// code reads and writes the registers' slots where Rust put them.
+#[cfg(feature = "jit")]
+#[link(wasm_import_module = "platodb")]
+unsafe extern "C" {
+    /// Compiles the module of `len` bytes at `ptr`
+    /// (`new WebAssembly.Module`): its number, or -1.
+    fn jit_compile(ptr: u32, len: u32) -> i32;
+    /// An instance of module `m`, given this module's memory as
+    /// `env.memory`: its number, or -1.
+    fn jit_instance(m: i32) -> i32;
+    /// `run(pc, base)` of instance `i`: the instruction it hands back,
+    /// or -1 if it trapped.
+    fn jit_enter(i: i32, pc: u32, base: u32) -> i32;
+    /// Forgets module or instance number `h`.
+    fn jit_free(h: i32);
+}
+
+#[cfg(feature = "jit")]
+mod jit {
+    use super::*;
+    use platodb_vm::jit::{Code, Engine, Module, Plan, Tier, slot};
+    use platodb_vm::program::Program;
+    use std::sync::Arc;
+
+    /// The browser's WebAssembly engine, behind the imports.
+    pub struct Browser;
+
+    struct WebModule {
+        handle: i32,
+        bytes: usize,
+        ops: usize,
+    }
+
+    struct WebCode {
+        handle: i32,
+        /// The header and the slots: in this module's memory, at an
+        /// address compiled code gets as `base`.
+        slots: Vec<u8>,
+    }
+
+    impl Engine for Browser {
+        fn name(&self) -> &'static str {
+            "the browser's engine"
+        }
+
+        fn compile(
+            &self,
+            p: &Program,
+            plan: &Plan,
+        ) -> Result<Arc<dyn Module>, String> {
+            let w = platodb_jit::compile(p, plan);
+            // SAFETY: the worker only reads `len` bytes from `ptr`.
+            let h = unsafe {
+                jit_compile(addr(w.bytes.as_ptr()), w.bytes.len() as u32)
+            };
+            if h < 0 {
+                return Err(worker_error("compile").to_string());
+            }
+            Ok(Arc::new(WebModule {
+                handle: h,
+                bytes: w.bytes.len(),
+                ops: w.ops,
+            }))
+        }
+    }
+
+    impl Module for WebModule {
+        fn instance(&self, p: &Program) -> Result<Box<dyn Code>, String> {
+            // SAFETY: no memory crosses.
+            let h = unsafe { jit_instance(self.handle) };
+            if h < 0 {
+                return Err(worker_error("instance").to_string());
+            }
+            Ok(Box::new(WebCode {
+                handle: h,
+                slots: vec![0; slot(p.regs.len())],
+            }))
+        }
+
+        fn wasm_bytes(&self) -> usize {
+            self.bytes
+        }
+
+        fn wasm_ops(&self) -> usize {
+            self.ops
+        }
+    }
+
+    impl Drop for WebModule {
+        fn drop(&mut self) {
+            // SAFETY: no memory crosses.
+            unsafe { jit_free(self.handle) }
+        }
+    }
+
+    impl Code for WebCode {
+        fn enter(&mut self, pc: usize) -> Result<usize, String> {
+            let base = addr(self.slots.as_mut_ptr());
+            // SAFETY: compiled code reads and writes only the header and
+            // the slots of the program's registers, the `slot(n)` bytes
+            // from `base` that `self.slots` holds and lends for the call.
+            match unsafe { jit_enter(self.handle, pc as u32, base) } {
+                -1 => Err(worker_error("compiled code trapped").to_string()),
+                exit => Ok(exit as usize),
+            }
+        }
+
+        fn slots(&mut self) -> &mut [u8] {
+            &mut self.slots
+        }
+    }
+
+    impl Drop for WebCode {
+        fn drop(&mut self) {
+            // SAFETY: no memory crosses.
+            unsafe { jit_free(self.handle) }
+        }
+    }
+
+    pub static BROWSER: Browser = Browser;
+
+    pub fn tier(after: Option<u64>) -> Option<Tier> {
+        after.map(|after| Tier {
+            engine: &BROWSER,
+            after,
+        })
+    }
+}
+
+/// Chapter 23: compile each program after `after` instructions of it
+/// (0: before its first), with the browser's engine; below 0, never.
+#[cfg(feature = "jit")]
+#[unsafe(no_mangle)]
+pub extern "C" fn pdb_jit(after: f64) {
+    let after = (after >= 0.0).then_some(after as u64);
+    platodb_vm::jit::set_tier(jit::tier(after));
+}
+
+/// Chapter 23: what the JIT did, as the native suite prints it.
+#[cfg(feature = "suite")]
+fn jit_line() -> String {
+    #[cfg(feature = "jit")]
+    {
+        let (programs, steps, compiled, entries) = platodb_vm::jit::totals();
+        format!(
+            "JIT: {programs} programs compiled; {compiled} of the runs' \
+             {steps} instructions ran as compiled code, entered {entries} \
+             times\n"
+        )
+    }
+    #[cfg(not(feature = "jit"))]
+    String::new()
 }

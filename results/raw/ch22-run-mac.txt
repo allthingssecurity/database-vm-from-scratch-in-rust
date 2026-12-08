@@ -1,0 +1,189 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, PostgreSQL 19.0 psql and pgbench (Homebrew; no PostgreSQL server involved), Python 3.15.2 with psycopg 3.3.9 in a venv, sqlite3 3.54.1 (Homebrew), 2026-12-07 UTC. code/ch22-server/run.sh with PYTHON set to the venv's python, SQLITE3 to sqlite3 and WORK to a scratch folder; sync mode full (F_FULLFSYNC). The counts of the crash rounds and of the shared syncs depend on timing and change from run to run; the checks do not.
+$ PYTHON=venv/bin/python SQLITE3=sqlite3 ./run.sh
+psql (PostgreSQL) 19.0 (Homebrew)
+pgbench (PostgreSQL) 19.0 (Homebrew)
+psycopg 3.3.9
+== social.db, served
+analyzed follows (55535 rows), platodb_graph (1 rows), posts (25232 rows), profiles (10000 rows), users (10000 rows)
+platodb 0.1.0 serving social.db on 127.0.0.1:5433 (PostgreSQL protocol 3; trust: no password)
+== questions.sql: psql through the server, the shell on the file
+10000|2026-01-01 00:00:00|2026-10-27 00:00:00
+4242|Lora|Lisbon
+3|2026-12-09 08:00:00
+20
+43
+62
+97
+793
+4482
+6937
+Rower who likes ml and bikes and go
+7960|Noel|Painter who likes hiking and chess|2026-12-13 23:00:00
+63|Ansu|Student who likes sql and hiking|2026-12-13 13:00:00
+9870|Valo|Cyclist who likes ml and bikes|2026-12-13 13:00:00
+2955|Orka|Baker who likes hiking and jazz and sql|2026-12-11 18:00:00
+2205|Vava|Rower who likes chess and go and ml|2026-12-07 18:00:00
+psql and the shell: the same bytes
+-- what the server read and sent for the second question
+s < Query "SELECT id, name, city FROM users WHERE id = 4242;"
+s > CommandComplete SELECT 1
+== psql's \dt and \d users
+           List of tables
+ Schema |   Name   | Type  | Owner  
+--------+----------+-------+--------
+ public | follows  | table | reader
+ public | posts    | table | reader
+ public | profiles | table | reader
+ public | users    | table | reader
+(4 rows)
+
+                         Table "public.users"
+ Column |            Type             | Collation | Nullable | Default 
+--------+-----------------------------+-----------+----------+---------
+ id     | bigint                      |           | not null | 
+ name   | text                        |           |          | 
+ city   | text                        |           |          | 
+ joined | timestamp without time zone |           |          | 
+Indexes:
+    "users_pkey" PRIMARY KEY, btree (id)
+
+== a driver: psycopg, a prepared statement
+server_version 19.0 (platodb 0.1.0)
+4242 -> [(4242, 'Lora', 'Lisbon')]
+17 -> [(17, 'Dira', 'Recife')]
+99999 -> []
+binary: 1272 2026-01-01T00:00:00 2026-10-27T00:00:00
+insert rowcount 1 status INTRANS
+after commit IDLE
+('via psycopg', datetime.datetime(2026, 12, 7, 12, 0))
+-- the messages psycopg sent
+s < Query "BEGIN"
+s > CommandComplete BEGIN
+s < Parse "_pg3_0" "SELECT id, name, city FROM users WHERE id = $1" types [21]
+s < Sync
+s < Bind "" to "_pg3_0"
+s < Describe P ""
+s < Execute ""
+s > CommandComplete SELECT 1
+s < Sync
+s < Bind "" to "_pg3_0"
+s < Describe P ""
+s < Execute ""
+s > CommandComplete SELECT 1
+s < Sync
+s < Parse "_pg3_1" "SELECT id, name, city FROM users WHERE id = $1" types [23]
+s < Sync
+s < Bind "" to "_pg3_1"
+s < Describe P ""
+s < Execute ""
+s > CommandComplete SELECT 0
+s < Sync
+s < Parse "" "SELECT count(*), min(joined), max(joined) FROM users WHERE city = $1" types [0]
+s < Bind "" to ""
+s < Describe P ""
+s < Execute ""
+s > CommandComplete SELECT 1
+s < Sync
+s < Parse "" "INSERT INTO posts (id, author, at, text) VALUES ($1, $2, $3, $4)" types [23, 21, 1114, 0]
+s < Bind "" to ""
+s < Describe P ""
+s < Execute ""
+s > CommandComplete INSERT 0 1
+s < Sync
+s < Query "COMMIT"
+s > CommandComplete COMMIT
+s < Query "BEGIN"
+s > CommandComplete BEGIN
+s < Parse "" "SELECT text, at FROM posts WHERE id = $1" types [23]
+s < Bind "" to ""
+s < Describe P ""
+s < Execute ""
+s > CommandComplete SELECT 1
+s < Sync
+s < Query "ROLLBACK"
+s > CommandComplete ROLLBACK
+s < Query "DEALLOCATE ALL"
+s > CommandComplete DEALLOCATE ALL
+== two sessions
+-- snapshot isolation and a write conflict
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: UPDATE acct SET bal = bal + 5 WHERE id = 1 -> committed
+A: SELECT bal FROM acct WHERE id = 1 -> [(100,)]
+B: SELECT bal FROM acct WHERE id = 1 -> [(105,)]
+A: UPDATE acct SET bal = bal - 10 WHERE id = 1 -> 40001: could not serialize access due to concurrent update
+A: transaction status INERROR
+A: ROLLBACK; status IDLE
+-- one writer: B waits for A's COMMIT
+A: UPDATE id 1, transaction still open
+B: UPDATE id 2 sent
+B still waiting after A's UPDATE: True
+A: COMMIT
+B: UPDATE id 2 done
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 95), (2, 110)]
+-- A writes row 1 after B committed a change to row 2
+A: SELECT bal FROM acct WHERE id = 1 -> [(95,)]
+B: UPDATE acct SET bal = bal + 1 WHERE id = 2 -> committed
+A: UPDATE acct SET bal = bal + 1 WHERE id = 1 -> 40001: could not serialize access due to concurrent update
+B: SELECT id, bal FROM acct ORDER BY id -> [(1, 95), (2, 111)]
+== pgbench -i -I dtGp
+dropping old tables...
+NOTICE:  table "pgbench_accounts" does not exist, skipping
+NOTICE:  table "pgbench_branches" does not exist, skipping
+NOTICE:  table "pgbench_history" does not exist, skipping
+NOTICE:  table "pgbench_tellers" does not exist, skipping
+creating tables...
+generating data (server-side)...
+creating primary keys...
+accounts 100000 rows, sum 0; tellers 10 rows, sum 0; branches 1 rows, sum 0; history 0 rows, sum NULL
+== pgbench -n -M simple -c 4 -t 250
+query mode: simple
+number of clients: 4
+number of transactions per client: 250
+number of transactions actually processed: 1000/1000
+number of failed transactions: 0 (0.000%)
+the sessions' WALs: 1000 commits (490 made durable by another session's sync), 524 syncs of the WAL
+accounts 100000 rows, sum -128945; tellers 10 rows, sum -128945; branches 1 rows, sum -128945; history 1000 rows, sum -128945
+distinct sums of balances and deltas: 1
+== pgbench -n -M extended -c 4 -t 250
+query mode: extended
+number of clients: 4
+number of transactions per client: 250
+number of transactions actually processed: 1000/1000
+number of failed transactions: 0 (0.000%)
+the sessions' WALs: 1000 commits (487 made durable by another session's sync), 527 syncs of the WAL
+accounts 100000 rows, sum -86166; tellers 10 rows, sum -86166; branches 1 rows, sum -86166; history 2000 rows, sum -86166
+distinct sums of balances and deltas: 1
+== pgbench -n -M prepared -c 4 -t 250
+query mode: prepared
+number of clients: 4
+number of transactions per client: 250
+number of transactions actually processed: 1000/1000
+number of failed transactions: 0 (0.000%)
+the sessions' WALs: 1000 commits (489 made durable by another session's sync), 526 syncs of the WAL
+accounts 100000 rows, sum -135669; tellers 10 rows, sum -135669; branches 1 rows, sum -135669; history 3000 rows, sum -135669
+distinct sums of balances and deltas: 1
+== one statement per transaction: pgbench -n -c 8 -t 125 -f insert.sql
+number of clients: 8
+number of transactions actually processed: 1000/1000
+number of failed transactions: 0 (0.000%)
+the sessions' WALs: 1001 commits (737 made durable by another session's sync), 279 syncs of the WAL
+hits: 1000 rows, clients 0 to 7
+social.db: ok, 287581 keys, height 3; pages: 2040 tree, 0 overflow, 144 free
+== the crash test: SIGKILL while pgbench runs
+round 1: server killed; pgbench logged 1134 transactions as done, 4 clients aborted
+round 2: server killed; pgbench logged 1168 transactions as done, 4 clients aborted
+round 3: server killed; pgbench logged 1162 transactions as done, 4 clients aborted
+social.db: ok, 291054 keys, height 3; pages: 2137 tree, 0 overflow, 47 free
+history rows: 3000 before, 6473 after: 3473 new; pgbench logged 3464 as done
+every transaction pgbench was told had committed is in the file
+accounts 100000 rows, sum 86889; tellers 10 rows, sum 86889; branches 1 rows, sum 86889; history 6473 rows, sum 86889
+distinct sums of balances and deltas: 1
+== the same file in the shell
+6473
+3|1|12060|2329
+4242|Lora|Lisbon
+== one client, no server: tpcb.py in 3.54.1 and in the platodb shell
+the same 200 balances read
+platodb: -10045 -10045 -10045 200|-10045 
+SQLite:  -10045 -10045 -10045 200|-10045 
+(exit 0)

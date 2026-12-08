@@ -225,6 +225,30 @@ fn directive(p: &mut Program, text: &str) -> Result<(), String> {
                 mode: Mode::Sort,
             });
         }
+        // Chapter 23: a top-N sorter keeps the first N pairs only.
+        (".sorter", [c, "top", n]) => {
+            declared(c, 'c', p.cursors.len(), "cursor")?;
+            let keyspace = format!("top {n}");
+            if crate::program::top_of(&keyspace).is_none() {
+                return Err(format!(
+                    "a top-N sorter keeps 0 to {} pairs, not '{n}'",
+                    crate::sort::TOP_MAX
+                ));
+            }
+            p.cursors.push(CursorDecl {
+                keyspace,
+                mode: Mode::Sort,
+            });
+        }
+        // Chapter 23: a group table, and the registers each group keeps
+        // (spec 2.3.5): `.group c2 r4 r5 r6`.
+        (".group", [c, regs @ ..]) if !regs.is_empty() => {
+            declared(c, 'c', p.cursors.len(), "cursor")?;
+            p.cursors.push(CursorDecl {
+                keyspace: regs.join(" "),
+                mode: Mode::Group,
+            });
+        }
         // Chapter 15: a hash table, a cursor on no keyspace (2.3.2).
         (".hash", [c]) => {
             declared(c, 'c', p.cursors.len(), "cursor")?;

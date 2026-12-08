@@ -65,19 +65,25 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if let Ok(v) = std::env::var("PLATODB_DISABLE") {
         let mut on = (true, true, true);
+        // Chapter 23: hashagg (group tables) and topn (top-N sorters).
+        let mut sort = (true, true);
         for m in v.split(',').map(str::trim).filter(|m| !m.is_empty()) {
             match m {
                 "hash" => on.0 = false,
                 "nested" => on.1 = false,
                 "index" => on.2 = false,
+                "hashagg" => sort.0 = false,
+                "topn" => sort.1 = false,
                 _ => {
                     return Err(format!(
-                        "PLATODB_DISABLE: {m}: not hash, nested or index"
+                        "PLATODB_DISABLE: {m}: not hash, nested, index, \
+                         hashagg or topn"
                     ));
                 }
             }
         }
         db.set_join_methods(on.0, on.1, on.2);
+        db.set_sort_methods(sort.0, sort.1);
     }
     // Chapter 20: the loop over the statements, and the counts they
     // print, live in the library, so the browser prints the same.

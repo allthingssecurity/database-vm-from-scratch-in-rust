@@ -132,7 +132,19 @@ pub fn link(name: &str, parts: &[Program]) -> Result<Program, String> {
             out.code.push(i);
         }
         out.regs.extend(p.regs.iter().copied());
-        out.cursors.extend(p.cursors.iter().cloned());
+        // Chapter 23: a group table names registers, which move too.
+        for c in &p.cursors {
+            let mut c = c.clone();
+            if c.mode == Mode::Group {
+                let run = crate::group::parse_run(&c.keyspace, p.regs.len())?;
+                let names: Vec<String> = run
+                    .iter()
+                    .map(|r| format!("r{}", r + kr as usize))
+                    .collect();
+                c.keyspace = names.join(" ");
+            }
+            out.cursors.push(c);
+        }
         out.consts.extend(p.consts.iter().cloned());
     }
     Ok(out)

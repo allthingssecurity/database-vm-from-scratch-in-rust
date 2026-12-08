@@ -101,7 +101,9 @@ pub struct RegDecl {
 /// `next` and `value` read. Its declaration names the path where other
 /// cursors name a keyspace. Chapter 19 adds the column cursor (spec
 /// 2.3.4): on a table's column copy, it stands on a group of rows, and
-/// its instructions read the group a column at a time.
+/// its instructions read the group a column at a time. Chapter 23 adds
+/// the group table (spec 2.3.5): hash aggregation, whose declaration
+/// names the registers each group keeps where others name a keyspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Read = 0,
@@ -110,6 +112,7 @@ pub enum Mode {
     Hash = 3,
     Items = 4,
     Columns = 5,
+    Group = 6,
 }
 
 impl Mode {
@@ -121,13 +124,14 @@ impl Mode {
             Mode::Hash => "hash",
             Mode::Items => "items",
             Mode::Columns => "columns",
+            Mode::Group => "group",
         }
     }
 
-    /// A sorter, a hash table or an item cursor: a cursor the run fills
-    /// itself, on no keyspace and in no tree.
+    /// A sorter, a hash table, an item cursor or a group table: a cursor
+    /// the run fills itself, on no keyspace and in no tree.
     pub fn is_temp(self) -> bool {
-        matches!(self, Mode::Sort | Mode::Hash | Mode::Items)
+        matches!(self, Mode::Sort | Mode::Hash | Mode::Items | Mode::Group)
     }
 }
 
@@ -137,6 +141,14 @@ pub struct CursorDecl {
     /// names (chapter 12), looked up when a transaction begins.
     pub keyspace: String,
     pub mode: Mode,
+}
+
+/// Chapter 23: the `n` of a top-N sorter's name, `top n` (spec 2.3.1).
+pub fn top_of(name: &str) -> Option<u64> {
+    let n = name.strip_prefix("top ")?;
+    n.parse::<u64>()
+        .ok()
+        .filter(|v| *v <= crate::sort::TOP_MAX && n == v.to_string())
 }
 
 /// One column of what a program emits (spec 6.6, chapter 13): a name
@@ -370,6 +382,13 @@ impl Program {
                         .map_err(|e| (0, format!("cursor path: {}", e.msg)))?;
                 }
                 Mode::Sort | Mode::Hash if c.keyspace.is_empty() => {}
+                // Chapter 23: a top-N sorter's name is `top N`, and a
+                // group table's the registers it keeps.
+                Mode::Sort if top_of(&c.keyspace).is_some() => {}
+                Mode::Group => {
+                    crate::group::parse_run(&c.keyspace, self.regs.len())
+                        .map_err(|e| (0, e))?;
+                }
                 Mode::Sort | Mode::Hash => {
                     let what = c.mode.name();
                     return Err((
@@ -494,6 +513,7 @@ fn decode_cursors(at: usize, b: &[u8]) -> Result<Vec<CursorDecl>, LoadError> {
             Some(3) => Mode::Hash,
             Some(4) => Mode::Items,
             Some(5) => Mode::Columns,
+            Some(6) => Mode::Group,
             Some(m) => {
                 return Err(bad(at + pos, format!("cursor {i}: mode {m}")));
             }

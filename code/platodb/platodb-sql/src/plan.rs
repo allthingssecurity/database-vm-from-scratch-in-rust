@@ -77,6 +77,14 @@ pub struct Options {
     pub index: bool,
     /// Chapter 19: scans of a table's column copy, where it has one.
     pub columns: bool,
+    /// Chapter 23: GROUP BY in a group table (hash aggregation), when
+    /// the groups it expects fit in `memory`.
+    pub hash_agg: bool,
+    /// Chapter 23, for tests: a group table for every GROUP BY, however
+    /// many groups the planner expects.
+    pub always_hash_agg: bool,
+    /// Chapter 23: ORDER BY with a constant LIMIT in a top-N sorter.
+    pub top_n: bool,
 }
 
 impl Default for Options {
@@ -87,6 +95,9 @@ impl Default for Options {
             nested: true,
             index: true,
             columns: true,
+            hash_agg: true,
+            always_hash_agg: false,
+            top_n: true,
         }
     }
 }
@@ -170,6 +181,30 @@ impl Rel<'_> {
         self.col_stats(col)
             .map_or(DEFAULT_WIDTH, |cs| cs.width as f64)
     }
+}
+
+/// Chapter 23: the groups GROUP BY makes, estimated: the product of
+/// the distinct values of each grouping column (200 for an expression
+/// that is not a column, as PostgreSQL's estimate), at most the rows.
+pub fn groups(rels: &[Rel], by: &[TExpr], rows: f64) -> f64 {
+    let mut n: f64 = 1.0;
+    for e in by {
+        n *= match e {
+            TExpr::Column(c, _) => match rels.iter().find(|r| r.owns(*c)) {
+                Some(r) => r.distinct(*c),
+                None => DEFAULT_DISTINCT,
+            },
+            _ => DEFAULT_DISTINCT,
+        };
+    }
+    n.min(rows.max(1.0))
+}
+
+/// Chapter 23: what one group of a group table holds in memory, in
+/// bytes, for the planner: its key and its saved registers, at most 16
+/// bytes a value for the small ones, and the hash table's own entry.
+pub fn group_bytes(regs: usize, key_width: f64) -> f64 {
+    64.0 + key_width + 32.0 * regs as f64
 }
 
 /// How one step finds its table's rows.

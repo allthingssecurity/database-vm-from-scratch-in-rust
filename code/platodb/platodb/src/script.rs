@@ -295,6 +295,33 @@ pub fn counts_line(s: &Stats, pages: Option<u64>) -> String {
             count(s.values, "value")
         );
     }
+    // Chapter 23: a group table's rows and groups, and the hash table
+    // lookups (a row of the group before it needs none); the pairs a
+    // top-N sorter dropped; and the instructions compiled code ran.
+    if s.grouped > 0 {
+        let _ = write!(
+            line,
+            ", {} into {} ({})",
+            count(s.grouped, "row"),
+            count(s.groups_made, "group"),
+            count(s.group_probes, "lookup")
+        );
+    }
+    if s.sort_dropped > 0 {
+        let _ = write!(
+            line,
+            ", {} dropped by a top-N sorter",
+            count(s.sort_dropped, "pair")
+        );
+    }
+    if s.compiled > 0 {
+        let _ = write!(
+            line,
+            ", {} of them compiled (entered {})",
+            s.compiled,
+            count(s.entries, "time")
+        );
+    }
     if s.hashed > 0 {
         let _ = write!(line, ", {} hashed", count(s.hashed, "pair"));
     }

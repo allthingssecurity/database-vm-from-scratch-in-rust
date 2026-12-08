@@ -1,0 +1,237 @@
+# macOS 27.2.1, Apple M4 Pro, rustc 1.100.1, 2026-12-07 UTC. The earlier chapters' run.sh on the chapter 22 build, each with WORK set to a scratch folder and PLATODB_SYNC=off; chapters 18 and 19 with wasmtime 51.0.0 on the PATH, the others without it (their wasm parts skip); SQLITE3 and DUCKDB not set; chapter 20 with BROWSERS="chromium webkit". The same scripts were run on the chapter 21 build (tag ch21, in a temporary worktree) on this Mac the same day, and the differences follow the runs. Every difference is a count that depends on when a kill lands or on the clock (chapters 5, 6, 8, 10, 14, 18, 19, 20), a test's duration, the suite's new totals (41 files, 801 cases), the two usage lines of 'platodb serve' (chapter 2), or the size of the built libraries and wasm modules (chapters 20, 21). A first run on the chapter 22 build differed from the chapter 21 build in two page counts of chapter 19 (1166 against 1108 page fetches for the query whose run builds a column copy, 183 against 128 for the write whose run drops it): a statement compiled again by the layout policy kept its old catalog digest and was compiled a second time (warstories-ch22.md). This run is after the fix, and chapter 19's page counts are the chapter 21 build's.
+$ code/ch02-lab/run.sh   (exit 0)
+== platodb --version, built for wasm32-wasip2, run by wasmtime
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch03-format/run.sh   (exit 0)
+== the same new.db from the wasm32-wasip2 build
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch04-bufferpool/run.sh   (exit 0)
+== the same in WebAssembly (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch05-btree/run.sh   (exit 0)
+== the same, written by the wasm build (wasm32-wasip2, wasmtime)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch06-wal/run.sh   (exit 0)
+interchange.db: ok, 10086 keys, height 2; pages: 318 tree, 25 overflow, 0 free
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+$ code/ch07-txn/run.sh   (exit 0)
+ok
+1 = 1, 2 = 2
+$ code/ch08-durability/run.sh   (exit 0)
+per commit: median 16 us, p99 48 us, max 91 us
+wal: 309 frames (1.03 per commit), 300 syncs, 0 checkpoints, grown 1 times
+$ code/ch09-bytecode/run.sh   (exit 0)
+wasmtime is not installed: skipped (chapter 2, section 2.3)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch10-semantics/run.sh   (exit 0)
+2 rows, 0 changes, 8 instructions
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch11-verifier/run.sh   (exit 0)
+  their 39 steps made 129 checks unverified, 70 verified (0 of the fuel)
+verdicts: 10501 lines, crc32c fafdc464
+$ code/ch12-catalog/run.sh   (exit 0)
+transcript: 3536 lines, crc32c 8203c0c9
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch13-sql/run.sh   (exit 0)
+transcript: 3536 lines, crc32c 8203c0c9
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch14-indexes/run.sh   (exit 0)
+transcript: 3536 lines, crc32c 8203c0c9
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch15-planner/run.sh   (exit 0)
+transcript: 3536 lines, crc32c 8203c0c9
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch16-documents/run.sh   (exit 0)
+transcript: 3536 lines, crc32c 8203c0c9
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch17-graph/run.sh   (exit 0)
+transcript: 3536 lines, crc32c 8203c0c9
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch18-cross-model/run.sh   (exit 0)
+suite: native and wasm identical, 3536 lines
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+$ code/ch19-columns/run.sh   (exit 0)
+SQLITE3 is not set: the SQLite comparison is skipped (README.md)
+DUCKDB is not set: the DuckDB comparison is skipped (README.md)
+$ code/ch20-browser/run.sh   (exit 0)
+== a private window
+(Firefox only, and Firefox is not in BROWSERS)
+$ code/ch21-cli/run.sh   (exit 0)
+different bytes: shared.db 5636096, restored.db 5611520
+restored.db: ok, 183568 keys, height 3; pages: 1369 tree, 0 overflow, 0 free
+
+== differences: chapter 21 build (<) and chapter 22 build (>)
+-- chapter 02: 6 lines differ
+>        platodb serve FILE [--listen ADDR] [--busy-timeout MS]
+>                      [--max-connections N]  serve FILE to PostgreSQL
+>                                 clients (127.0.0.1:5433; no password)
+>        platodb serve FILE [--listen ADDR] [--busy-timeout MS]
+>                      [--max-connections N]  serve FILE to PostgreSQL
+>                                 clients (127.0.0.1:5433; no password)
+-- chapter 03: 2 lines differ
+< test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.81s
+> test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+-- chapter 04: 0 lines differ
+-- chapter 05: 4 lines differ
+< test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 17.81s
+> test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 17.80s
+< test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+> test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+-- chapter 06: 519 lines differ
+(not shown: lines that depend on when a kill lands, with the kinds of difference named in the header)
+-- chapter 07: 0 lines differ
+-- chapter 08: 16 lines differ
+< 300 commits in 0.949 s: 316 commits/s, sync mode full
+< per commit: median 3008 us, p99 4988 us, max 13017 us
+> 300 commits in 0.928 s: 323 commits/s, sync mode full
+> per commit: median 3004 us, p99 4069 us, max 4993 us
+< 300 commits in 0.066 s: 4521 commits/s, sync mode barrier
+< per commit: median 175 us, p99 560 us, max 778 us
+> 300 commits in 0.071 s: 4209 commits/s, sync mode barrier
+> per commit: median 202 us, p99 439 us, max 592 us
+< 300 commits in 0.013 s: 23329 commits/s, sync mode fsync
+< per commit: median 41 us, p99 76 us, max 284 us
+> 300 commits in 0.013 s: 22737 commits/s, sync mode fsync
+> per commit: median 42 us, p99 85 us, max 309 us
+< 300 commits in 0.005 s: 62707 commits/s, sync mode off
+< per commit: median 15 us, p99 46 us, max 86 us
+> 300 commits in 0.005 s: 58138 commits/s, sync mode off
+> per commit: median 16 us, p99 48 us, max 91 us
+-- chapter 09: 0 lines differ
+-- chapter 10: 22 lines differ
+>   sql/blocks.sql        31 statements pass
+>   sql/pgbench.sql       43 statements pass
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+>   sql/blocks.sql        31 statements pass
+>   sql/pgbench.sql       43 statements pass
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+< transcript: native and x86 identical, 3315 lines, 127111 bytes
+> transcript: native and x86 identical, 3536 lines, 135136 bytes
+< (-3574992664896371710, ts:1796652955906088)
+< (ts:1799244955906088)
+> (-7408200646974353281, ts:1796654664606481)
+> (ts:1799246664606481)
+< (8433957543305338661, ts:1796652955909918)
+< (ts:1799244955909918)
+> (-8337374549619762382, ts:1796654664610285)
+> (ts:1799246664610285)
+-- chapter 11: 4 lines differ
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+-- chapter 12: 4 lines differ
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+-- chapter 13: 6 lines differ
+<   sql/json.sql          59 statements pass
+>   sql/pgbench.sql       43 statements pass
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+-- chapter 14: 16 lines differ
+< 100 kills, 112345 statements, every reported statement present, the table equal to the model and 2 indexes in step with it after each kill
+< statements on disk but not yet reported: 2
+< most rows in the table at a kill: 132
+< crash.db: index t_a on t: ok, 97 entries for 97 rows
+< crash.db: index t_b on t: ok, 97 entries for 97 rows
+< crash.db: ok, 294 keys, height 2; pages: 14 tree, 0 overflow, 2 free
+> 100 kills, 110090 statements, every reported statement present, the table equal to the model and 2 indexes in step with it after each kill
+> statements on disk but not yet reported: 5
+> most rows in the table at a kill: 129
+> crash.db: index t_a on t: ok, 95 entries for 95 rows
+> crash.db: index t_b on t: ok, 95 entries for 95 rows
+> crash.db: ok, 288 keys, height 2; pages: 15 tree, 0 overflow, 1 free
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+-- chapter 15: 4 lines differ
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+-- chapter 16: 4 lines differ
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+-- chapter 17: 4 lines differ
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+-- chapter 18: 22 lines differ
+< 100 kills, 56735 transactions (8105 failed on purpose), platodb check clean after each kill
+> 100 kills, 59496 transactions (8499 failed on purpose), platodb check clean after each kill
+< transactions on disk but not yet reported: 4
+< most new users in the file at a kill: 48630
+< xcrash.db: wal 637 frames committed by 88 commits, seq 401 (scan stopped: frame 637 has an old salt)
+< xcrash.db: index follows_dst on follows: ok, 97260 entries for 97260 rows
+< xcrash.db: ok, 389068 keys, height 3; pages: 3150 tree, 0 overflow, 0 free
+> transactions on disk but not yet reported: 1
+> most new users in the file at a kill: 50997
+> xcrash.db: wal 681 frames committed by 94 commits, seq 417 (scan stopped: frame 681 has an old salt)
+> xcrash.db: index follows_dst on follows: ok, 101994 entries for 101994 rows
+> xcrash.db: ok, 408004 keys, height 3; pages: 3305 tree, 0 overflow, 0 free
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+< suite: native and wasm identical, 3315 lines
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+> suite: native and wasm identical, 3536 lines
+-- chapter 19: 34 lines differ
+< 100 kills, 734 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+> 100 kills, 739 statements, every reported statement present, the table equal to the model and 2 indexes and its column copy in step with it after each kill
+< most rows in the table at a kill: 5158
+< crash.db: wal empty (seq 97, scan stopped: frame 2 fails the crc chain)
+< crash.db: index t_a on t: ok, 5158 entries for 5158 rows
+< crash.db: index t_b on t: ok, 5158 entries for 5158 rows
+< crash.db: column copy t_columns of t: ok, 5158 rows in 8 groups
+< crash.db: ok, 15510 keys, height 3; pages: 442 tree, 74 overflow, 1 free
+< t: 5158 rows, 317581 bytes of keys and rows, 240 pages
+< t_columns: 8 groups, 1918 bytes of headers, 293954 bytes of chunks, 80 pages
+<   id int           5960 bytes for 5158 values (0 NULL): delta 8
+<   a  int           3108 bytes for 5158 values (0 NULL): dictionary 7, frame 1
+<   b  text        284886 bytes for 5158 values (2469 NULL): plain 8
+> most rows in the table at a kill: 5165
+> crash.db: wal empty (seq 100, scan stopped: frame 23 fails the crc chain)
+> crash.db: index t_a on t: ok, 5165 entries for 5165 rows
+> crash.db: index t_b on t: ok, 5165 entries for 5165 rows
+> crash.db: column copy t_columns of t: ok, 5165 rows in 8 groups
+> crash.db: ok, 15531 keys, height 3; pages: 444 tree, 72 overflow, 1 free
+> t: 5165 rows, 313597 bytes of keys and rows, 241 pages
+> t_columns: 8 groups, 1918 bytes of headers, 289894 bytes of chunks, 78 pages
+>   id int           5968 bytes for 5165 values (0 NULL): delta 8
+>   a  int           3111 bytes for 5165 values (0 NULL): dictionary 7, frame 1
+>   b  text        280815 bytes for 5165 values (2516 NULL): plain 8
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+< 39 files, 727 cases: all pass
+< transcript: 3315 lines, crc32c 4a7a9d9a
+< suite: native and wasm identical, 3315 lines
+> 41 files, 801 cases: all pass
+> transcript: 3536 lines, crc32c 8203c0c9
+> suite: native and wasm identical, 3536 lines
+-- chapter 20: 128 lines differ
+(not shown: lines that depend on when a kill lands, with the kinds of difference named in the header)
+-- chapter 21: 4 lines differ
+< 22917192 libplatodb.a
+< 2358032 libplatodb.dylib
+> 23052176 libplatodb.a
+> 2437520 libplatodb.dylib

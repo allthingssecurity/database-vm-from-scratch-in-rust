@@ -251,6 +251,9 @@ pub struct Database {
     /// the layout policy runs; whether a new `auto` table gets a copy
     /// at once (for tests that run everything both ways).
     columns: Cell<bool>,
+    /// Chapter 23: group tables and top-N sorters allowed.
+    sort_methods: Cell<(bool, bool)>,
+    always_groups: Cell<bool>,
     policy: Cell<bool>,
     default_columnar: Cell<bool>,
     /// The policy's counts per table since its layout last changed:
@@ -486,7 +489,26 @@ impl Database {
             nested,
             index,
             columns: self.columns.get(),
+            hash_agg: self.sort_methods.get().0,
+            always_hash_agg: self.always_groups.get(),
+            top_n: self.sort_methods.get().1,
         }
+    }
+
+    /// Chapter 23: whether GROUP BY may use a group table (hash
+    /// aggregation) and ORDER BY with a LIMIT a top-N sorter, for the
+    /// statements prepared from now on. Off, both sort every row, as
+    /// before chapter 23: for runs that compare the two.
+    pub fn set_sort_methods(&self, hash_agg: bool, top_n: bool) {
+        self.sort_methods.set((hash_agg, top_n));
+        self.schema.set(self.schema.get() + 1);
+    }
+
+    /// Chapter 23, for tests: a group table for every GROUP BY, even
+    /// when the planner expects more groups than query memory holds.
+    pub fn set_always_group_tables(&self, on: bool) {
+        self.always_groups.set(on);
+        self.schema.set(self.schema.get() + 1);
     }
 
     /// Chapter 19: whether the planner may scan column copies, for the
@@ -659,6 +681,8 @@ impl Database {
             reference: Cell::new(false),
             methods: Cell::new((true, true, true)),
             columns: Cell::new(true),
+            sort_methods: Cell::new((true, true)),
+            always_groups: Cell::new(false),
             policy: Cell::new(true),
             default_columnar: Cell::new(false),
             usage: RefCell::new(BTreeMap::new()),
@@ -1913,7 +1937,9 @@ enum State {
     Running(Box<Run>),
     /// EXPLAIN handing out its lines: the next one.
     Lines(usize),
-    Done(Stats),
+    /// Its counts (boxed since chapter 23 added six: they made this
+    /// variant much bigger than the others on a 32-bit target).
+    Done(Box<Stats>),
 }
 
 /// One prepared program: SQLite's `sqlite3_stmt`. It borrows its
@@ -2072,7 +2098,7 @@ impl Statement<'_> {
                 Body::Txn(t) => {
                     let tag = self.db.transaction(*t)?;
                     self.message = Some(tag.to_string());
-                    State::Done(Stats::default())
+                    State::Done(Box::default())
                 }
                 Body::Host(h) => {
                     let msg = match h {
@@ -2126,7 +2152,7 @@ impl Statement<'_> {
                         HostOp::AddKey(a) => self.db.add_key(a)?,
                     };
                     self.message = Some(msg);
-                    State::Done(Stats::default())
+                    State::Done(Box::default())
                 }
                 Body::Program(p) => {
                     self.db.idle()?;
@@ -2139,7 +2165,7 @@ impl Statement<'_> {
                     match r {
                         Ok(r) => State::Running(Box::new(r)),
                         Err(e) => {
-                            self.state = State::Done(Stats::default());
+                            self.state = State::Done(Box::default());
                             return Err(Error::Vm(e));
                         }
                     }
@@ -2168,7 +2194,7 @@ impl Statement<'_> {
                     }
                     Ok(None) => {
                         *self.db.busy.borrow_mut() = None;
-                        self.state = State::Done(run.stats());
+                        self.state = State::Done(Box::new(run.stats()));
                         // Chapter 22: a transaction opened for the
                         // catalog check that the program never began.
                         let mut p = self.db.pager.borrow_mut();
@@ -2179,7 +2205,7 @@ impl Statement<'_> {
                     }
                     Err(e) => {
                         *self.db.busy.borrow_mut() = None;
-                        self.state = State::Done(run.stats());
+                        self.state = State::Done(Box::new(run.stats()));
                         Err(Error::Vm(e))
                     }
                 }
@@ -2195,7 +2221,7 @@ impl Statement<'_> {
                         Ok(true)
                     }
                     None => {
-                        self.state = State::Done(Stats::default());
+                        self.state = State::Done(Box::default());
                         Ok(false)
                     }
                 }
@@ -2355,7 +2381,7 @@ impl Statement<'_> {
     /// in the middle, final once it has ended.
     pub fn stats(&self) -> Option<Stats> {
         match &self.state {
-            State::Done(s) => Some(*s),
+            State::Done(s) => Some(**s),
             State::Running(r) => Some(r.stats()),
             _ => None,
         }
@@ -2379,7 +2405,7 @@ impl Statement<'_> {
             // and every later call reports that; nothing to add here.
             let _ = r.abandon(&mut self.db.pager.borrow_mut());
             *self.db.busy.borrow_mut() = None;
-            self.state = State::Done(r.stats());
+            self.state = State::Done(Box::new(r.stats()));
         }
     }
 

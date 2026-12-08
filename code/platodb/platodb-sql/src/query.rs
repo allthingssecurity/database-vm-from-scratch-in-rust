@@ -1386,8 +1386,31 @@ pub fn generate(
         g.op(Op::Open, [*c, 0, 0]);
     }
     setup(g);
-    let cg = (q.grouped && !q.groups.is_empty()).then(|| g.sorter());
-    let cs = sorted.then(|| g.sorter());
+    // Chapter 23: GROUP BY in a group table when the groups the planner
+    // expects fit in query memory (as PostgreSQL chooses a HashAgg),
+    // else in a sorter; ORDER BY with a constant LIMIT in a top-N
+    // sorter, which keeps only the first LIMIT + OFFSET rows.
+    let run_len = q.groups.len()
+        + q.aggs.len()
+        + q.aggs.iter().filter(|a| a.f == AggFn::Avg).count();
+    let expect = plan::groups(&rels, &q.groups, pl.rows);
+    let bytes = plan::group_bytes(run_len, 16.0 * q.groups.len() as f64);
+    let hashed = q.grouped
+        && !q.groups.is_empty()
+        && g.opts.hash_agg
+        && (expect * bytes <= g.opts.memory as f64 || g.opts.always_hash_agg);
+    let top = top_n(q, &g.opts).filter(|_| sorted && !materialize);
+    let cg = (q.grouped && !q.groups.is_empty()).then(|| {
+        if hashed {
+            g.cursor("", Mode::Group)
+        } else {
+            g.sorter()
+        }
+    });
+    let cs = sorted.then(|| match top {
+        Some(n) => g.cursor(&format!("top {n}"), Mode::Sort),
+        None => g.sorter(),
+    });
     for c in cg.iter().chain(cs.iter()) {
         g.op(Op::Open, [*c, 0, 0]);
     }
@@ -1613,6 +1636,41 @@ pub fn generate(
             }
         }
         sort_put(g, q, cs, out, rowno);
+    } else if let Some(cg) = cg
+        && hashed
+    {
+        // Stage 3, chapter 23: the row's group made current in the
+        // group table; a new group takes its values from this, its first
+        // row, and starts its aggregates; then each takes the row's
+        // argument, as without groups.
+        let gtys: Vec<Type> = q.groups.iter().map(TExpr::ty).collect();
+        let first = g.regs(&gtys, false);
+        for (i, e) in q.groups.iter().enumerate() {
+            g.compute(e, first + i as u32);
+        }
+        let args: Vec<Option<u32>> = q
+            .aggs
+            .iter()
+            .map(|a| a.arg.as_ref().map(|e| g.value(e)))
+            .collect();
+        let k = g.reg(Type::Bytes);
+        g.op(Op::MakeKey, [k, first, q.groups.len() as u32]);
+        let g0 = g.regs(&gtys, false);
+        g.groups = (0..q.groups.len() as u32).map(|i| g0 + i).collect();
+        let old = g.op(Op::Group, [cg, k, 0]);
+        for i in 0..q.groups.len() as u32 {
+            g.op(Op::Move, [g0 + i, first + i, 0]);
+        }
+        agg.reset(g);
+        let here = g.here();
+        g.patch_label(old, here);
+        agg.step(g, &args);
+        // The registers each group keeps, in the cursor's declaration.
+        let mut run: Vec<u32> = g.groups.clone();
+        run.extend(&agg.acc);
+        run.extend(agg.count.iter().flatten());
+        let names: Vec<String> = run.iter().map(|r| format!("r{r}")).collect();
+        g.p.cursors[cg as usize].keyspace = names.join(" ");
     } else if let Some(cg) = cg {
         // Stage 3: the group's values and the aggregates' arguments
         // into the sorter, keyed by the group's values.
@@ -1656,7 +1714,11 @@ pub fn generate(
         }
     }
     let walk = walk_step.map(|k| (k, graph_lines));
-    set_plan(plan_lines(q, &pl, &marks, &puts, &jts, walk));
+    let stages = Stages {
+        groups: hashed.then_some(expect),
+        top,
+    };
+    set_plan(plan_lines(q, &pl, &marks, &puts, &jts, walk, stages));
     if q.grouped {
         let finish_group =
             |g: &mut Gen, agg: &Aggs, lim: &mut Limit, sink: &mut Sink<'_>| {
@@ -1681,6 +1743,15 @@ pub fn generate(
             };
         match cg {
             None => finish_group(g, &agg, &mut lim, sink),
+            // Chapter 23: each group in key order, its registers loaded.
+            Some(cg) if hashed => {
+                let empty = g.op(Op::First, [cg, 0, 0]);
+                let top = g.here();
+                finish_group(g, &agg, &mut lim, sink);
+                g.op(Op::Next, [cg, top, 0]);
+                let end = g.here();
+                g.patch_label(empty, end);
+            }
             Some(cg) => {
                 // One pass over the rows in group order: a new key
                 // ends the group before it.
@@ -2234,6 +2305,7 @@ fn plan_lines(
     puts: &[Option<u32>],
     jts: &[JtBound],
     mut walk: Option<(usize, Vec<PlanLine>)>,
+    stages: Stages,
 ) -> Vec<PlanLine> {
     let tables: Vec<(&Schema, &str, usize)> =
         q.tables.iter().map(|t| (&t.0, t.1.as_str(), t.2)).collect();
@@ -2377,22 +2449,68 @@ fn plan_lines(
             pc: marks.get(pl.steps.len() + k).copied().flatten(),
         });
     }
-    let mut then = |text: &str| {
-        lines.push(PlanLine {
-            text: text.into(),
+    match stages.groups {
+        Some(n) => lines.push(PlanLine {
+            text: "then group by, in a group table".into(),
+            est: {
+                let r = format!("{n:.0}");
+                let w = if r == "1" { "group" } else { "groups" };
+                format!("est {r} {w}")
+            },
+            pc: None,
+        }),
+        None if q.grouped && !q.groups.is_empty() => {
+            lines.push(PlanLine {
+                text: "then group by, in a sorter".into(),
+                est: String::new(),
+                pc: None,
+            });
+        }
+        None if q.grouped => lines.push(PlanLine {
+            text: "then aggregate".into(),
             est: String::new(),
             pc: None,
-        })
-    };
-    if q.grouped && !q.groups.is_empty() {
-        then("then group by, in a sorter");
-    } else if q.grouped {
-        then("then aggregate");
+        }),
+        None => {}
     }
-    if !q.order.is_empty() {
-        then("then order by, in a sorter");
+    match stages.top {
+        Some(n) => lines.push(PlanLine {
+            text: format!("then order by, the first {n} in a top-N sorter"),
+            est: String::new(),
+            pc: None,
+        }),
+        None if !q.order.is_empty() => lines.push(PlanLine {
+            text: "then order by, in a sorter".into(),
+            est: String::new(),
+            pc: None,
+        }),
+        None => {}
     }
     lines
+}
+
+/// Chapter 23: what the stages after the loops use, for the plan's
+/// lines: a group table and the groups it expects, a top-N sorter and
+/// its N.
+struct Stages {
+    groups: Option<f64>,
+    top: Option<u64>,
+}
+
+/// Chapter 23: N for a top-N sorter: LIMIT + OFFSET when both are
+/// constants (OFFSET may be absent), the sum is at least 1 and at most
+/// TOP_MAX, the query orders its rows, and the planner may.
+fn top_n(q: &Bound, opts: &plan::Options) -> Option<u64> {
+    let int = |e: &Option<TExpr>| match e {
+        None => Some(0),
+        Some(TExpr::Const(Value::Int(n), _)) if *n >= 0 => Some(*n as u64),
+        Some(_) => None,
+    };
+    if q.order.is_empty() || q.limit.is_none() || !opts.top_n {
+        return None;
+    }
+    let n = int(&q.limit)?.checked_add(int(&q.offset)?)?;
+    (1..=platodb_vm::TOP_MAX).contains(&n).then_some(n)
 }
 
 /// Does an access seek with values of other tables' columns?

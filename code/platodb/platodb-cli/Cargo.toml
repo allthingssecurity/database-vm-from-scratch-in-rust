@@ -10,6 +10,9 @@ license.workspace = true
 name = "platodb"
 path = "src/main.rs"
 
+[features]
+jit = ["dep:platodb-jit"]
+
 [dependencies]
 platodb = { path = "../platodb" }
 platodb-format = { path = "../platodb-format" }
@@ -17,6 +20,9 @@ platodb-server = { path = "../platodb-server" }
 platodb-sql = { path = "../platodb-sql" }
 platodb-store = { path = "../platodb-store" }
 platodb-vm = { path = "../platodb-vm" }
+# Chapter 23: the JIT, natively through wasmtime. Off unless asked for
+# (`--features jit`): it adds wasmtime and Cranelift to the binary.
+platodb-jit = { path = "../platodb-jit", optional = true }
 # Chapter 21: line editing and history for `platodb shell`, on a terminal.
 # No default features: the history file is all we use of them.
 rustyline = { version = "19.0.0", default-features = false, features = ["with-file-history"] }

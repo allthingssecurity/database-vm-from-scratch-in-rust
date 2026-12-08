@@ -280,6 +280,21 @@ pub fn run_sql_layout(
     reference: bool,
     columnar: bool,
 ) -> Result<(String, usize, String), String> {
+    run_sql_on(src, &|db| {
+        db.set_reference_intrinsics(reference);
+        if columnar {
+            db.set_default_columnar(true);
+            db.set_layout_policy(false);
+        }
+    })
+}
+
+/// Chapter 23: the same, with `setup` called on the new database before
+/// the first statement (to choose the planner's methods).
+pub fn run_sql_on(
+    src: &str,
+    setup: &dyn Fn(&platodb::Database),
+) -> Result<(String, usize, String), String> {
     let vfs = MemVfs::new();
     let path = Path::new("case.db");
     let db = platodb::Database::open_with(
@@ -289,11 +304,7 @@ pub fn run_sql_layout(
         Box::new(SuiteHost(HOST)),
     )
     .map_err(|e| e.to_string())?;
-    db.set_reference_intrinsics(reference);
-    if columnar {
-        db.set_default_columnar(true);
-        db.set_layout_policy(false);
-    }
+    setup(&db);
     // One statement per line, so that a statement the lexer rejects (an
     // unterminated string) is a case like any other.
     let stmts: Vec<&str> = src
@@ -612,6 +623,20 @@ pub fn run_programs_with(
                             out.push_str(&format!(
                                 ", {} expanded",
                                 count(s.edges, "edge")
+                            ));
+                        }
+                        // Chapter 23: group tables and top-N sorters.
+                        if s.groups_made > 0 {
+                            out.push_str(&format!(
+                                ", {} into {}",
+                                count(s.grouped, "row"),
+                                count(s.groups_made, "group")
+                            ));
+                        }
+                        if s.sort_dropped > 0 {
+                            out.push_str(&format!(
+                                ", {} dropped by a top-N sorter",
+                                count(s.sort_dropped, "pair")
                             ));
                         }
                         // Chapter 15: so does a hash table that split.

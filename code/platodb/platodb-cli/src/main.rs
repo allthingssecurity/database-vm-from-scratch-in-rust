@@ -205,7 +205,17 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
+    // Chapter 23: PLATODB_JIT, in a build with the JIT.
+    #[cfg(feature = "jit")]
+    if let Err(e) = platodb_jit::from_env() {
+        eprintln!("platodb: {e}");
+        return ExitCode::from(2);
+    }
     let result = match parse(&args) {
+        Command::Version if cfg!(feature = "jit") => {
+            println!("platodb {VERSION} (JIT: wasmtime with Cranelift)");
+            Ok(())
+        }
         Command::Version => {
             println!("platodb {VERSION}");
             Ok(())

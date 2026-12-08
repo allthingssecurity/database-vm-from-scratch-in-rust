@@ -19,7 +19,12 @@ pub fn disassemble(p: &Program) -> String {
     }
     for (i, c) in p.cursors.iter().enumerate() {
         let _ = match c.mode {
-            Mode::Sort => writeln!(out, ".sorter c{i}"),
+            Mode::Sort if c.keyspace.is_empty() => {
+                writeln!(out, ".sorter c{i}")
+            }
+            // Chapter 23: a top-N sorter, and a group table.
+            Mode::Sort => writeln!(out, ".sorter c{i} {}", c.keyspace),
+            Mode::Group => writeln!(out, ".group c{i} {}", c.keyspace),
             Mode::Hash => writeln!(out, ".hash c{i}"),
             Mode::Items => writeln!(
                 out,

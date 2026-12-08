@@ -1,0 +1,242 @@
+# Chapter 22 timing (the LINUX-TIMING marker), verifier's run on lab VM dbv17: a fresh n2-standard-2 (2 vCPUs, Intel Xeon 2.80GHz, 8 GB) with one Local SSD made with code/lab/ssd-vm.sh and set up as in chapter 2, tag ch22 with the verify fixes (c9d5feb; timing.sh itself unchanged), built by run.sh just before, nothing else running. PostgreSQL 19.0 (PGDG) in a cluster made as the marker said: sudo pg_createcluster 19 ssd -p 5434 -d /mnt/ssd/pg19 --start, sudo -u postgres psql -p 5434 -c "ALTER USER postgres PASSWORD 'bench'" (default settings: fsync on, synchronous_commit on, wal_sync_method fdatasync, shared_buffers 128MB). Then the script ~/t22.sh (listed at the end) under flock on the VM's lock: code/ch22-server/timing.sh five times (PGPASSWORD=bench PGDATA_PORT=5434 WORK=/mnt/ssd/ch22; each run: pgbench -i -I dtGp at scale 1 and pgbench -n -M prepared -c C -j C -T 60 -l for C = 1, 4, 16, first against platodb serve (sync full, group commit), then PostgreSQL; then 10,000 transactions of tpcb.py in the platodb shell and in sqlite3 3.54.1, WAL, synchronous=FULL), then the scale-10 pair by hand: pgbench -i -I dtGp -s 10 against each server, and pgbench -n -M prepared -c 16 -j 16 -T 60 five rounds, platodb then PostgreSQL in each round. Medians (min-max) of the 5 runs: TPS platodb 1 client 1438.0 (1364.4-1451.1), 4 clients 1595.4 (1548.5-1625.6), 16 clients 1041.0 (1011.3-1046.7); PostgreSQL 1 client 1235.8 (1042.4-1276.6), 4 clients 1798.8 (1678.2-1845.7), 16 clients 1336.7 (1212.2-1495.4); p50/p99 ms (medians of the runs' values) platodb 0.633/2.683, 1.780/12.742, 11.626/61.446; PostgreSQL 0.775/1.241, 2.128/4.695, 8.864/52.842; scale 10, 16 clients: platodb 1057.5 (1031.9-1064.7) TPS, latency average 15.130 ms, PostgreSQL 2351.7 (2082.1-2403.5) TPS, 6.804 ms; 0 failed transactions in every run; the platodb scale-10 file's four sums equal (24605) and it checks ok; every timing.sh run's bench.db checks ok. One client, no server, 10,000 transactions: platodb shell 8.70 s (7.72-12.74), sqlite3 2.83 s (2.69-3.33), the same balances read in every run. A trial of timing.sh with SECONDS_EACH=3 just before (results/verify/ch22-dbv17.txt) ran clean; its 3-second numbers are not used.
+# VM dbv17, n2-standard-2, kernel 7.0.0-1021-gcp, 2026-12-07 16:15 UTC
+== the PostgreSQL 19 cluster on the Local SSD
+$ pg_lsclusters; sudo -u postgres psql -X -A -t -p 5434 -c 'SELECT version()' -c 'SHOW data_directory' -c 'SHOW wal_sync_method' -c 'SHOW shared_buffers'
+Ver Cluster Port Status Owner    Data directory              Log file
+19  main    5432 online postgres /var/lib/postgresql/19/main /var/log/postgresql/postgresql-19-main.log
+19  ssd     5434 online postgres /mnt/ssd/pg19               /var/log/postgresql/postgresql-19-ssd.log
+PostgreSQL 19.0 (Ubuntu 19.0-2.pgdg24.04+1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+/mnt/ssd/pg19
+fdatasync
+128MB
+[exit 0]
+$ lscpu | grep 'Model name'; free -m | head -2; findmnt -no SOURCE,TARGET,FSTYPE /mnt/ssd
+Model name:                              Intel(R) Xeon(R) CPU @ 2.80GHz
+               total        used        free      shared  buff/cache   available
+Mem:            7934         726        1639          62        5937        7207
+/dev/nvme0n1 /mnt/ssd ext4
+[exit 0]
+== timing.sh, run 1 of 5
+$ cd /home/user/code/ch22-server && PGDATA_PORT=5434 WORK=/mnt/ssd/ch22 ./timing.sh 2>&1
+Linux 7.0.0-1021-gcp
+2
+pgbench (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+on
+on
+3.54.1
+/dev/nvme0n1    369G  2.7G  347G   1% /mnt/ssd
+== pgbench -M prepared, TPC-B-like, scale 1, 60 s each
+platodb, 1 clients: tps 1435.130229; failed 0 (0.000%);  86107 transactions; latency in ms: p50 0.637, p95 0.782, p99 2.653, max 9.349
+platodb, 4 clients: tps 1579.580885; failed 0 (0.000%);  94775 transactions; latency in ms: p50 1.780, p95 6.341, p99 12.742, max 58.881
+platodb, 16 clients: tps 1043.741889; failed 0 (0.000%);  62622 transactions; latency in ms: p50 11.626, p95 41.008, p99 61.446, max 143.789
+postgresql, 1 clients: tps 1252.387434; failed 0 (0.000%);  75125 transactions; latency in ms: p50 0.774, p95 0.878, p99 1.103, max 41.622
+postgresql, 4 clients: tps 1798.834975; failed 0 (0.000%);  107862 transactions; latency in ms: p50 2.102, p95 3.501, p99 4.647, max 59.422
+postgresql, 16 clients: tps 1336.665920; failed 0 (0.000%);  80004 transactions; latency in ms: p50 8.864, p95 32.557, p99 52.842, max 150.599
+bench.db: ok, 343519 keys, height 3; pages: 2490 tree, 0 overflow, 0 free
+== one client, no server: 10,000 transactions of tpcb.py
+the same balances read
+platodb shell: 7.717210327 s; sqlite3 (WAL, synchronous=FULL): 2.801509181 s
+[exit 0]
+== timing.sh, run 2 of 5
+$ cd /home/user/code/ch22-server && PGDATA_PORT=5434 WORK=/mnt/ssd/ch22 ./timing.sh 2>&1
+Linux 7.0.0-1021-gcp
+2
+pgbench (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+on
+on
+3.54.1
+/dev/nvme0n1    369G  2.9G  347G   1% /mnt/ssd
+== pgbench -M prepared, TPC-B-like, scale 1, 60 s each
+platodb, 1 clients: tps 1445.847551; failed 0 (0.000%);  86750 transactions; latency in ms: p50 0.633, p95 0.740, p99 2.671, max 7.800
+platodb, 4 clients: tps 1617.444047; failed 0 (0.000%);  97040 transactions; latency in ms: p50 1.719, p95 6.055, p99 15.003, max 74.376
+platodb, 16 clients: tps 1040.757429; failed 0 (0.000%);  62468 transactions; latency in ms: p50 10.803, p95 44.092, p99 68.294, max 206.074
+postgresql, 1 clients: tps 1042.394772; failed 0 (0.000%);  62529 transactions; latency in ms: p50 0.781, p95 0.939, p99 12.021, max 52.172
+postgresql, 4 clients: tps 1814.982801; failed 0 (0.000%);  108821 transactions; latency in ms: p50 2.128, p95 3.534, p99 4.547, max 36.756
+postgresql, 16 clients: tps 1212.198022; failed 0 (0.000%);  72539 transactions; latency in ms: p50 9.610, p95 37.027, p99 60.859, max 202.616
+bench.db: ok, 346273 keys, height 3; pages: 2510 tree, 0 overflow, 0 free
+== one client, no server: 10,000 transactions of tpcb.py
+the same balances read
+platodb shell: 8.106645158 s; sqlite3 (WAL, synchronous=FULL): 3.110824238 s
+[exit 0]
+== timing.sh, run 3 of 5
+$ cd /home/user/code/ch22-server && PGDATA_PORT=5434 WORK=/mnt/ssd/ch22 ./timing.sh 2>&1
+Linux 7.0.0-1021-gcp
+2
+pgbench (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+on
+on
+3.54.1
+/dev/nvme0n1    369G  2.9G  347G   1% /mnt/ssd
+== pgbench -M prepared, TPC-B-like, scale 1, 60 s each
+platodb, 1 clients: tps 1364.352706; failed 0 (0.000%);  81861 transactions; latency in ms: p50 0.660, p95 0.900, p99 2.715, max 8.343
+platodb, 4 clients: tps 1548.544326; failed 0 (0.000%);  92921 transactions; latency in ms: p50 1.779, p95 6.555, p99 17.590, max 83.646
+platodb, 16 clients: tps 1011.329038; failed 0 (0.000%);  60684 transactions; latency in ms: p50 12.039, p95 41.835, p99 64.114, max 138.516
+postgresql, 1 clients: tps 1197.382958; failed 0 (0.000%);  71825 transactions; latency in ms: p50 0.801, p95 0.988, p99 1.287, max 35.426
+postgresql, 4 clients: tps 1724.076593; failed 0 (0.000%);  103368 transactions; latency in ms: p50 2.246, p95 3.716, p99 4.695, max 39.375
+postgresql, 16 clients: tps 1375.278748; failed 0 (0.000%);  82309 transactions; latency in ms: p50 8.556, p95 31.822, p99 51.896, max 160.533
+bench.db: ok, 335481 keys, height 3; pages: 2431 tree, 0 overflow, 0 free
+== one client, no server: 10,000 transactions of tpcb.py
+the same balances read
+platodb shell: 8.698474509 s; sqlite3 (WAL, synchronous=FULL): 2.693980847 s
+[exit 0]
+== timing.sh, run 4 of 5
+$ cd /home/user/code/ch22-server && PGDATA_PORT=5434 WORK=/mnt/ssd/ch22 ./timing.sh 2>&1
+Linux 7.0.0-1021-gcp
+2
+pgbench (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+on
+on
+3.54.1
+/dev/nvme0n1    369G  3.0G  347G   1% /mnt/ssd
+== pgbench -M prepared, TPC-B-like, scale 1, 60 s each
+platodb, 1 clients: tps 1438.038582; failed 0 (0.000%);  86282 transactions; latency in ms: p50 0.633, p95 0.760, p99 2.683, max 8.116
+platodb, 4 clients: tps 1625.603076; failed 0 (0.000%);  97533 transactions; latency in ms: p50 1.800, p95 5.883, p99 10.063, max 41.793
+platodb, 16 clients: tps 1041.046079; failed 0 (0.000%);  62477 transactions; latency in ms: p50 11.664, p95 41.098, p99 61.362, max 153.540
+postgresql, 1 clients: tps 1276.550045; failed 0 (0.000%);  76574 transactions; latency in ms: p50 0.764, p95 0.859, p99 0.969, max 5.000
+postgresql, 4 clients: tps 1678.168698; failed 0 (0.000%);  100622 transactions; latency in ms: p50 2.137, p95 4.635, p99 7.433, max 19.528
+postgresql, 16 clients: tps 1236.525622; failed 0 (0.000%);  74005 transactions; latency in ms: p50 9.479, p95 35.861, p99 58.122, max 145.578
+bench.db: ok, 346307 keys, height 3; pages: 2511 tree, 0 overflow, 0 free
+== one client, no server: 10,000 transactions of tpcb.py
+the same balances read
+platodb shell: 8.837385533 s; sqlite3 (WAL, synchronous=FULL): 2.830016725 s
+[exit 0]
+== timing.sh, run 5 of 5
+$ cd /home/user/code/ch22-server && PGDATA_PORT=5434 WORK=/mnt/ssd/ch22 ./timing.sh 2>&1
+Linux 7.0.0-1021-gcp
+2
+pgbench (PostgreSQL) 19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+19.0 (Ubuntu 19.0-2.pgdg24.04+1)
+on
+on
+3.54.1
+/dev/nvme0n1    369G  3.0G  347G   1% /mnt/ssd
+== pgbench -M prepared, TPC-B-like, scale 1, 60 s each
+platodb, 1 clients: tps 1451.085196; failed 0 (0.000%);  87065 transactions; latency in ms: p50 0.625, p95 0.731, p99 2.687, max 7.751
+platodb, 4 clients: tps 1595.413721; failed 0 (0.000%);  95724 transactions; latency in ms: p50 1.804, p95 5.975, p99 10.026, max 73.737
+platodb, 16 clients: tps 1046.721607; failed 0 (0.000%);  62809 transactions; latency in ms: p50 11.563, p95 40.698, p99 61.042, max 130.317
+postgresql, 1 clients: tps 1235.815878; failed 0 (0.000%);  74131 transactions; latency in ms: p50 0.775, p95 0.899, p99 1.241, max 7.682
+postgresql, 4 clients: tps 1845.696349; failed 0 (0.000%);  110660 transactions; latency in ms: p50 2.087, p95 3.464, p99 4.735, max 17.304
+postgresql, 16 clients: tps 1495.423414; failed 0 (0.000%);  89569 transactions; latency in ms: p50 7.810, p95 28.834, p99 47.837, max 463.612
+bench.db: ok, 345613 keys, height 3; pages: 2505 tree, 0 overflow, 0 free
+== one client, no server: 10,000 transactions of tpcb.py
+the same balances read
+platodb shell: 12.739827577 s; sqlite3 (WAL, synchronous=FULL): 3.327837384 s
+[exit 0]
+== scale 10: pgbench -i -I dtGp -s 10, then -n -M prepared -c 16 -j 16 -T 60, five rounds
+$ pgbench -h 127.0.0.1 -p 5433 -U postgres -i -I dtGp -s 10 postgres 2>&1
+dropping old tables...
+NOTICE:  table "pgbench_accounts" does not exist, skipping
+NOTICE:  table "pgbench_branches" does not exist, skipping
+NOTICE:  table "pgbench_history" does not exist, skipping
+NOTICE:  table "pgbench_tellers" does not exist, skipping
+creating tables...
+generating data (server-side)...
+creating primary keys...
+done in 5.87 s (drop tables 0.00 s, create tables 0.00 s, server-side generate 2.51 s, primary keys 3.36 s).
+[exit 0]
+$ pgbench -h 127.0.0.1 -p 5434 -U postgres -i -I dtGp -s 10 postgres 2>&1
+dropping old tables...
+creating tables...
+generating data (server-side)...
+creating primary keys...
+done in 1.55 s (drop tables 0.01 s, create tables 0.00 s, server-side generate 1.11 s, primary keys 0.42 s).
+[exit 0]
+round 1, platodb, scale 10, 16 clients: tps = 1031.890193 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 15.506 ms
+round 1, postgresql, scale 10, 16 clients: tps = 2193.297311 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 7.295 ms
+round 2, platodb, scale 10, 16 clients: tps = 1035.308699 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 15.454 ms
+round 2, postgresql, scale 10, 16 clients: tps = 2082.059165 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 7.685 ms
+round 3, platodb, scale 10, 16 clients: tps = 1057.477411 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 15.130 ms
+round 3, postgresql, scale 10, 16 clients: tps = 2386.918119 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 6.703 ms
+round 4, platodb, scale 10, 16 clients: tps = 1063.685100 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 15.042 ms
+round 4, postgresql, scale 10, 16 clients: tps = 2351.716945 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 6.804 ms
+round 5, platodb, scale 10, 16 clients: tps = 1064.681687 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 15.028 ms
+round 5, postgresql, scale 10, 16 clients: tps = 2403.549826 (without initial connection time); number of failed transactions: 0 (0.000%); latency average = 6.657 ms
+$ psql -X -A -t -h 127.0.0.1 -p 5433 -U postgres postgres -c 'SELECT count(*) FROM pgbench_branches' -c 'SELECT sum(abalance) FROM pgbench_accounts' -c 'SELECT sum(tbalance) FROM pgbench_tellers' -c 'SELECT sum(bbalance) FROM pgbench_branches' -c 'SELECT sum(delta) FROM pgbench_history'
+10
+24605
+24605
+24605
+24605
+[exit 0]
+$ /home/user/code/platodb/target/release/platodb check /mnt/ssd/s10/bench10.db | tail -1
+/mnt/ssd/s10/bench10.db: ok, 1315356 keys, height 3; pages: 9691 tree, 0 overflow, 0 free
+[exit 0]
+$ cat /mnt/ssd/s10/s10-platodb-1.txt
+pgbench (19.0 (Ubuntu 19.0-2.pgdg24.04+1))
+transaction type: <builtin: TPC-B (sort of)>
+scaling factor: 10
+query mode: prepared
+number of clients: 16
+number of threads: 16
+maximum number of tries: 1
+duration: 60 s
+number of transactions actually processed: 61922
+number of failed transactions: 0 (0.000%)
+latency average = 15.506 ms
+initial connection time = 24.099 ms
+tps = 1031.890193 (without initial connection time)
+[exit 0]
+$ cat /mnt/ssd/s10/s10-postgresql-1.txt
+pgbench (19.0 (Ubuntu 19.0-2.pgdg24.04+1))
+transaction type: <builtin: TPC-B (sort of)>
+scaling factor: 10
+query mode: prepared
+number of clients: 16
+number of threads: 16
+maximum number of tries: 1
+duration: 60 s
+number of transactions actually processed: 131301
+number of failed transactions: 0 (0.000%)
+latency average = 7.295 ms
+initial connection time = 188.346 ms
+tps = 2193.297311 (without initial connection time)
+[exit 0]
+== done
+== the script
+$ cat t22.sh
+#!/bin/bash
+# Verifier's timing pass for chapter 22 on dbv17 (the LINUX-TIMING
+# marker): a PostgreSQL 19 cluster on the Local SSD as the marker says,
+# code/ch22-server/timing.sh five times, then the scale-10 pair by hand:
+# pgbench -i -I dtGp -s 10 and pgbench -n -M prepared -c 16 -j 16 -T 60
+# against each server, five rounds, alternating.
+H=$HOME/code/ch22-server
+P=$HOME/code/platodb/target/release/platodb
+r() { echo "\$ $*"; bash -c "$*"; echo "[exit $?]"; }
+echo "== the PostgreSQL 19 cluster on the Local SSD"
+# (made just before, as the marker says: sudo pg_createcluster 19 ssd -p 5434
+# -d /mnt/ssd/pg19 --start, and ALTER USER postgres PASSWORD 'bench')
+r "pg_lsclusters; sudo -u postgres psql -X -A -t -p 5434 -c 'SELECT version()' -c 'SHOW data_directory' -c 'SHOW wal_sync_method' -c 'SHOW shared_buffers'"
+r "lscpu | grep 'Model name'; free -m | head -2; findmnt -no SOURCE,TARGET,FSTYPE /mnt/ssd"
+export PGPASSWORD=bench
+for i in 1 2 3 4 5; do
+  echo "== timing.sh, run $i of 5"
+  r "cd $H && PGDATA_PORT=5434 WORK=/mnt/ssd/ch22 ./timing.sh 2>&1"
+done
+echo "== scale 10: pgbench -i -I dtGp -s 10, then -n -M prepared -c 16 -j 16 -T 60, five rounds"
+rm -rf /mnt/ssd/s10 && mkdir -p /mnt/ssd/s10 && cd /mnt/ssd/s10
+"$P" serve bench10.db --listen 127.0.0.1:5433 > serve.out 2> serve.err &
+SERVER=$!
+sleep 1
+r "pgbench -h 127.0.0.1 -p 5433 -U postgres -i -I dtGp -s 10 postgres 2>&1"
+r "pgbench -h 127.0.0.1 -p 5434 -U postgres -i -I dtGp -s 10 postgres 2>&1"
+for i in 1 2 3 4 5; do
+  for s in platodb:5433 postgresql:5434; do
+    name=${s%:*} port=${s#*:}
+    pgbench -h 127.0.0.1 -p $port -U postgres -n -M prepared -c 16 -j 16 \
+      -T 60 postgres > s10-$name-$i.txt 2>&1
+    echo "round $i, $name, scale 10, 16 clients: $(grep -E '^tps' s10-$name-$i.txt);" \
+      "$(grep -E '^number of failed' s10-$name-$i.txt);" \
+      "$(grep -E '^latency average' s10-$name-$i.txt)"
+  done
+done
+r "psql -X -A -t -h 127.0.0.1 -p 5433 -U postgres postgres -c 'SELECT count(*) FROM pgbench_branches' -c 'SELECT sum(abalance) FROM pgbench_accounts' -c 'SELECT sum(tbalance) FROM pgbench_tellers' -c 'SELECT sum(bbalance) FROM pgbench_branches' -c 'SELECT sum(delta) FROM pgbench_history'"
+kill $SERVER; wait $SERVER 2>/dev/null
+r "$P check /mnt/ssd/s10/bench10.db | tail -1"
+r "cat /mnt/ssd/s10/s10-platodb-1.txt"
+r "cat /mnt/ssd/s10/s10-postgresql-1.txt"
+echo "== done"

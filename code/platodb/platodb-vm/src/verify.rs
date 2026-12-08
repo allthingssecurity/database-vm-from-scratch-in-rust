@@ -23,12 +23,14 @@
 
 use crate::disasm::{instr_text, label_of};
 use crate::eval::{self, Fault, fault};
+use crate::jit::Counter;
 use crate::op::{Instr, Op};
 use crate::program::{Mode, Program, Type};
 use platodb_format::Value;
 use platodb_store::catalog::CATALOG;
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::Arc;
 
 /// The most work the verifier does on one program (spec 10.2): one unit
 /// per instruction visited, plus one per cursor and key register in the
@@ -65,6 +67,9 @@ pub struct VerifiedProgram {
     program: Program,
     bound: Option<u64>,
     loops: Vec<(usize, usize, Back)>,
+    /// Chapter 23: the program's runs, counted for the JIT, and its
+    /// compiled module once there is one.
+    counter: Arc<Counter>,
 }
 
 impl VerifiedProgram {
@@ -77,6 +82,7 @@ impl VerifiedProgram {
             program: p,
             bound,
             loops,
+            counter: Arc::default(),
         })
     }
 
@@ -89,6 +95,7 @@ impl VerifiedProgram {
             program: &self.program,
             bound: self.bound,
             loops: self.loops.clone(),
+            counter: Some(self.counter.clone()),
         }
     }
 }
@@ -110,6 +117,7 @@ pub struct Verified<'p> {
     program: &'p Program,
     bound: Option<u64>,
     loops: Vec<(usize, usize, Back)>,
+    counter: Option<Arc<Counter>>,
 }
 
 impl<'p> Verified<'p> {
@@ -126,6 +134,12 @@ impl<'p> Verified<'p> {
     /// Every backward jump: from, to, and what bounds it.
     pub fn loops(&self) -> &[(usize, usize, Back)] {
         &self.loops
+    }
+
+    /// Chapter 23: the counter of a prepared statement's program, or a
+    /// new one for a program verified for one run.
+    pub fn counter(&self) -> Arc<Counter> {
+        self.counter.clone().unwrap_or_default()
     }
 }
 
@@ -184,6 +198,18 @@ pub fn verify(p: &Program) -> Result<Verified<'_>, Rejected> {
             });
         }
     }
+    // Chapter 23: a group table keeps registers the program has.
+    for (i, c) in p.cursors.iter().enumerate() {
+        if c.mode == Mode::Group
+            && let Err(m) = crate::group::parse_run(&c.keyspace, p.regs.len())
+        {
+            return Err(Rejected {
+                code: "42P13",
+                at: None,
+                msg: format!("c{i}: {m}"),
+            });
+        }
+    }
     // Chapter 19: a program that writes a column copy does not also
     // scan it: a scan holds a group's chunks, which the write changes.
     for (i, ins) in p.code.iter().enumerate() {
@@ -230,6 +256,7 @@ pub fn verify(p: &Program) -> Result<Verified<'_>, Rejected> {
         program: p,
         bound,
         loops,
+        counter: None,
     })
 }
 
@@ -251,6 +278,8 @@ struct Verifier<'p> {
     slot: Vec<Option<usize>>,
     tracked: usize,
     work: u64,
+    /// Chapter 23: per cursor, the registers a group table loads.
+    runs: Vec<Vec<usize>>,
 }
 
 /// The instructions control may go to after `ins` at `i`, ignoring
@@ -287,6 +316,17 @@ impl<'p> Verifier<'p> {
                 }
             }
         }
+        let runs = p
+            .cursors
+            .iter()
+            .map(|c| match c.mode {
+                Mode::Group => {
+                    crate::group::parse_run(&c.keyspace, p.regs.len())
+                        .unwrap_or_default()
+                }
+                _ => Vec::new(),
+            })
+            .collect();
         Verifier {
             p,
             preds,
@@ -294,6 +334,7 @@ impl<'p> Verifier<'p> {
             slot,
             tracked,
             work: 0,
+            runs,
         }
     }
 
@@ -555,6 +596,15 @@ impl<'p> Verifier<'p> {
         let ins = &self.p.code[i];
         let [a, b, _] = ins.a.map(|x| x as usize);
         let mut s = s.clone();
+        // Chapter 23: `group`, `first` and `next` on a group table load
+        // the registers it keeps, which may be NULL.
+        if matches!(ins.op, Op::Group | Op::First | Op::Next) {
+            for &r in self.runs.get(a).into_iter().flatten() {
+                if let Some(k) = self.slot[r] {
+                    s.null[k] = true;
+                }
+            }
+        }
         let with = |s: &State, c: usize, v: u8| {
             let mut s = s.clone();
             s.cur[c] = v;
@@ -602,6 +652,11 @@ impl<'p> Verifier<'p> {
                     (i + 1, with(&s, a, ON_KEY)),
                     (c, with(&s, a, NO_KEY)),
                 ];
+            }
+            // A new group or an old one: on it either way.
+            Op::Group => {
+                let s = with(&s, a, ON_KEY);
+                return vec![(i + 1, s.clone()), (ins.a[2] as usize, s)];
             }
             // Between batches a hash table stands on no pair.
             Op::NextBatch => {
@@ -760,7 +815,8 @@ impl<'p> Verifier<'p> {
             | Op::Put
             | Op::Insert
             | Op::Delete
-            | Op::NextBatch => open(a, s.cur[a])?,
+            | Op::NextBatch
+            | Op::Group => open(a, s.cur[a])?,
             Op::Next | Op::Prev => on_key(a, s.cur[a])?,
             Op::Key | Op::Value => {
                 let c = ins.a[1] as usize;
@@ -864,6 +920,7 @@ fn key_operands(ins: &Instr) -> Vec<usize> {
     let [_, b, c] = ins.a.map(|x| x as usize);
     match ins.op {
         Op::SeekGe | Op::SeekLe | Op::SeekEq | Op::Delete => vec![b],
+        Op::Group => vec![b],
         Op::Put | Op::Insert | Op::ColPut => vec![b, c],
         Op::ColDelete => vec![b],
         _ => vec![],
@@ -1046,7 +1103,7 @@ fn types(p: &Program, ins: &Instr) -> Result<(), Fault> {
                 format!("loop counts an int, r{a} is {t}"),
             ));
         }
-        Op::SeekGe | Op::SeekLe | Op::SeekEq => {
+        Op::SeekGe | Op::SeekLe | Op::SeekEq | Op::Group => {
             bytes(b, "a key")?;
             None
         }
