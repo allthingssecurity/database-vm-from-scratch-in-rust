@@ -15,7 +15,19 @@ Every program here ran for real; `results/raw/` holds the outputs the book quote
 
 ## Getting started
 
-Install Rust with rustup (https://rustup.rs), then:
+What you need, and where the book explains it:
+
+- **A terminal and git**, to fetch this code and move between the chapter tags.
+- **A C linker and build tools**, which Rust needs: the Xcode Command Line Tools on macOS (`xcode-select
+  --install`), `build-essential` on Ubuntu or Debian.
+- **Rust through rustup** (https://rustup.rs). `code/platodb/rust-toolchain.toml` pins 1.100.1 and the two
+  WebAssembly targets, and rustup installs them the first time you build there. **wasmtime** 51.0.0 runs the
+  WebAssembly build; `run.sh` skips that step when it is missing.
+- **`sqlite3`** for chapter 1 (macOS already has it).
+- **Optional:** the `gcloud` command line and a Google Cloud project with billing, only to rerun the measuring
+  chapters on a VM with a local NVMe SSD.
+
+The book's "Before you start" section and chapter 2 walk through all of this from zero. Then:
 
 ```
 git clone https://github.com/allthingssecurity/database-vm-from-scratch-in-rust
